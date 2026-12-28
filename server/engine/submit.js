@@ -207,7 +207,8 @@ function submitBlock(input = {}) {
     parentBlockId,
     kind: 'task',
     input: inputText,
-    skills: config.skills,
+    // Prompts live once on the chain's Agent root; task nodes do not copy them.
+    skills: [],
     tools: config.tools,
     sender: input.sender || { kind: 'user', name: '用户' },
     inputMeta: {

@@ -7,31 +7,48 @@ const worktrees = require('../worktrees');
 const { localTranscriptMessages } = require('../local-transcript');
 const workIndex = require('../work-index');
 
-function promptDocumentsForBlock(block) {
-  if (!block || block.kind === 'compact' || block.kind === 'agent') return [];
-  const chain = store.getChain(block.id);
+function skillDocsFromRefs(refs) {
   const docs = [];
-  // Every prompt is its own skill row stored in block.skills (required prompts
-  // plus extra agent prompts). Rows are rendered separately, never merged.
-  for (const ref of Array.isArray(block.skills) ? block.skills : []) {
+  for (const ref of Array.isArray(refs) ? refs : []) {
     const resolved = store.resolveSkills([ref])[0];
-    if (resolved) docs.push(resolved);
+    if (resolved) docs.push({ ...resolved, id: `skill:${resolved.id}` });
   }
-  // Prompt-only compression nodes contribute their compact Skill rows in chain
-  // order (each row is the compressed content of one compacted subchain).
-  for (const node of chain) {
-    if (node.kind !== 'compact') continue;
-    const rows = Array.isArray(node.compactSkills) ? node.compactSkills : [];
-    rows.forEach((row, index) => {
-      const content = String(row?.content || '');
-      if (!content.trim()) return;
-      docs.push({
-        id: `compact:${node.id}:${row.id || index}`,
-        name: row.name || `压缩 ${index + 1}`,
-        content,
-        compact: true,
+  return docs;
+}
+
+// UI prompt tabs for a Block's own detail view. The Agent root owns the fixed
+// system / env / agent prompts; task nodes do NOT copy or display them again.
+function promptDocumentsForBlock(block) {
+  if (!block || block.kind === 'compact' || block.kind === 'merge' || block.kind === 'background') return [];
+  return skillDocsFromRefs(block.skills);
+}
+
+// Effective system prompt docs sent to the LLM for a Block: always resolved
+// once from the chain's Agent root (plus compressed Skill rows in the chain).
+function systemPromptDocsForBlock(block) {
+  if (!block) return [];
+  const chain = block.id ? store.getChain(block.id) : [block];
+  const root = block.kind === 'agent'
+    ? block
+    : (chain.find(item => item.kind === 'agent') || block);
+  const docs = skillDocsFromRefs(root?.skills);
+  if (block.kind !== 'agent') {
+    // Prompt-only compression nodes contribute their compact Skill rows in
+    // chain order (each row is the compressed content of one compacted subchain).
+    for (const node of chain) {
+      if (node.kind !== 'compact') continue;
+      const rows = Array.isArray(node.compactSkills) ? node.compactSkills : [];
+      rows.forEach((row, index) => {
+        const content = String(row?.content || '');
+        if (!content.trim()) return;
+        docs.push({
+          id: `compact:${node.id}:${row.id || index}`,
+          name: row.name || `压缩 ${index + 1}`,
+          content,
+          compact: true,
+        });
       });
-    });
+    }
   }
   return docs;
 }
@@ -116,7 +133,7 @@ function renderSkillText(content, vars) {
 
 function systemTextForBlock(block) {
   const { vars } = runtimeContextForBlock(block);
-  const docs = promptDocumentsForBlock(block);
+  const docs = systemPromptDocsForBlock(block);
   // Every text sent to the model must come from visible prompt sources
   // (Agent prompts / Skills / compact Skills). Never append hidden engine rules.
   return docs
@@ -329,15 +346,7 @@ function toolMessageForResult(result) {
 function renderedPromptForBlock(block) {
   if (!block) return { docs: [] };
   const { vars } = runtimeContextForBlock(block);
-  let docs = promptDocumentsForBlock(block);
-  if ((block.kind === 'agent' || block.kind === 'compact') && Array.isArray(block.skills)) {
-    docs = block.skills
-      .map(ref => {
-        const resolved = store.resolveSkills([ref])[0];
-        return resolved ? { id: `skill:${resolved.id}`, name: resolved.name, content: resolved.content } : null;
-      })
-      .filter(Boolean);
-  }
+  const docs = promptDocumentsForBlock(block);
   return {
     docs: docs.map(doc => ({
       id: String(doc.id || ''),

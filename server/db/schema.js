@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -809,6 +809,11 @@ function ensureSchema() {
               .run(serialized, hashSkillItems(agentDef.content), skillRow.latest_version);
           }
         }
+      }
+      if (version > 0 && version < 26) {
+        // v26: prompts live once on the Agent root block; task/group nodes no
+        // longer carry copied prompt skill refs.
+        db.exec("UPDATE blocks SET skills = '[]' WHERE kind IN ('task', 'group') AND skills IS NOT NULL AND skills != '[]'");
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');
