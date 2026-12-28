@@ -433,6 +433,43 @@
     zoomValEl.textContent = `${Math.round(cy.zoom() * 100)}%`;
   }
 
+  // Left button is reserved for selecting commits/refs. Panning the graph is
+  // done by dragging with the middle mouse button.
+  let middlePanning = false;
+  let middlePanStart = null;
+  function bindGraphPan() {
+    if (!graphEl) return;
+    graphEl.addEventListener('mousedown', ev => {
+      if (ev.button !== 1 || !cy) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      middlePanning = true;
+      middlePanStart = { x: ev.clientX, y: ev.clientY, pan: { ...cy.pan() } };
+      graphEl.classList.add('mm-panning');
+    }, true);
+    const endPan = () => {
+      if (!middlePanning) return;
+      middlePanning = false;
+      middlePanStart = null;
+      graphEl.classList.remove('mm-panning');
+    };
+    window.addEventListener('mousemove', ev => {
+      if (!middlePanning || !middlePanStart || !cy) return;
+      ev.preventDefault();
+      const dx = ev.clientX - middlePanStart.x;
+      const dy = ev.clientY - middlePanStart.y;
+      cy.pan({ x: middlePanStart.pan.x + dx, y: middlePanStart.pan.y + dy });
+    }, true);
+    window.addEventListener('mouseup', ev => {
+      if (middlePanning && ev.button !== 1) return;
+      endPan();
+    }, true);
+    window.addEventListener('blur', endPan);
+    graphEl.addEventListener('auxclick', ev => {
+      if (ev.button === 1) { ev.preventDefault(); ev.stopPropagation(); }
+    }, true);
+  }
+
   let cyLoading = null;
   function ensureCytoscape() {
     if (window.cytoscape) return Promise.resolve(true);
@@ -493,7 +530,9 @@
         layout: { name: 'preset', fit: false },
         minZoom: 0.35,
         maxZoom: 2.6,
-        wheelSensitivity: 0.25,
+        userPanningEnabled: false,
+        panningEnabled: true,
+        wheelSensitivity: 1.5,
         boxSelectionEnabled: false,
         autoungrabify: true,
         autounselectify: true,
@@ -739,6 +778,7 @@
 
   async function boot() {
     setupChrome();
+    bindGraphPan();
     if (!projectId) {
       graphEmptyEl.textContent = '缺少项目 ID';
       graphEmptyEl.classList.add('show');
