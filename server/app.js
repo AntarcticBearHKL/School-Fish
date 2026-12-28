@@ -398,6 +398,12 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       if (['done', 'error', 'cancelled'].includes(block.status)) continue;
       try { await engine.cancelBlock(block.id); } catch (_) {}
     }
+    const project = store.getProject(conv.projectId);
+    if (project) {
+      try { worktrees.removeConversationWorktrees(segments[2], project, store.listProjects()); } catch (error) {
+        console.error(`remove conversation worktrees failed for ${segments[2]}:`, error?.message || error);
+      }
+    }
     store.deleteConversation(segments[2]);
     engine.publish({ type: 'projects', projects: store.listProjects() });
     return json(res, 200, { ok: true, projects: store.listProjects() });
