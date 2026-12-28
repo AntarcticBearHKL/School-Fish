@@ -46,6 +46,7 @@ const PARAM_I18N = {
   profile: 'Chrome profile directory or name',
   quality: 'JPEG quality 1-100 (default 82)',
   query: 'Query text',
+  paths: 'Paths to delete (relative to the workspace or absolute paths inside it)',
   question: 'A single question or multi-line question text',
   questions: 'Questions to ask',
   scope: 'Search scope: project (current project) or all (all projects)',

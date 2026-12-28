@@ -53,6 +53,7 @@
     ['websearch', 'search'],
     ['webfetch', 'search'],
     ['shell', 'system'],
+    ['delete_paths', 'system'],
     ['mouse', 'system'],
     ['chrome', 'view'],
     ['background_start', 'background'],

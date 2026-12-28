@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 33;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -990,6 +990,62 @@ function ensureSchema() {
           if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldRestrictedSeed)) {
             db.prepare('UPDATE skill_versions SET description = ?, content = ?, content_hash = ? WHERE skill_id = ? AND version = ?')
               .run(orchDef.description || '', serializeSkillItems(orchDef.content), hashSkillItems(orchDef.content), 'agent.orch', skillRow.latest_version);
+          }
+        }
+      }
+      if (version > 0 && version < 32) {
+        // v32: add workspace-confined delete_paths tool and the rule that
+        // shell deletions are avoided in favor of delete_paths.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const { WORKER_TOOLS, SYSTEM_SKILL_CONTENT } = require('../agent-defaults');
+        const oldSystemSeed = [
+          '你是 YAH 的通用 Harness。',
+          '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
+        ];
+        for (const skillId of ['agent.worker.system', 'agent.orch.system']) {
+          const skillRow = db.prepare('SELECT latest_version FROM skills WHERE id = ?').get(skillId);
+          if (!skillRow) continue;
+          const versionRow = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(skillId, skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldSystemSeed)) {
+            db.prepare('UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = ? AND version = ?')
+              .run(serializeSkillItems(SYSTEM_SKILL_CONTENT), hashSkillItems(SYSTEM_SKILL_CONTENT), skillId, skillRow.latest_version);
+          }
+        }
+        const rows = db.prepare("SELECT id, tools FROM blocks WHERE kind IN ('agent', 'task', 'group')").all();
+        for (const row of rows) {
+          let tools = [];
+          try { tools = JSON.parse(row.tools || '[]'); } catch (_) { tools = []; }
+          if (!Array.isArray(tools)) tools = [];
+          const current = new Set(tools.map(String));
+          let changed = false;
+          for (const toolName of WORKER_TOOLS) {
+            if (current.has(toolName)) continue;
+            tools.push(toolName);
+            current.add(toolName);
+            changed = true;
+          }
+          if (changed) db.prepare('UPDATE blocks SET tools = ? WHERE id = ?').run(JSON.stringify(tools), row.id);
+        }
+      }
+      if (version > 0 && version < 33) {
+        // v33: repair the built-in system prompt if v32 wrote an empty list
+        // (the exported constant was missing during that migration).
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const { SYSTEM_SKILL_CONTENT } = require('../agent-defaults');
+        for (const skillId of ['agent.worker.system', 'agent.orch.system']) {
+          const skillRow = db.prepare('SELECT latest_version FROM skills WHERE id = ?').get(skillId);
+          if (!skillRow) continue;
+          const versionRow = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(skillId, skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : [];
+          const oldSeed = [
+            '你是 YAH 的通用 Harness。',
+            '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
+          ];
+          const untouchedOld = Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldSeed);
+          if (!current.length || untouchedOld) {
+            db.prepare('UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = ? AND version = ?')
+              .run(serializeSkillItems(SYSTEM_SKILL_CONTENT), hashSkillItems(SYSTEM_SKILL_CONTENT), skillId, skillRow.latest_version);
           }
         }
       }

@@ -1,6 +1,7 @@
 'use strict';
 
 const { shell } = require('./shell');
+const { deletePathsTool } = require('./delete');
 const web = require('./web');
 const { question } = require('./question');
 const { mergedDefinitions } = require('./definitions');
@@ -79,6 +80,7 @@ handlers.shell = {
     return shell.execute(next, ctx);
   },
 };
+handlers.delete_paths = deletePathsTool();
 handlers.webfetch = web.webfetch;
 handlers.web_search = web.web_search;
 handlers.websearch = {

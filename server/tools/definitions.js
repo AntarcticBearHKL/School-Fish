@@ -40,6 +40,15 @@ const SHELL = fn(
   ['command']
 );
 
+const DELETE_PATHS = fn(
+  'delete_paths',
+  'Delete files or directories inside the current workspace/worktree. Paths outside the workspace, the workspace root itself, and .git are rejected. Use this instead of shell rm/del/rmdir/Remove-Item for workspace cleanup.',
+  {
+    paths: arr('Paths to delete (relative to the workspace or absolute paths that resolve inside it)', { type: 'string' }),
+  },
+  ['paths']
+);
+
 const WEBFETCH = fn(
   'webfetch',
   'Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.',
@@ -274,6 +283,7 @@ const QUESTION = fn(
 
 const OPENCODE = [
   SHELL,
+  DELETE_PATHS,
   WEBFETCH,
   WEBSEARCH,
   MOUSE,
