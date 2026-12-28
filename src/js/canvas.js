@@ -269,7 +269,16 @@
       const sheet = nodeBox(firstVisible.blockId) || elementWorldBox(firstVisible.shell);
       if (!circle || !sheet || sheet.y - circle.bottom < 1) continue;
       const isActive = chainIds.has(firstVisible.blockId);
-      stackLinks.push(`<path class="edge-path main stack-link${isActive ? ' active' : ''}" d="M ${circle.cx} ${Math.round(circle.bottom)} L ${sheet.cx || circle.cx} ${Math.round(sheet.y) + 1}" />`);
+      const color = YAH.worktreeColors
+        ? YAH.worktreeColors.edgeColor({ from: firstVisible.blockId, to: firstVisible.blockId }, byId, colors)
+        : '';
+      const style = color ? ` style="--edge-color:${color}"` : '';
+      const moreEl = wrapper.querySelector(':scope > .stack-more');
+      if (moreEl) {
+        if (color) moreEl.style.setProperty('--stack-link-color', color);
+        else moreEl.style.removeProperty('--stack-link-color');
+      }
+      stackLinks.push(`<path class="edge-path main stack-link${isActive ? ' active' : ''}" d="M ${circle.cx} ${Math.round(circle.bottom)} L ${sheet.cx || circle.cx} ${Math.round(sheet.y) + 1}"${style} />`);
     }
     edgesEl.innerHTML = inactive.map(edge => renderEdge(edge, false)).join('') + active.map(edge => renderEdge(edge, true)).join('') + stackLinks.join('');
   }

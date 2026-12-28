@@ -22,9 +22,8 @@
 .edge-path.branch { stroke-width: 1.6; }
 .edge-path.main { stroke-width: 1.8; }
 .edge-path.active { stroke: var(--edge-color, var(--accent)); stroke-width: 2.4; opacity: 1; stroke-dasharray: none; }
-/* Connector from a collapsed stack's count circle down to its first sheet. */
-.edge-path.stack-link { stroke: #a9b1bc; stroke-width: 2.2; opacity: .95; }
-.edge-path.stack-link.active { stroke: var(--accent); stroke-width: 2.6; opacity: 1; }
+/* Connector from a collapsed stack's count circle down to its first sheet
+   uses the same stroke/opacity rules and worktree edge color as normal edges. */
 
 .node {
   position: absolute;
@@ -330,7 +329,7 @@ body.node-dragging-active, body.node-dragging-active * { user-select: none !impo
 .stack-more:hover { transform: translateX(-50%) scale(1.06); background: #fffaf6; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14), 0 0 0 3px rgba(185, 111, 61, 0.16); }
 .stack-more span { pointer-events: none; }
 /* Always-visible connector from the count circle down to the first sheet. */
-.stack-more::after { content: ''; position: absolute; left: 50%; top: 100%; width: 2px; height: 13px; transform: translateX(-50%); background: #a9b1bc; pointer-events: none; }
+.stack-more::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1.8px; height: 13px; transform: translateX(-50%); background: var(--stack-link-color, #c9ced6); pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .chain-stack > .node-shell.chain-sheet { transition: none; }
