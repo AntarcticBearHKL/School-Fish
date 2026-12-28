@@ -7,7 +7,6 @@ const worktrees = require('../worktrees');
 const { localTranscriptMessages } = require('../local-transcript');
 const workIndex = require('../work-index');
 const agentsRegistry = require('../agents');
-const { AGENTS } = require('../agent-defaults');
 
 function skillDocsFromRefs(refs) {
   const docs = [];
@@ -27,50 +26,69 @@ function docsForAgent(agentId) {
   }
 }
 
-// UI prompt tabs for a Block's own detail view. The canvas Agent root shows
-// every Agent prompt set once (编排者 + Worker); task/group nodes do NOT copy
-// or display fixed prompts again.
-function promptDocumentsForBlock(block) {
-  if (!block || block.kind === 'compact' || block.kind === 'merge' || block.kind === 'background') return [];
-  if (block.kind === 'agent') {
-    const docs = [];
-    const seen = new Set();
-    for (const agent of AGENTS) {
-      for (const doc of docsForAgent(agent.id)) {
-        if (seen.has(doc.id)) continue;
-        seen.add(doc.id);
-        docs.push({ ...doc, name: `${agent.name} · ${doc.name}` });
-      }
-    }
-    return docs;
-  }
-  return skillDocsFromRefs(block.skills);
+function compactDocsFromNode(node) {
+  const rows = Array.isArray(node?.compactSkills) ? node.compactSkills : [];
+  const docs = [];
+  rows.forEach((row, index) => {
+    const content = String(row?.content || '');
+    if (!content.trim()) return;
+    docs.push({
+      id: `compact:${node.id}:${row.id || index}`,
+      name: row.name || `压缩 ${index + 1}`,
+      content,
+      compact: true,
+    });
+  });
+  return docs;
 }
 
-// Effective system prompt docs sent to the LLM for a Block: resolved once
-// from the block's own Agent definition (编排者 / Worker), plus compact rows.
+// Each node is a function of its own live state. This returns only the
+// content owned by that node: an Agent root returns its own stored prompt
+// skills; a task/group returns the live prompt set of the Agent named on that
+// node; compact nodes return their compressed rows. No global prompt catalog
+// is injected here.
+function nodeContent(node) {
+  if (!node) return { promptDocs: [] };
+  if (node.kind === 'compact') return { promptDocs: compactDocsFromNode(node) };
+  if (node.kind === 'merge' || node.kind === 'background') return { promptDocs: [] };
+  if (node.kind === 'agent') {
+    const agentId = String(node.inputMeta?.agentId || 'worker');
+    const name = String(node.inputMeta?.agentName || agentsRegistry.getAgent(agentId)?.name || '');
+    const docs = skillDocsFromRefs(node.skills).map(doc => ({
+      ...doc,
+      name: name ? `${name} · ${doc.name}` : doc.name,
+    }));
+    return { promptDocs: docs };
+  }
+  if (node.kind === 'task' || node.kind === 'group') {
+    const agentId = String(node.inputMeta?.agentId || 'worker');
+    const name = String(agentsRegistry.getAgent(agentId)?.name || '');
+    const docs = docsForAgent(agentId).map(doc => ({
+      ...doc,
+      name: name ? `${name} · ${doc.name}` : doc.name,
+    }));
+    return { promptDocs: docs };
+  }
+  return { promptDocs: [] };
+}
+
+// UI prompt tabs for a Block's own detail view: exactly the prompt docs
+// returned live by that node's content function.
+function promptDocumentsForBlock(block) {
+  if (!block || block.kind === 'compact' || block.kind === 'merge' || block.kind === 'background') return [];
+  return nodeContent(block).promptDocs;
+}
+
+// Effective system prompt docs sent to the LLM for a Block: the current
+// node's own content function plus compact ancestor nodes in chain order.
 function systemPromptDocsForBlock(block) {
   if (!block) return [];
   const chain = block.id ? store.getChain(block.id) : [block];
-  const root = chain.find(item => item.kind === 'agent') || null;
-  const agentId = String(block.inputMeta?.agentId || root?.inputMeta?.agentId || 'worker');
-  const docs = docsForAgent(agentId);
-  if (block.kind !== 'agent') {
-    // Prompt-only compression nodes contribute their compact Skill rows in
-    // chain order (each row is the compressed content of one compacted subchain).
+  const docs = nodeContent(block).promptDocs.slice();
+  if (block.kind !== 'agent' && block.kind !== 'compact') {
     for (const node of chain) {
-      if (node.kind !== 'compact') continue;
-      const rows = Array.isArray(node.compactSkills) ? node.compactSkills : [];
-      rows.forEach((row, index) => {
-        const content = String(row?.content || '');
-        if (!content.trim()) return;
-        docs.push({
-          id: `compact:${node.id}:${row.id || index}`,
-          name: row.name || `压缩 ${index + 1}`,
-          content,
-          compact: true,
-        });
-      });
+      if (node.id === block.id || node.kind !== 'compact') continue;
+      docs.push(...compactDocsFromNode(node));
     }
   }
   return docs;
@@ -186,35 +204,55 @@ function taskAncestorsFor(block) {
   return chain.filter(item => item.id !== block.id && item.kind === 'task');
 }
 
-// Default chain context: every older ancestor contributes its work summary;
-// the most recent 3 task ancestors contribute their full LOCAL transcript
-// (own input + process + result, never inherited history). A summary that is
-// not ready/present falls back to the ancestor's full local transcript, so a
-// fast chain never waits for its async summary job.
+// One chain node returns its own context contribution. Older task ancestors
+// contribute their work summary; the most recent 3 task ancestors contribute
+// their full LOCAL transcript (own input + process + result, never inherited
+// history). A summary that is not ready/present falls back to the ancestor's
+// full local transcript, so a fast chain never waits for its async summary job.
+function nodeContextMessages(node, options = {}) {
+  if (!node || node.kind !== 'task') return [];
+  const index = Number(options.index) || 0;
+  const total = Number(options.total) || 1;
+  const recentStart = Math.max(0, total - 3);
+  const summary = String(node.summary || '').trim();
+  const ready = node.summaryStatus === 'ready' && summary;
+  if (index < recentStart && ready) {
+    const title = String(node.inputMeta?.title || node.result || '').split(/\r?\n/)[0].slice(0, 80) || node.id;
+    return [{
+      role: 'user',
+      content: `【历史工作摘要 · ${title}】\n${summary}`,
+    }];
+  }
+  return localTranscriptMessages(node);
+}
+
+// Context is built by walking the Block's chain from head to tail and
+// concatenating each node's live content function result in order.
+function chainContextMessages(block) {
+  if (!block?.id) return [];
+  const chain = store.getChain(block.id).filter(item => item.id !== block.id);
+  const taskTotal = chain.filter(item => item.kind === 'task').length;
+  const messages = [];
+  let taskIndex = 0;
+  for (const node of chain) {
+    if (node.kind !== 'task') continue;
+    messages.push(...nodeContextMessages(node, { index: taskIndex, total: taskTotal }));
+    taskIndex += 1;
+  }
+  return messages;
+}
+
 function ancestorContextMessages(ancestors) {
   const list = Array.isArray(ancestors) ? ancestors : [];
-  const recentStart = Math.max(0, list.length - 3);
   const messages = [];
-  list.forEach((item, index) => {
-    const summary = String(item.summary || '').trim();
-    const ready = item.summaryStatus === 'ready' && summary;
-    if (index < recentStart && ready) {
-      const title = String(item.inputMeta?.title || item.result || '').split(/\r?\n/)[0].slice(0, 80) || item.id;
-      messages.push({
-        role: 'user',
-        content: `【历史工作摘要 · ${title}】\n${summary}`,
-      });
-    } else {
-      messages.push(...localTranscriptMessages(item));
-    }
-  });
+  list.forEach((item, index) => messages.push(...nodeContextMessages(item, { index, total: list.length })));
   return messages;
 }
 
 function buildInitialWorking(block) {
   const system = systemTextForBlock(block).trim();
   const ancestors = taskAncestorsFor(block);
-  const history = ancestorContextMessages(ancestors);
+  const history = chainContextMessages(block);
   // Chain inheritance is a (weak) work reference: it helps archive tiers and
   // shows which older Blocks keep being used by descendants.
   for (const ancestor of ancestors) {
@@ -383,7 +421,10 @@ function renderedPromptForBlock(block) {
 module.exports = {
   runtimeContextForBlock,
   renderedPromptForBlock,
+  nodeContent,
   taskAncestorsFor,
+  nodeContextMessages,
+  chainContextMessages,
   ancestorContextMessages,
   buildInitialWorking,
   buildWorkContinuationWorking,

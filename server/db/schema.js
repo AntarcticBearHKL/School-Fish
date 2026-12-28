@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -942,6 +942,35 @@ function ensureSchema() {
           }
           if (changed) {
             db.prepare('UPDATE blocks SET input_meta = ? WHERE id = ?').run(JSON.stringify(meta), row.id);
+          }
+        }
+      }
+      if (version > 0 && version < 30) {
+        // v30: Orchestrator is not forbidden from calling any tools; remove
+        // the "first action must be dispatch_tasks" prompt restriction that
+        // was briefly added, keeping only the original guidance.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const { ORCH_REQUIRED_SKILLS } = require('../agent-defaults');
+        const orchDef = ORCH_REQUIRED_SKILLS.find(skill => skill.id === 'agent.orch');
+        const oldRestrictedSeed = [
+          '你是叫作Orchestrator的Agent',
+          '## 执行约定',
+          '- 你是 Orchestrator：所有新需求都先由你处理。你不允许亲自解决任何问题，只负责分析需求、拆分任务、发布并行任务和汇报结果。',
+          '- 你的第一个动作必须是调用 `dispatch_tasks` 发布至少一个执行任务；在调用 `dispatch_tasks` 之前，不得调用任何其他工具，也不要自己读文件、搜索或运行命令来调查，需要了解现状时全部交给子任务。',
+          '- 即使是简单任务也要发布一个执行节点，不能由你自己完成。',
+          '- 拆分任务时尽可能最大化并行。',
+          '- 收到并行结果后负责汇总并向用户汇报；发现缺失或失败可以继续调用 `dispatch_tasks` 分派后续任务。',
+          '## 输出格式',
+          '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
+          '- 不要输出纯文本流水账或空泛客套。',
+        ];
+        const skillRow = db.prepare("SELECT latest_version FROM skills WHERE id = 'agent.orch'").get();
+        if (orchDef && skillRow) {
+          const versionRow = db.prepare("SELECT * FROM skill_versions WHERE skill_id = 'agent.orch' AND version = ?").get(skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldRestrictedSeed)) {
+            db.prepare('UPDATE skill_versions SET description = ?, content = ?, content_hash = ? WHERE skill_id = ? AND version = ?')
+              .run(orchDef.description || '', serializeSkillItems(orchDef.content), hashSkillItems(orchDef.content), 'agent.orch', skillRow.latest_version);
           }
         }
       }
