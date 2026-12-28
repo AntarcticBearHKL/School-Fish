@@ -16,6 +16,8 @@ const processGuard = require('../tools/process-guard');
 const toolRunner = require('./tool-runner');
 
 const TERMINAL = new Set(['done', 'error', 'cancelled']);
+const APPROVAL_AUTO_DENY_MS = 30000;
+const approvalTimers = new Map(); // blockId -> timeout for permission approvals
 const active = new Map();
 const deleting = new Set();
 let booted = false;
@@ -314,6 +316,35 @@ function recordApprovalNotification(block, pending, resolution) {
   }
 }
 
+function clearApprovalTimer(blockId) {
+  const timer = approvalTimers.get(blockId);
+  if (timer) clearTimeout(timer);
+  approvalTimers.delete(blockId);
+}
+
+// Permission approvals (not tool-timeout continuation prompts) are
+// automatically denied when the user does not respond within 30 seconds.
+function scheduleApprovalAutoDeny(block, pending) {
+  if (!block?.id || !pending || pending.type !== 'approval') return;
+  if (pending.payload?.timeout) return;
+  clearApprovalTimer(block.id);
+  const createdAt = Number(pending.createdAt) || Date.now();
+  const elapsed = Math.max(0, Date.now() - createdAt);
+  const delay = Math.max(0, APPROVAL_AUTO_DENY_MS - elapsed);
+  const timer = setTimeout(() => {
+    approvalTimers.delete(block.id);
+    const fresh = store.getBlock(block.id);
+    if (!fresh || fresh.status !== 'waiting' || fresh.pending?.id !== pending.id) return;
+    resolveBlock(fresh.id, {
+      pendingId: pending.id,
+      decision: 'deny',
+      auto: true,
+    }).catch(error => console.error('auto-deny approval failed:', error?.message || error));
+  }, delay);
+  if (timer.unref) timer.unref();
+  approvalTimers.set(block.id, timer);
+}
+
 async function resolveBlock(blockId, body = {}) {
   const block = store.getBlock(blockId);
   if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
@@ -326,6 +357,7 @@ async function resolveBlock(blockId, body = {}) {
   if (pendingId && pendingId !== pending.id) {
     throw Object.assign(new Error('pending id mismatch'), { status: 409 });
   }
+  clearApprovalTimer(blockId);
   const resolution = { decision: body.decision, answer: body.answer, auto: body.auto === true };
   recordApprovalNotification(block, pending, resolution);
   // Start resume in the background; HTTP/SSE clients observe progress via events.
@@ -565,6 +597,9 @@ function init() {
   // by the pipeline + MergeManager instead of restarting the model loop.
   for (const block of store.listBlocksWithStatus('waiting')) {
     events.publish({ type: 'block', block });
+    if (block.pending?.type === 'approval' && !block.pending.payload?.timeout) {
+      scheduleApprovalAutoDeny(block, block.pending);
+    }
   }
   booted = true;
   events.publish({ type: 'projects', projects: store.listProjects() });
@@ -593,6 +628,8 @@ module.exports = {
   publishProjects,
   updateConversationLifecycle,
   resolveBlock,
+  scheduleApprovalAutoDeny,
+  clearApprovalTimer,
   cancelBlock,
   pauseBlock,
   restartBlock,

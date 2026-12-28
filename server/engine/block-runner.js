@@ -118,6 +118,11 @@ async function pauseWithPending(blockId, runtime, saver, pending) {
   store.recomputeBlockStats(blockId);
   const waiting = store.getBlock(blockId);
   publishBlock(waiting);
+  if (pending?.type === 'approval' && !pending.payload?.timeout) {
+    try { require('./lifecycle').scheduleApprovalAutoDeny(waiting, pending); } catch (error) {
+      console.error('schedule approval auto-deny failed:', error?.message || error);
+    }
+  }
   return waiting;
 }
 
@@ -505,7 +510,8 @@ async function resumeWaiting(blockId, { pending, resolution, signal } = {}) {
       } else if (isTimeout) {
         item = toolRunner.resultItem(callItem, toolRunner.cancelTimedOutCall(callItem));
       } else {
-        item = toolRunner.failedItem(callItem, 'denied', '用户拒绝执行该工具');
+        const denyMessage = resolution?.auto ? '30 秒未确认，已自动拒绝执行该工具' : '用户拒绝执行该工具';
+        item = toolRunner.failedItem(callItem, 'denied', denyMessage);
       }
     } else if (pending.type === 'question') {
       const rawAnswer = resolution?.answer;
