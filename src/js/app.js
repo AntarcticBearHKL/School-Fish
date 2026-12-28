@@ -797,7 +797,7 @@
     onWorkMemory: projectId => openWorkMemoryWindow(projectId),
     onConversationContextMenu: (conversationId, x, y) => {
       YAH.contextmenu.open([
-        { label: '发布分支…', action: () => YAH.modals.openPublishConversation(conversationId) },
+        { label: '发布分支…', icon: dom.ICONS.publish, action: () => YAH.modals.openPublishConversation(conversationId) },
         { label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameConversation(conversationId) },
         { label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteConversation(conversationId) },
       ], x, y);
