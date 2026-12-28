@@ -11,6 +11,7 @@ const providerStore = require('./provider-store');
 const providerRuntimeService = require('./provider-runtime-service');
 const memory = require('./memory');
 const workIndex = require('./work-index');
+const workAsk = require('./work-ask');
 const summaryJobs = require('./engine/summary');
 const agentMemory = require('./agent-memory');
 const projectLayout = require('./project-layout');
@@ -270,6 +271,19 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const mem = memory.rescanProject(segments[2]) || memory.getMemory(segments[2]);
     return json(res, 200, { memory: mem });
   }
+  if (pathname === '/api/work/ask-default' && method === 'GET') {
+    return json(res, 200, { prompt: workAsk.WORK_ASK_PROMPT });
+  }
+  if (pathname === '/api/work/ask' && method === 'POST') {
+    const blockId = String(body?.blockId || '').trim();
+    if (!blockId) throw Object.assign(new Error('blockId is required'), { status: 400 });
+    const trace = await workAsk.askBlock({
+      blockId,
+      questions: body?.questions ?? body?.question ?? '',
+      prompt: body?.prompt ?? '',
+    });
+    return json(res, 200, trace);
+  }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'work-index' && !segments[4] && method === 'GET') {
     const project = store.getProject(segments[2]);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
@@ -506,7 +520,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       const block = store.getBlock(blockId);
       if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
       const result = workIndex.getWork(blockId, {
-        mode: url.searchParams.get('mode') === 'process' ? 'process' : 'result',
+        mode: url.searchParams.get('mode') || 'summary',
         cursor: Number(url.searchParams.get('cursor')) || 0,
         sourceBlockId: '',
       });

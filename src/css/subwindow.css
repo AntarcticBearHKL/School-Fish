@@ -345,3 +345,8 @@ body.electron.window-maximized #app.subwin {
 .work-detail .subbtn:hover { background: var(--surface-hover, #f5f6f8); }
 .work-detail .subbtn.primary { border-color: #4f86c6; background: #4f86c6; color: #fff; }
 .work-detail .subbtn:disabled { opacity: .55; cursor: default; }
+.work-ask-label { display: block; margin: 12px 0 5px; color: var(--dim); font-size: 12px; font-weight: 600; }
+.work-ask-textarea { display: block; width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 9px; background: #fff; color: var(--text); font-family: var(--mono, monospace); font-size: 12px; line-height: 1.6; resize: vertical; outline: none; }
+.work-ask-textarea:focus { border-color: #4f86c6; box-shadow: 0 0 0 3px rgba(79, 134, 198, 0.14); }
+.work-ask-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 8px 0 4px; }
+.work-ask-hint { color: var(--faint); font-size: 11.5px; line-height: 1.5; }

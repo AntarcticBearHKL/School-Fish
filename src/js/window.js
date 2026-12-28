@@ -946,9 +946,16 @@
     let includeArchived = true;
     let activeId = '';
     let detail = null;
+    let detailMode = 'summary';
     let detailLoading = false;
     let detailError = '';
     let notice = '';
+    // LLM ask debug state (prompt -> questions -> input -> output).
+    let askPromptDefault = '';
+    let askPrompt = '';
+    let askQuestions = '';
+    let askTrace = null;
+    let askRunning = false;
 
     subcontent.innerHTML = `<div class="work-window">
       <form class="work-search" id="work-search-form">
@@ -1023,42 +1030,94 @@
       subrail.scrollTop = railScrollTop;
     }
 
+    function askMeta(trace) {
+      const parts = [];
+      if (trace.model) parts.push(`模型：${trace.model}`);
+      if (trace.usage) {
+        parts.push(`输入 ${Number(trace.usage.inputTokens) || 0} tokens`);
+        parts.push(`输出 ${Number(trace.usage.outputTokens) || 0} tokens`);
+      }
+      parts.push(`耗时 ${Number(trace.durationMs) || 0}ms`);
+      if (trace.customPrompt) parts.push('自定义提示词');
+      return parts.join(' · ');
+    }
+
+    function renderAskHtml() {
+      const disabled = askRunning ? ' disabled' : '';
+      const promptValue = askPrompt || askPromptDefault;
+      const trace = askTrace;
+      const traceHtml = trace ? `
+        <section class="work-section">
+          <h3 class="work-section-title">1 · 提示词（System Prompt）</h3>
+          <pre class="pane-code work-code">${esc(trace.systemPrompt || '')}</pre>
+        </section>
+        <section class="work-section">
+          <h3 class="work-section-title">2 · 问题（${(trace.questions || []).length} 个）</h3>
+          <pre class="pane-code work-code">${esc((trace.questions || []).map((question, index) => `${index + 1}. ${question}`).join('\n'))}</pre>
+        </section>
+        <section class="work-section">
+          <h3 class="work-section-title">3 · 输入（完整 user 内容）</h3>
+          <pre class="pane-code work-code">${esc(trace.input || '')}</pre>
+        </section>
+        <section class="work-section">
+          <h3 class="work-section-title">4 · 输出（LLM 回复，直接作为工具返回）</h3>
+          ${trace.error ? `<div class="pane-text tool-error">${esc(trace.error)}</div>` : `<div class="work-summary">${dom.rich(trace.output || '（空）')}</div>`}
+          <div class="work-detail-meta" style="margin-top:8px">${esc(askMeta(trace))}</div>
+        </section>` : '';
+      return `<section class="work-section">
+        <h3 class="work-section-title">LLM 调试：可自行修改提示词与问题</h3>
+        <label class="work-ask-label" for="work-ask-prompt">提示词（System Prompt）</label>
+        <textarea class="work-ask-textarea" id="work-ask-prompt" rows="7" placeholder="输入自定义提示词…"${disabled}>${esc(promptValue)}</textarea>
+        <div class="work-ask-row">
+          <span class="work-ask-hint">默认使用内置的工作记忆总结提示词，可修改后重新运行。</span>
+          <button class="subbtn" type="button" data-work-action="reset-prompt"${disabled}>恢复默认提示词</button>
+        </div>
+        <label class="work-ask-label" for="work-ask-questions">问题（一行一个，按顺序回答）</label>
+        <textarea class="work-ask-textarea" id="work-ask-questions" rows="5" placeholder="例如：这个 Block 改了哪些文件？&#10;验证命令是什么，结果如何？"${disabled}>${esc(askQuestions)}</textarea>
+        <div class="work-ask-row">
+          <button class="subbtn primary" type="button" data-work-action="run-ask"${disabled}>${askRunning ? 'LLM 调用中…' : '运行 LLM 总结'}</button>
+          <span class="work-ask-hint">会把这个 Block 的完整内容 + 上述问题 + 提示词发送给模型，输出直接作为 work_get(ask) 的返回。</span>
+        </div>
+      </section>${traceHtml}`;
+    }
+
     function renderDetailHtml() {
       const item = activeItem();
-      if (!item && !detail) return '<div class="pane pane-empty">选择左侧的 Block，或在上方输入检索内容模拟 work_search。</div>';
+      if (!item && !detail && detailMode !== 'ask') return '<div class="pane pane-empty">选择左侧的 Block，或在上方输入检索内容模拟 work_search。</div>';
       const info = detail?.info || item || {};
       const blockId = info.blockId || item?.blockId || activeId;
       const metaParts = metaLine(item || info);
-      const summaryBlock = (() => {
-        const summary = info.summary || item?.summary || '';
-        if (summary) return `<section class="work-section"><h3 class="work-section-title">工作摘要</h3><div class="work-summary">${dom.rich(summary)}</div></section>`;
-        if (item?.summaryStatus === 'pending' || info.summaryStatus === 'pending') return '<section class="work-section"><h3 class="work-section-title">工作摘要</h3><div class="pane-empty">摘要正在异步生成…</div></section>';
-        if (item?.summaryStatus === 'failed' || info.summaryStatus === 'failed') return `<section class="work-section"><h3 class="work-section-title">工作摘要</h3><div class="pane-text tool-error">摘要失败：${esc(item?.summaryError || info.summaryError || '未知错误')}</div></section>`;
-        return '';
-      })();
-      const tabs = detail ? `<div class="work-detail-tabs">
-        <button class="subbtn${detail.mode === 'result' ? ' primary' : ''}" type="button" data-work-action="result">结果 (work_get result)</button>
-        <button class="subbtn${detail.mode === 'process' ? ' primary' : ''}" type="button" data-work-action="process">过程 (work_get process)</button>
+      const tabs = `<div class="work-detail-tabs">
+        <button class="subbtn${detailMode === 'summary' ? ' primary' : ''}" type="button" data-work-action="summary">摘要</button>
+        <button class="subbtn${detailMode === 'result' ? ' primary' : ''}" type="button" data-work-action="result">完整回复</button>
+        <button class="subbtn${detailMode === 'ask' ? ' primary' : ''}" type="button" data-work-action="ask">提问总结 (LLM)</button>
+        <button class="subbtn${detailMode === 'process' ? ' primary' : ''}" type="button" data-work-action="process">过程</button>
         ${item && !item.archived ? '<button class="subbtn" type="button" data-work-action="archive">归档此 Block</button><button class="subbtn" type="button" data-work-action="archive-chain">归档祖先链</button>' : ''}
         ${item && item.archived ? '<button class="subbtn primary" type="button" data-work-action="restore">恢复归档</button>' : ''}
-      </div>` : '';
+      </div>`;
       const body = (() => {
+        if (detailMode === 'ask') return renderAskHtml();
         if (detailLoading) return '<div class="pane-empty">读取中…</div>';
         if (detailError) return `<div class="pane-text tool-error">${esc(detailError)}</div>`;
-        if (!detail) return '';
-        const label = detail.mode === 'process' ? '完整本地过程（分页）' : '完整结果';
-        const pageInfo = `第 ${detail.cursor}–${detail.cursor + detail.content.length} / ${detail.totalChars} 字符`;
+        if (!detail || detail.mode !== detailMode) return '';
+        if (detailMode === 'process') {
+          const pageInfo = `第 ${detail.cursor}–${detail.cursor + detail.content.length} / ${detail.totalChars} 字符`;
+          return `<section class="work-section">
+            <h3 class="work-section-title">完整本地过程（分页） <span class="work-page-info">${esc(pageInfo)}</span></h3>
+            <pre class="pane-code work-code">${esc(detail.content || '（空）')}</pre>
+            ${detail.nextCursor != null ? `<button class="subbtn" type="button" data-work-action="more">加载下一页（cursor=${detail.nextCursor}）</button>` : ''}
+          </section>`;
+        }
+        const label = detailMode === 'summary' ? '一句话总结（work_get summary）' : '完整回复内容（work_get result）';
         return `<section class="work-section">
-          <h3 class="work-section-title">${esc(label)} <span class="work-page-info">${esc(pageInfo)}</span></h3>
-          <pre class="pane-code work-code">${esc(detail.content || '（空）')}</pre>
-          ${detail.nextCursor != null ? `<button class="subbtn" type="button" data-work-action="more">加载下一页（cursor=${detail.nextCursor}）</button>` : ''}
+          <h3 class="work-section-title">${esc(label)} <span class="work-page-info">${esc((detail.content || '').length)} 字符</span></h3>
+          <div class="work-summary">${dom.rich(detail.content || '（空）')}</div>
         </section>`;
       })();
       return `<div class="pane work-detail">
         <h2 class="work-detail-title">${esc(item?.title || info.title || blockId)}</h2>
         <div class="work-detail-meta">${esc(metaParts)} · ${esc(fmtTime(info.updatedAt || info.createdAt))}</div>
         <div class="work-detail-id">blockId: <code>${esc(blockId)}</code>${info.branch ? ` · 分支 ${esc(info.branch)}` : ''}${info.archived ? ' · 已归档' : ''}</div>
-        ${summaryBlock}
         ${tabs}
         ${body}
       </div>`;
@@ -1071,8 +1130,24 @@
       contentEl.innerHTML = renderDetailHtml();
     }
 
-    async function loadDetail(blockId, mode = 'result', reset = true) {
+    function collectAskDraft() {
+      const promptEl = contentEl.querySelector('#work-ask-prompt');
+      if (promptEl) askPrompt = promptEl.value;
+      const questionsEl = contentEl.querySelector('#work-ask-questions');
+      if (questionsEl) askQuestions = questionsEl.value;
+    }
+
+    async function loadDetail(blockId, mode = 'summary', reset = true) {
       if (!blockId) return;
+      detailMode = mode;
+      if (mode === 'ask') {
+        detail = null;
+        detailLoading = false;
+        detailError = '';
+        if (!askPrompt) askPrompt = askPromptDefault;
+        render();
+        return;
+      }
       if (reset) detail = null;
       detailLoading = true;
       detailError = '';
@@ -1095,6 +1170,42 @@
           detailLoading = false;
           render();
         }
+      }
+    }
+
+    async function runAsk() {
+      if (askRunning || !activeId) return;
+      collectAskDraft();
+      if (!String(askQuestions || '').trim()) {
+        setNotice('请先在「提问总结」里填写至少一个问题（一行一个）');
+        return;
+      }
+      setNotice('');
+      askRunning = true;
+      askTrace = null;
+      const blockId = activeId;
+      const prompt = askPrompt || askPromptDefault;
+      const questions = askQuestions;
+      render();
+      try {
+        const trace = await api.askWork({ blockId, prompt, questions });
+        if (activeId !== blockId || detailMode !== 'ask') return;
+        askTrace = trace;
+      } catch (error) {
+        if (activeId !== blockId || detailMode !== 'ask') return;
+        askTrace = {
+          ok: false,
+          blockId,
+          systemPrompt: prompt,
+          questions: String(questions || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+          input: '',
+          output: '',
+          error: String(error?.message || error || 'LLM 调用失败'),
+          durationMs: 0,
+        };
+      } finally {
+        askRunning = false;
+        if (activeId === blockId && detailMode === 'ask') render();
       }
     }
 
@@ -1125,8 +1236,11 @@
       activeId = blockId;
       detail = null;
       detailError = '';
+      detailMode = 'summary';
+      askTrace = null;
+      askQuestions = '';
       render();
-      loadDetail(blockId, 'result');
+      loadDetail(blockId, 'summary');
     }
 
     async function loadList(keepDetail = true) {
@@ -1138,24 +1252,36 @@
           searchResults = searchResults.map(item => byId.get(item.blockId) || item);
         }
         document.title = '工作检索与记忆';
-        if (!keepDetail) { detail = null; detailError = ''; }
+        if (!keepDetail) { detail = null; detailError = ''; detailMode = 'summary'; }
         if (!activeId && listItems().length) activeId = listItems()[0].blockId;
         render();
-        if (activeId && !detail && !detailLoading) loadDetail(activeId, 'result');
+        if (activeId && !detail && !detailLoading && detailMode !== 'ask') loadDetail(activeId, detailMode || 'summary');
       } catch (_) {
         if (!items.length) renderEmpty('—');
       }
     }
 
+    contentEl.addEventListener('input', ev => {
+      if (ev.target?.id === 'work-ask-prompt') askPrompt = ev.target.value;
+      else if (ev.target?.id === 'work-ask-questions') askQuestions = ev.target.value;
+    });
+
     contentEl.addEventListener('click', async ev => {
       const btn = ev.target.closest?.('[data-work-action]');
       if (!btn) return;
       const action = btn.dataset.workAction;
-      if (action === 'result' || action === 'process') {
+      if (action === 'summary' || action === 'result' || action === 'ask' || action === 'process') {
         if (activeId) loadDetail(activeId, action);
         return;
       }
       if (action === 'more') { loadMore(); return; }
+      if (action === 'reset-prompt') {
+        collectAskDraft();
+        askPrompt = askPromptDefault;
+        render();
+        return;
+      }
+      if (action === 'run-ask') { runAsk(); return; }
       if (!activeId) return;
       btn.disabled = true;
       try {
@@ -1187,9 +1313,12 @@
         searchResults = [];
         setNotice('');
         detail = null;
+        detailMode = 'summary';
+        askTrace = null;
+        askQuestions = '';
         activeId = items[0]?.blockId || '';
         render();
-        if (activeId) loadDetail(activeId, 'result');
+        if (activeId) loadDetail(activeId, 'summary');
         return;
       }
       query = nextQuery;
@@ -1201,9 +1330,12 @@
         activeId = searchResults[0]?.blockId || '';
         detail = null;
         detailError = '';
+        detailMode = 'summary';
+        askTrace = null;
+        askQuestions = '';
         setNotice(`work_search("${query}", scope=${scope}, include_archived=${includeArchived}) 返回 ${searchResults.length} 个候选`);
         render();
-        if (activeId) loadDetail(activeId, 'result');
+        if (activeId) loadDetail(activeId, 'summary');
       } catch (error) {
         searching = true;
         searchResults = [];
@@ -1221,9 +1353,12 @@
       setNotice('');
       detail = null;
       detailError = '';
+      detailMode = 'summary';
+      askTrace = null;
+      askQuestions = '';
       activeId = items[0]?.blockId || '';
       render();
-      if (activeId) loadDetail(activeId, 'result');
+      if (activeId) loadDetail(activeId, 'summary');
     });
 
     api.subscribeEvents(event => {
@@ -1238,6 +1373,12 @@
         render();
       }
     });
+
+    api.getWorkAskDefault().then(res => {
+      askPromptDefault = String(res?.prompt || '');
+      if (!askPrompt) askPrompt = askPromptDefault;
+      if (detailMode === 'ask') render();
+    }).catch(() => {});
 
     loadList(false);
   }

@@ -1,14 +1,19 @@
 'use strict';
 
-// work_search / work_get: retrieve previous Blocks through the work index
-// (summary vectors + keyword metadata). Only work_get counts as a strong
-// reference; work_search records a lightweight search_hit for debugging.
+// work_search / work_get: retrieve previous Blocks through the work index.
+// work_get has three practical choices (+ optional process debug):
+//  - summary: one-line Block work summary
+//  - result:  the entire final reply content of the Block
+//  - ask:     send the Block's complete content plus a list of questions to
+//             the model with a designed prompt, and return the model's reply
+// Only work_get / its ask call counts as a strong reference.
 const workIndex = require('../work-index');
+const workAsk = require('../work-ask');
 
 function workSearchTool() {
   return {
     name: 'work_search',
-    description: '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记；需要完整结果或完整过程时再用 work_get 读取。',
+    description: '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记。拿到候选后用 work_get 选择：mode="summary" 取一句话总结，mode="result" 取整个 Block 的回复内容，mode="ask" 把整个 Block 内容和你的问题交给 LLM 总结回答。',
     parallelSafe: true,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -52,37 +57,40 @@ function workSearchTool() {
 function workGetTool() {
   return {
     name: 'work_get',
-    description: '读取指定历史 Block 的完整结果（mode="result"）或完整本地工作过程（mode="process"：输入、工具调用与结果、最终结果）。结果较长时分页返回，用 nextCursor 继续读取；每次只返回一页。调用此工具会被计为强引用。',
-    parallelSafe: true,
+    description: '读取 work_search 找到的历史 Block。mode="summary" 直接返回该 Block 的一句话总结；mode="result" 直接返回该 Block 的完整回复内容；mode="ask" 把整个 Block 的完整内容（输入、工作过程、工具调用与结果、最终结果）和 questions 中的问题交给 LLM，按提示词总结后直接把 LLM 的回复作为工具结果返回；mode="process" 分页返回完整本地工作过程（调试用）。ask 参数 questions 可以是问题列表或一段按行分隔的问题文本。',
+    parallelSafe: false,
     requiresApproval: false,
-    timeoutMs: 30000,
+    timeoutMs: 180000,
     async execute(args, ctx) {
       const blockId = String(args?.blockId || args?.block_id || '').trim();
       if (!blockId) throw new Error('blockId is required');
-      const mode = args?.mode === 'process' ? 'process' : 'result';
-      const cursor = Math.max(0, Number(args?.cursor) || 0);
-      const result = workIndex.getWork(blockId, {
-        mode,
-        cursor,
-        sourceBlockId: ctx?.blockId || '',
-      });
-      return {
-        blockId: result.blockId,
-        title: result.title,
-        mode: result.mode,
-        content: result.content,
-        cursor: result.cursor,
-        nextCursor: result.nextCursor,
-        totalChars: result.totalChars,
-        done: result.done,
-        summary: result.summary,
-        summaryTokens: result.summaryTokens,
-        summaryTokensEstimated: result.summaryTokensEstimated,
-        status: result.status,
-        branch: result.branch,
-        archived: result.archived,
-        refCount: result.refCount,
-      };
+      const rawMode = String(args?.mode || 'summary').toLowerCase();
+      const mode = ['summary', 'result', 'ask', 'process'].includes(rawMode) ? rawMode : 'summary';
+      const sourceBlockId = ctx?.blockId || '';
+      if (mode === 'ask') {
+        const questions = args?.questions ?? args?.question ?? '';
+        const trace = await workAsk.askBlock({ blockId, questions });
+        if (!trace.ok) throw new Error(trace.error || 'work ask failed');
+        try { workIndex.recordReference(blockId, sourceBlockId, 'ask', { dedupeMs: 5 * 60 * 1000, strong: true }); } catch (_) {}
+        return trace.output;
+      }
+      if (mode === 'process') {
+        const cursor = Math.max(0, Number(args?.cursor) || 0);
+        const result = workIndex.getWork(blockId, { mode: 'process', cursor, sourceBlockId });
+        return {
+          blockId: result.blockId,
+          title: result.title,
+          mode: result.mode,
+          content: result.content,
+          cursor: result.cursor,
+          nextCursor: result.nextCursor,
+          totalChars: result.totalChars,
+          done: result.done,
+        };
+      }
+      const result = workIndex.getWork(blockId, { mode, sourceBlockId });
+      if (mode === 'summary') return result.content || '（暂无摘要）';
+      return result.content || '';
     },
   };
 }

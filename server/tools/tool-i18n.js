@@ -64,16 +64,18 @@ const TOOL_I18N = {
   knowledge_delete: t('删除项目知识', '按 key 删除项目知识 JSON 中的一条内容。', {
     key: '要删除的知识 key',
   }),
-  work_search: t('检索工作记忆', '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记；需要完整结果或完整过程时再用 work_get 读取。', {
+  work_search: t('检索工作记忆', '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记。拿到候选后用 work_get 选择：mode="summary" 取一句话总结，mode="result" 取整个 Block 的回复内容，mode="ask" 把整个 Block 内容和你的问题交给 LLM 总结回答。', {
     query: '检索问题或关键词，描述你要找的历史工作',
     limit: '返回候选数量（1-20，默认 5）',
     scope: '检索范围：project（默认，当前项目）或 all（所有项目）',
     include_archived: '是否包含已归档 Block（默认 true）',
   }),
-  work_get: t('读取历史 Block', '读取指定历史 Block 的完整结果（mode="result"）或完整本地工作过程（mode="process"：输入、工具调用与结果、最终结果）。结果较长时分页返回，用 nextCursor 继续读取；每次只返回一页。调用此工具会被计为强引用。', {
+  work_get: t('读取历史 Block', '读取 work_search 找到的历史 Block。mode="summary" 直接返回该 Block 的一句话总结；mode="result" 直接返回该 Block 的完整回复内容；mode="ask" 把整个 Block 的完整内容（输入、工作过程、工具调用与结果、最终结果）和 questions 中的问题交给 LLM，按提示词总结后直接把 LLM 的回复作为工具结果返回；mode="process" 分页返回完整本地工作过程（调试用）。ask 参数 questions 可以是问题列表或一段按行分隔的问题文本。', {
     blockId: 'work_search 返回或已知的 Block ID',
-    mode: '读取内容：result（默认，最终结果）或 process（完整本地工作过程，分页）',
-    cursor: '分页游标（默认 0；继续读取时传上一页的 nextCursor）',
+    mode: '读取方式：summary（默认，一句话总结）、result（完整回复内容）、ask（LLM 根据整个 Block 内容回答 questions）、process（完整本地过程，分页）',
+    questions: '模式为 ask 时要问 LLM 的一连串问题（按顺序回答）',
+    question: '模式为 ask 时的单个问题或多行问题文本（questions 的别名）',
+    cursor: '分页游标（仅 process，默认 0；继续读取时传上一页的 nextCursor）',
   }),
 };
 
@@ -115,7 +117,8 @@ const PARAM_I18N = {
   profile: 'Chrome 配置目录或名称',
   quality: 'JPEG 质量（1-100，默认 82）',
   query: '查询内容',
-  questions: '要提问的问题（1-5 个）',
+  question: '单个问题或多行问题文本',
+  questions: '要提问的问题列表',
   scope: '检索范围：project（当前项目）或 all（所有项目）',
   selector: 'CSS 选择器',
   state: '选择器状态（默认可见）',

@@ -15,8 +15,8 @@ const RECENT_REF_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const REF_DEDUPE_MS = 10 * 60 * 1000;
 const HOT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const PAGE_CHARS = 16000;
-const STRONG_KINDS = new Set(['get_result', 'get_full']);
-const REF_WEIGHTS = { chain_inherit: 1, search_hit: 0.25, get_result: 1, get_full: 2, manual_pin: 0.5 };
+const STRONG_KINDS = new Set(['get_result', 'get_full', 'ask']);
+const REF_WEIGHTS = { chain_inherit: 1, search_hit: 0.25, get_result: 1, get_full: 2, ask: 2, manual_pin: 0.5 };
 
 function hash32(value) {
   let h = 0x811c9dc5;
@@ -378,18 +378,26 @@ function pageText(text, cursor, pageChars) {
   };
 }
 
-// work_get: mode "result" returns the Block's final result; mode "process"
-// returns the full LOCAL work transcript (input + tool calls/results + result),
-// always paginated by characters. Only this call counts as a strong reference.
+// work_get modes:
+//  - summary: the Block's one-line work summary (falls back to its title)
+//  - result:  the Block's entire final reply content
+//  - process: the full LOCAL work transcript (input + tools + result), paginated
+// Only work_get / work-ask from a tool counts as a strong reference.
 function getWork(blockId, options = {}) {
   const id = String(blockId || '').trim();
   const block = id ? store.getBlock(id) : null;
   if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
-  const mode = options.mode === 'process' ? 'process' : 'result';
+  const requested = String(options.mode || 'summary');
+  const mode = ['summary', 'result', 'process'].includes(requested) ? requested : 'summary';
   const sourceBlockId = String(options.sourceBlockId || '');
   const cursor = Math.max(0, Number(options.cursor) || 0);
-  const fullText = mode === 'process' ? localTranscriptText(block) : String(block.result || '');
-  const page = pageText(fullText, cursor, options.pageChars);
+  let fullText;
+  if (mode === 'process') fullText = localTranscriptText(block);
+  else if (mode === 'summary') fullText = String(block.summary || '').trim() || titleOf(block);
+  else fullText = String(block.result || '');
+  const page = mode === 'process'
+    ? pageText(fullText, cursor, options.pageChars)
+    : { content: fullText, cursor: 0, nextCursor: null, totalChars: fullText.length, pageChars: fullText.length, done: true };
   if (sourceBlockId) {
     try {
       recordReference(id, sourceBlockId, mode === 'process' ? 'get_full' : 'get_result', { dedupeMs: 5 * 60 * 1000, strong: true });

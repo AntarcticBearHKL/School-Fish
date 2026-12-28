@@ -339,7 +339,7 @@ const KNOWLEDGE_TOOLS = [
 const WORK_MEMORY_TOOLS = [
   fn(
     'work_search',
-    '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记；需要完整结果或完整过程时再用 work_get 读取。',
+    '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记。拿到候选后用 work_get 选择：mode="summary" 取一句话总结，mode="result" 取整个 Block 的回复内容，mode="ask" 把整个 Block 内容和你的问题交给 LLM 总结回答。',
     {
       query: str('检索问题或关键词，描述你要找的历史工作'),
       limit: num('返回候选数量（1-20，默认 5）'),
@@ -350,11 +350,13 @@ const WORK_MEMORY_TOOLS = [
   ),
   fn(
     'work_get',
-    '读取指定历史 Block 的完整结果（mode="result"）或完整本地工作过程（mode="process"：输入、工具调用与结果、最终结果）。结果较长时分页返回，用 nextCursor 继续读取；每次只返回一页。调用此工具会被计为强引用。',
+    '读取 work_search 找到的历史 Block。mode="summary" 直接返回该 Block 的一句话总结；mode="result" 直接返回该 Block 的完整回复内容；mode="ask" 把整个 Block 的完整内容（输入、工作过程、工具调用与结果、最终结果）和 questions 中的问题交给 LLM，按提示词总结后直接把 LLM 的回复作为工具结果返回；mode="process" 分页返回完整本地工作过程（调试用）。ask 参数 questions 可以是问题列表或一段按行分隔的问题文本。',
     {
       blockId: str('work_search 返回或已知的 Block ID'),
-      mode: { type: 'string', enum: ['result', 'process'], description: '读取内容：result（默认，最终结果）或 process（完整本地工作过程，分页）' },
-      cursor: num('分页游标（默认 0；继续读取时传上一页的 nextCursor）'),
+      mode: { type: 'string', enum: ['summary', 'result', 'ask', 'process'], description: '读取方式：summary（默认，一句话总结）、result（完整回复内容）、ask（LLM 根据整个 Block 内容回答 questions）、process（完整本地过程，分页）' },
+      questions: arr('模式为 ask 时要问 LLM 的一连串问题（按顺序回答）', { type: 'string' }),
+      question: str('模式为 ask 时的单个问题或多行问题文本（questions 的别名）'),
+      cursor: num('分页游标（仅 process，默认 0；继续读取时传上一页的 nextCursor）'),
     },
     ['blockId']
   ),
