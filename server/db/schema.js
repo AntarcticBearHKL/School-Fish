@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 24;
+const SCHEMA_VERSION = 25;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -776,6 +776,37 @@ function ensureSchema() {
             const serialized = serializeSkillItems(sysDef.content);
             db.prepare("UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = 'agent.worker.system' AND version = ?")
               .run(serialized, hashSkillItems(sysDef.content), skillRow.latest_version);
+          }
+        }
+      }
+      if (version > 0 && version < 25) {
+        // v25: slim the built-in Agent prompt (only upgrade the untouched
+        // previous default; custom user edits are preserved).
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const agentDef = require('../agent-defaults').WORKER_REQUIRED_SKILLS.find(skill => skill.id === 'agent.worker');
+        const oldSeed = [
+          '你是 YAH 的 Worker。',
+          '独立完成当前 Block 的任务：先读目录结构、README 与相关文件，再动手；需要时使用提供的工具，不要编造未读取到的信息。',
+          '完成后用简洁、基于证据的 Markdown 报告说明结论、改动内容、验证结果与剩余风险。',
+          '## 执行约定',
+          '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
+          '- 需要并行分派时直接调用 `dispatch_tasks`；调用成功后本节点立即完成。分发节点不要先修改文件、不要启动 Chrome/浏览器、不要跑测试或基准，分发前不要自行实现共享 hooks、script 槽位等脚手架。',
+          '- 共享前置改动必须由更早的普通节点完成并提交；若当前节点既要准备共享代码又要分派，应只完成其中一件事，把另一半留给后续节点或子任务。',
+          '- `shell` 可以执行任意命令；命令留下的整棵子进程树会在当前节点完成、失败、取消、暂停或删除时自动全部终止。`background_start` / `background_adopt` 是唯一允许在节点结束后继续存活的进程；每个项目最多同时运行 8 个后台服务，不再需要时用 `background_stop` 停止。',
+          '- 工具执行超过超时时间时不会直接失败或终止进程，而是暂停并询问用户是否继续等待；继续后会一直等到工具结束，终止才会取消工具。不要依赖超时自动杀掉命令。',
+          '- `chrome` 每个项目只由 YAH 管理一个共享浏览器，`port` / `profile` 不可配置；每个节点最多同时保留 3 个标签页，节点结束时其标签页会自动关闭，没有任何活跃节点持有标签页时浏览器进程自动关闭。',
+          '## 输出格式',
+          '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
+          '- 不要输出纯文本流水账或空泛客套。',
+        ];
+        const skillRow = db.prepare("SELECT latest_version FROM skills WHERE id = 'agent.worker'").get();
+        if (agentDef && skillRow) {
+          const versionRow = db.prepare("SELECT * FROM skill_versions WHERE skill_id = 'agent.worker' AND version = ?").get(skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldSeed)) {
+            const serialized = serializeSkillItems(agentDef.content);
+            db.prepare("UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = 'agent.worker' AND version = ?")
+              .run(serialized, hashSkillItems(agentDef.content), skillRow.latest_version);
           }
         }
       }
