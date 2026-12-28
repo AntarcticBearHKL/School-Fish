@@ -55,9 +55,10 @@
     return drillLayers[drillLayers.length - 1] || null;
   }
   const stackOpenIds = new Set();
-  // Vertical offset between sheets in a stack: each covered sheet shows its
-  // full status strip and title, so every node peeks out clearly.
-  const STACK_REST_STEP = 64;
+  // Vertical offset between sheets in a stack: each covered sheet shows
+  // almost its full card (status strip, title, body and merge rows), leaving
+  // only a small overlap so stacked nodes stay readable.
+  const STACK_REST_STEP = 136;
   let view = { x: 0, y: 0, scale: 1 };
   let userMovedView = false;
   let drag = null;
