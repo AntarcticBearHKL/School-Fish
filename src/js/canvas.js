@@ -972,7 +972,12 @@
             // and the circle appears to do nothing when clicked.
             more.addEventListener('pointerdown', ev => ev.stopPropagation());
             more.addEventListener('mousedown', ev => ev.stopPropagation());
+            // A single click does nothing; only double-click opens the folded layer.
             more.addEventListener('click', ev => {
+              ev.preventDefault();
+              ev.stopPropagation();
+            });
+            more.addEventListener('dblclick', ev => {
               ev.preventDefault();
               ev.stopPropagation();
               const unitId = more.dataset.unitId || '';
