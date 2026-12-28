@@ -7,6 +7,7 @@
   const conversationId = params.get('conversationId') || '';
   const blockIds = String(params.get('blockIds') || '').split(',').map(id => id.trim()).filter(Boolean);
 
+  const canvasWrap = document.getElementById('folded-canvas-wrap');
   const viewport = document.getElementById('folded-viewport');
   const world = document.getElementById('folded-world');
   const nodesEl = document.getElementById('folded-nodes');
@@ -53,7 +54,7 @@
     const tx = Math.round(view.x);
     const ty = Math.round(view.y);
     world.style.transform = `translate(${tx}px, ${ty}px) scale(${view.scale})`;
-    viewport.style.backgroundPosition = `${tx}px ${ty}px`;
+    canvasWrap.style.backgroundPosition = `${tx}px ${ty}px`;
   }
   function fitView() {
     if (!viewport.clientWidth || !viewport.clientHeight) return;

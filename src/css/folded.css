@@ -1,6 +1,11 @@
 /* Folded-nodes window: a standalone canvas showing all folded nodes stacked. */
 .subwin.foldedwin { display: flex; flex-direction: column; overflow: hidden; }
-.folded-canvas-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--surface-canvas); }
+.folded-canvas-wrap {
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
+  background-color: var(--surface-canvas);
+  background-image: radial-gradient(circle, #d3d8e0 0.9px, transparent 1.05px);
+  background-size: 22px 22px;
+}
 .foldedwin .canvas-viewport { border-radius: inherit; cursor: grab; }
 .foldedwin .canvas-viewport.dragging { cursor: grabbing; }
 .foldedwin .node { cursor: default; }
