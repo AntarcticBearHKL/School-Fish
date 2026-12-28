@@ -280,13 +280,12 @@ function dispatchedGroupId(call, outcome) {
 /**
  * Execute the pending tool calls of one assistant round. Calls already having
  * a tool_result in process are skipped, so this is also the resume path.
- * Normal rounds are split into two groups that run at the same time:
- * - parallel-safe calls run concurrently;
- * - non-parallel-safe calls (and invalid / unknown calls) run one by one.
- * Results are committed in the original call order so tool messages stay
- * aligned with the assistant's tool_calls. Rounds containing a question or an
- * approval-required call stay in strict serial order so later calls are not
- * started before the user resolves the pending item.
+ * Every tool call in a normal round starts concurrently; the model decides
+ * dependencies and conflict risks itself. Results are committed in the
+ * original call order so tool messages stay aligned with the assistant's
+ * tool_calls. Rounds containing a question or an approval-required call stay
+ * in strict serial order so later calls are not started before the user
+ * resolves the pending item.
  * Returns { status: 'continue' } or { status: 'waiting', pending }.
  */
 async function runToolRound({ blockId, runtime, onProgress, signal = null }) {
@@ -333,30 +332,16 @@ async function runToolRound({ blockId, runtime, onProgress, signal = null }) {
     return { status: 'continue' };
   }
 
-  const outcomes = new Array(checks.length);
-  let serialChain = Promise.resolve(null);
-  for (let i = 0; i < checks.length; i += 1) {
-    const { check } = checks[i];
-    if (check.outcome) {
-      outcomes[i] = Promise.resolve(check.outcome);
-    } else if (check.definition.parallelSafe && check.definition.control !== 'question') {
-      outcomes[i] = executeToolDefinition(block, check.definition, check.args, signal, {
-        allowTimeoutPrompt: false,
-        call: checks[i].call,
-      });
-    } else {
-      // Chain non-parallel-safe calls one after another; once one pauses for a
-      // timeout question, later serial calls must not start.
-      serialChain = serialChain.then(prev => {
-        if (prev && prev.__waitingTimeout) return prev;
-        return executeToolDefinition(block, check.definition, check.args, signal, {
-          allowTimeoutPrompt: true,
-          call: checks[i].call,
-        });
-      });
-      outcomes[i] = serialChain;
-    }
-  }
+  // All tools may run concurrently; for multi-call rounds timeouts surface as
+  // normal tool errors instead of pausing for an interactive timeout prompt.
+  const allowTimeoutPrompt = checks.length === 1;
+  const outcomes = checks.map(check => {
+    if (check.outcome) return Promise.resolve(check.outcome);
+    return executeToolDefinition(block, check.definition, check.args, signal, {
+      allowTimeoutPrompt,
+      call: check.call,
+    });
+  });
   for (let i = 0; i < checks.length; i += 1) {
     const outcome = await outcomes[i];
     if (signal?.aborted) return { status: 'aborted' };

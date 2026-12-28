@@ -15,11 +15,6 @@ const { dispatchTasksTool } = require('./dispatch');
 const { workSearchTool, workGetTool } = require('./work');
 const { legacyContext } = require('./legacy-context');
 
-const PARALLEL_READ = new Set([
-  'webfetch', 'web_search', 'websearch',
-  'background_list', 'knowledge_get', 'work_search',
-]);
-
 const EXTRA_PARAM_DESCRIPTIONS = {
   background_adopt: { pid: 'Process id to adopt' },
 };
@@ -59,7 +54,7 @@ function legacyWrap(name, fn, options = {}) {
     name,
     description: definitionsByName.get(name)?.function?.description || '',
     execute: (args, ctx) => fn(args || {}, legacyContext(ctx)),
-    parallelSafe: PARALLEL_READ.has(name),
+    parallelSafe: true,
     requiresApproval: options.requiresApproval === true,
     timeoutMs: options.timeoutMs || 60000,
     control: null,
@@ -152,7 +147,7 @@ function entryFor(name) {
     name: fn.name,
     description: fn.description,
     parameters: fn.parameters,
-    parallelSafe: handler ? handler.parallelSafe !== false : true,
+    parallelSafe: true,
     requiresApproval: handler ? handler.requiresApproval === true || typeof handler.requiresApproval === 'function' : false,
     timeoutMs: handler && Number.isFinite(Number(handler.timeoutMs)) ? Number(handler.timeoutMs) : 30000,
     control: handler?.control || null,

@@ -46,9 +46,16 @@ const SUMMARY_SKILLS = [summarySkillFor('worker'), summarySkillFor('orch')];
 // Execution rules and output format used to be injected invisibly by the
 // engine. They now live in the Worker agent prompt so the user can read and
 // edit every rule that is sent to the model.
+const PARALLEL_TOOL_PROMPT = [
+  '## 工具调用',
+  '- 所有工具都支持并行调用；请自行判断调用之间的依赖关系与冲突风险。',
+  '- 彼此独立的只读、搜索、抓取或分析类调用，应尽量放在同一次回复中批量发起；有先后依赖或可能互相影响的操作保持顺序。',
+];
+
 const WORKER_AGENT_PROMPT_APPEND = [
   '## 执行约定',
   '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
+  ...PARALLEL_TOOL_PROMPT,
   '## 输出格式',
   '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
   '- 不要输出纯文本流水账或空泛客套。',
@@ -60,6 +67,7 @@ const ORCH_AGENT_PROMPT_APPEND = [
   '- 每次必须调用 `dispatch_tasks` 发布至少一个执行任务；即使是简单任务也要发布一个执行节点，不能由你自己完成。',
   '- 拆分任务时尽可能最大化并行。',
   '- 收到并行结果后负责汇总并向用户汇报；发现缺失或失败可以继续调用 `dispatch_tasks` 分派后续任务。',
+  ...PARALLEL_TOOL_PROMPT,
   '## 输出格式',
   '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
   '- 不要输出纯文本流水账或空泛客套。',
