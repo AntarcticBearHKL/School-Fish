@@ -22,11 +22,11 @@ const TOOL_I18N = {
     format: '返回格式：markdown（默认）、text 或 html',
     timeout: '超时时间（秒，1-120，默认 30）',
   }),
-  websearch: t('网页搜索', '使用 DuckDuckGo 搜索公开网页，适合查询最新事件、不确定的事实或训练数据之外的内容。', {
+  websearch: t('网页搜索', '随机选用内置免费搜索源（TinyFish、Tavily、Exa、Firecrawl、Parallel）搜索公开网页，失败时自动切换下一个源，适合查询最新事件、不确定的事实或训练数据之外的内容。', {
     query: '搜索内容，可使用用户的语言',
     max_results: '返回结果数量（1-8）',
   }),
-  web_search: t('网页搜索', '使用 DuckDuckGo 搜索公开网页。'),
+  web_search: t('网页搜索', '随机选用内置免费搜索源（TinyFish、Tavily、Exa、Firecrawl、Parallel）搜索公开网页，失败时自动切换下一个源。'),
   mouse: t('鼠标控制', '控制真实的 Windows 鼠标，坐标使用物理屏幕像素，可移动、点击、双击、拖动和滚动。', {
     action: '鼠标操作：position、move、click、doubleclick、drag、scroll',
     button: '鼠标按键（默认左键）',

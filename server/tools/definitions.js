@@ -53,7 +53,7 @@ const WEBFETCH = fn(
 
 const WEBSEARCH = fn(
   'websearch',
-  'Search the public web with DuckDuckGo. Use for current events, facts you are unsure about, or anything beyond training data.',
+  'Search the public web using a randomly chosen built-in free provider (TinyFish, Tavily, Exa, Firecrawl, Parallel) with automatic failover to the next provider. Use for current events, facts you are unsure about, or anything beyond training data.',
   {
     query: str("Search query, in the user's language if appropriate"),
     max_results: num('How many results to return (1-8)'),

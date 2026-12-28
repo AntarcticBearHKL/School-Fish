@@ -157,32 +157,226 @@ function isDdgChallenge(html) {
   return /anomaly-modal|challenge-form|bots use duckduckgo too|select all squares containing a duck/i.test(String(html || ''));
 }
 
-const DDG_ENDPOINTS = [
-  { name: 'html', url: query => `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, parse: parseDdgHtml },
-  { name: 'lite', url: query => `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`, parse: parseDdgLite },
-];
+const SEARCH_TIMEOUT_MS = 7000;
 
-async function fetchDdgEndpoint(endpoint, query, max, timeoutMs) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = SEARCH_TIMEOUT_MS) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(endpoint.url(query), { signal: ctrl.signal, headers: { 'user-agent': USER_AGENT } });
-    const html = await res.text();
-    const results = res.ok ? endpoint.parse(html, max) : [];
-    if (results.length) return { ok: true, results };
-    if (res.status === 202 || isDdgChallenge(html)) return { ok: false, reason: `HTTP ${res.status} 异常页/验证码` };
-    if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
-    return { ok: false, reason: '未解析到结果' };
-  } catch (err) {
-    return { ok: false, reason: err?.name === 'AbortError' ? '请求超时' : (err?.message || '网络错误') };
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw new Error('请求超时');
+    throw error;
   } finally {
     clearTimeout(timer);
   }
 }
 
+function parseMcpPayload(text, contentType) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  if (/text\/event-stream/i.test(contentType || '') || /^(?:event|data):/m.test(raw)) {
+    for (const chunk of raw.split(/\r?\n\r?\n/)) {
+      const data = chunk.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n');
+      if (!data) continue;
+      try {
+        const parsed = JSON.parse(data);
+        if (parsed && (parsed.result || parsed.error)) return parsed;
+      } catch (_) {}
+    }
+  }
+  try { return JSON.parse(raw); } catch (_) { return null; }
+}
+
+function mcpText(result) {
+  return (Array.isArray(result?.content) ? result.content : [])
+    .map(item => (item && typeof item.text === 'string' ? item.text : ''))
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+async function mcpCall(endpoint, toolName, args, headers = {}, sessionId = '') {
+  const response = await fetchWithTimeout(endpoint, {
+    method: 'POST',
+    headers: {
+      'user-agent': USER_AGENT,
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
+      ...headers,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: toolName, arguments: args } }),
+  });
+  const text = await response.text();
+  const payload = parseMcpPayload(text, response.headers.get('content-type'));
+  if (!response.ok) throw new Error(`HTTP ${response.status}：${(mcpText(payload?.result) || text).slice(0, 180)}`);
+  if (payload?.error) throw new Error(payload.error.message || JSON.stringify(payload.error).slice(0, 180));
+  const result = payload?.result;
+  const message = mcpText(result);
+  if (result?.isError) throw new Error((message || 'MCP 搜索失败').slice(0, 180));
+  if (!result) throw new Error('搜索服务返回了无法解析的内容');
+  return { result, message };
+}
+
+async function tinyfishSearch(query, max, key) {
+  const headers = key ? { 'X-API-Key': key } : { 'X-TinyFish-Access-Mode': 'keyless' };
+  let sessionId = '';
+  if (key) {
+    const init = await fetchWithTimeout('https://agent.tinyfish.ai/mcp', {
+      method: 'POST',
+      headers: { 'user-agent': USER_AGENT, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'yah', version: '1.0' } } }),
+    });
+    sessionId = init.headers.get('mcp-session-id') || '';
+  }
+  const { message } = await mcpCall('https://agent.tinyfish.ai/mcp', 'search', { query }, headers, sessionId);
+  const data = JSON.parse(message);
+  return (Array.isArray(data?.results) ? data.results : []).map(item => ({
+    title: item.title || item.site_name || item.url,
+    url: item.url,
+    snippet: item.snippet || item.content || '',
+  }));
+}
+
+async function tavilySearch(query, max, key) {
+  const response = await fetchWithTimeout('https://api.tavily.com/search', {
+    method: 'POST',
+    headers: {
+      'user-agent': USER_AGENT,
+      'content-type': 'application/json',
+      'X-Client-Name': 'opencode2',
+      ...(key ? { Authorization: `Bearer ${key}` } : { 'X-Tavily-Access-Mode': 'keyless' }),
+    },
+    body: JSON.stringify({ query, search_depth: 'basic', chunks_per_source: 3, max_results: Math.max(1, Math.min(10, max)) }),
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`HTTP ${response.status}：${text.slice(0, 180)}`);
+  let data;
+  try { data = JSON.parse(text); } catch (_) { throw new Error('返回了无法解析的内容'); }
+  return (Array.isArray(data?.results) ? data.results : []).map(item => ({
+    title: item.title || item.url,
+    url: item.url,
+    snippet: item.content || '',
+  }));
+}
+
+function parseExaResults(text, max) {
+  return String(text || '')
+    .split(/\n\n---\n\n/)
+    .map(block => {
+      const url = (block.match(/^URL:\s*(.+)$/m) || [])[1]?.trim() || '';
+      if (!url) return null;
+      const title = (block.match(/^Title:\s*(.+)$/m) || [])[1]?.trim() || url;
+      const snippet = (block.match(/^(?:Highlights|Text):\s*\n?([\s\S]*)$/m) || [])[1]?.trim() || '';
+      return { title, url, snippet };
+    })
+    .filter(Boolean)
+    .slice(0, max);
+}
+
+async function exaSearch(query, max, key) {
+  const endpoint = key
+    ? `https://mcp.exa.ai/mcp?exaApiKey=${encodeURIComponent(key)}`
+    : 'https://mcp.exa.ai/mcp';
+  const { message } = await mcpCall(endpoint, 'web_search_exa', { query, numResults: Math.max(1, Math.min(10, max)) }, {});
+  const results = parseExaResults(message, max);
+  if (!results.length) throw new Error((message || '未返回结果').replace(/\s+/g, ' ').slice(0, 180));
+  return results;
+}
+
+async function firecrawlSearch(query, max, key) {
+  const headers = key ? { Authorization: `Bearer ${key}` } : {};
+  const { message } = await mcpCall('https://mcp.firecrawl.dev/v2/mcp', 'firecrawl_search', { query, limit: Math.max(1, Math.min(10, max)) }, headers);
+  let data = null;
+  try { data = JSON.parse(message); } catch (_) {}
+  const list = data?.data?.web || data?.web || [];
+  if (!Array.isArray(list) || !list.length) throw new Error((message || '未返回结果').replace(/\s+/g, ' ').slice(0, 180));
+  return list.map(item => ({
+    title: item.title || item.url,
+    url: item.url,
+    snippet: item.description || item.snippet || '',
+  }));
+}
+
+async function parallelSearch(query, max, key) {
+  const headers = key ? { Authorization: `Bearer ${key}` } : {};
+  const { result, message } = await mcpCall('https://search.parallel.ai/mcp', 'web_search', { objective: query, search_queries: [query] }, headers);
+  let data = result?.structuredContent || null;
+  if (!data) {
+    try { data = JSON.parse(message); } catch (_) {}
+  }
+  const list = Array.isArray(data?.results) ? data.results : [];
+  if (!list.length) throw new Error((message || '未返回结果').replace(/\s+/g, ' ').slice(0, 180));
+  return list.slice(0, max).map(item => ({
+    title: String(item.title || item.url || '').trim(),
+    url: item.url,
+    snippet: Array.isArray(item.excerpts) ? item.excerpts.join('\n\n') : String(item.excerpt || item.snippet || ''),
+  }));
+}
+
+const SEARCH_PROVIDERS = [
+  { id: 'tinyfish', name: 'TinyFish', env: 'TINYFISH_API_KEY', run: tinyfishSearch },
+  { id: 'tavily', name: 'Tavily', env: 'TAVILY_API_KEY', run: tavilySearch },
+  { id: 'exa', name: 'Exa', env: 'EXA_API_KEY', run: exaSearch },
+  { id: 'firecrawl', name: 'Firecrawl', env: 'FIRECRAWL_API_KEY', run: firecrawlSearch },
+  { id: 'parallel', name: 'Parallel', env: 'PARALLEL_API_KEY', run: parallelSearch },
+];
+
+function providerKey(provider) {
+  return String(process.env[provider.env] || '').trim();
+}
+
+let lastProviderId = '';
+
+function randomProviderOrder() {
+  const list = SEARCH_PROVIDERS.slice();
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  if (list.length > 1 && list[0].id === lastProviderId) {
+    const first = list.shift();
+    list.push(first);
+  }
+  return list;
+}
+
+function formatSearchResults(results, max) {
+  return results
+    .filter(item => item && item.url)
+    .slice(0, max)
+    .map((item, index) => {
+      const title = String(item.title || item.url || '').replace(/\s+/g, ' ').trim();
+      const snippet = String(item.snippet || item.content || '').replace(/\s+/g, ' ').trim();
+      return `${index + 1}. ${title}\n${item.url}${snippet ? `\n${snippet}` : ''}`;
+    })
+    .join('\n\n');
+}
+
+async function ddgSearch(query, max) {
+  const endpoints = [
+    { name: 'html', url: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, parse: parseDdgHtml },
+    { name: 'lite', url: `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`, parse: parseDdgLite },
+  ];
+  const failures = [];
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetchWithTimeout(endpoint.url, { headers: { 'user-agent': USER_AGENT } }, 6000);
+      const html = await res.text();
+      const results = res.ok ? endpoint.parse(html, max) : [];
+      if (results.length) return results.join('\n\n');
+      failures.push(`${endpoint.name} ${res.status === 202 || isDdgChallenge(html) ? `HTTP ${res.status} 异常页/验证码` : `HTTP ${res.status}`}`);
+    } catch (error) {
+      failures.push(`${endpoint.name} ${error?.message || '网络错误'}`);
+    }
+  }
+  throw new Error(failures.join('；'));
+}
+
 const webSearch = {
   name: 'web_search',
-  description: '使用 DuckDuckGo 搜索网页（HTML 端点失败时回退 Lite 端点），返回标题、链接和摘要。',
+  description: '随机选用内置免费搜索源（TinyFish、Tavily、Exa、Firecrawl、Parallel）之一搜索网页，失败时自动切换到下一个，最后可回退 DuckDuckGo；返回标题、链接和摘要。',
   parameters: {
     type: 'object',
     properties: { query: { type: 'string' }, max_results: { type: 'integer' } },
@@ -190,23 +384,33 @@ const webSearch = {
   },
   parallelSafe: true,
   requiresApproval: false,
-  timeoutMs: 20000,
+  timeoutMs: 45000,
   async execute(args) {
     const query = String(args.query || '').trim();
     if (!query) throw new Error('query is required');
     const max = Math.max(1, Math.min(8, Number(args.max_results) || 5));
     const failures = [];
-    for (const endpoint of DDG_ENDPOINTS) {
-      const attempt = await fetchDdgEndpoint(endpoint, query, max, 8000);
-      if (attempt.ok) return attempt.results.join('\n\n');
-      failures.push(`${endpoint.name} 端点 ${attempt.reason}`);
+    const order = randomProviderOrder();
+    for (const provider of order) {
+      try {
+        const results = await provider.run(query, max, providerKey(provider));
+        const formatted = formatSearchResults(results, max);
+        if (!formatted) throw new Error('未返回可用结果');
+        lastProviderId = provider.id;
+        return formatted;
+      } catch (error) {
+        failures.push(`${provider.name}：${String(error?.message || error || '搜索失败').slice(0, 200)}`);
+      }
     }
-    const blocked = failures.some(reason => /异常页|验证码|HTTP 202/.test(reason));
-    const hint = blocked
-      ? 'DuckDuckGo 返回异常页或要求验证，可能被限流；请稍后重试，或改用其他搜索 API。'
-      : 'DuckDuckGo 未返回可解析的搜索结果（可能无结果、页面改版或被限流）；请稍后重试或更换关键词。';
-    throw new Error(`${hint}（${failures.join('；')}）`);
+    try {
+      const fallback = await ddgSearch(query, max);
+      lastProviderId = 'duckduckgo';
+      return fallback;
+    } catch (error) {
+      failures.push(`DuckDuckGo：${String(error?.message || error).slice(0, 160)}`);
+    }
+    throw new Error(`所有搜索源均失败（${order.map(p => p.name).join(' → ')} → DuckDuckGo）：${failures.join('；')}`);
   },
 };
 
-module.exports = { webfetch, web_search: webSearch, requestHeaders };
+module.exports = { webfetch, web_search: webSearch, requestHeaders, searchProviders: SEARCH_PROVIDERS };
