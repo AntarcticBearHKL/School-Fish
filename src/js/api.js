@@ -72,6 +72,7 @@
     getCompactedBlocks: (blockId) => request('GET', `/api/blocks/${encodeURIComponent(blockId)}/compacted`),
     resolveBlock: (blockId, payload) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/resolve`, payload),
     cancelBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/cancel`, {}),
+    terminateBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/terminate`, {}),
     pauseBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/pause`, {}),
     restartBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/restart`, {}),
     stopBackgroundBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/stop-background`, {}),

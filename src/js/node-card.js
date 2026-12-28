@@ -37,6 +37,7 @@
     error: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/></svg>',
     cancelled: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M7 7l10 10"/></svg>',
     queued: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>',
+    terminated: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1.2"/></svg>',
   };
 
   // First toolbar button: loop progress control (pause while active, continue
@@ -82,6 +83,12 @@
     return `<button class="${cls}" type="button" data-block-control="${control.action}" title="${esc(control.tip)}" aria-label="${esc(control.tip)}">${inner}</button>`;
   }
 
+  function terminateButton() {
+    const { esc } = YAH.dom;
+    const tip = '终止节点：立即截断输出并标记为终止完成';
+    return `<button class="node-toolbar-btn node-toolbar-terminate" type="button" data-block-control="terminate" title="${esc(tip)}" aria-label="${esc(tip)}">${STOP_ICON}<span>终止</span></button>`;
+  }
+
   // Every node already owns one worktree id (six chars) and its matching
   // branch `yah/<id>`; show the six-char branch code at the right of the first
   // status row, colored with the same worktree color as the canvas edges.
@@ -116,10 +123,12 @@
     const { esc } = YAH.dom;
     const isAgent = block?.kind === 'agent';
     const isGroup = block?.kind === 'group';
+    const terminated = String(block?.status || '') === 'done' && !!block?.inputMeta?.terminated;
     const paused = !isAgent && !isGroup && !!block?.inputMeta?.pausedAt;
-    const status = isAgent ? 'done' : (paused ? 'paused' : String(block?.status || 'queued'));
+    const status = terminated ? 'terminated' : isAgent ? 'done' : (paused ? 'paused' : String(block?.status || 'queued'));
     const gm = block?.inputMeta?.group || {};
-    const label = isAgent ? '就绪'
+    const label = terminated ? '终止完成'
+      : isAgent ? '就绪'
       : paused ? '已暂停'
       : isGroup && status === 'error' ? `失败 · ${Number(gm.failed) || 0} 线程`
       : isGroup && status === 'running' ? `运行中 · ${Number(gm.done) || 0}/${Number(gm.total) || 0}`
@@ -147,7 +156,7 @@
       const label = open ? '收起' : '展开';
       const tip = open ? '收起并行任务大框' : '展开并行任务大框';
       const expand = `<button class="node-toolbar-btn node-toolbar-expand" type="button" data-expand-group="${esc(block.id || '')}" title="${esc(tip)}" aria-label="${esc(tip)}">${EXPAND_ICON}<span>${esc(label)}</span></button>`;
-      return `<div class="node-toolbar">${progressButton(block)}${expand}</div>`;
+      return `<div class="node-toolbar">${progressButton(block)}${terminateButton()}${expand}</div>`;
     }
     const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
       ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="打开 worktree 文件夹" aria-label="打开 worktree 文件夹">${FOLDER_ICON}<span>文件夹</span></button>`
@@ -155,7 +164,7 @@
     const report = block?.kind === 'task' && String(block?.result || '').trim()
       ? `<button class="node-toolbar-btn node-toolbar-report" type="button" data-open-report="${esc(block.id || '')}" title="打开最终结果报告" aria-label="打开最终结果报告">${REPORT_ICON}<span>报告</span></button>`
       : '';
-    return `<div class="node-toolbar">${progressButton(block)}${folder}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}</div>`;
+    return `<div class="node-toolbar">${progressButton(block)}${terminateButton()}${folder}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}</div>`;
   }
 
   function softLimit(text, max) {

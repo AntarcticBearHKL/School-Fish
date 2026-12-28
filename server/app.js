@@ -616,6 +616,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       const block = await engine.cancelBlock(blockId);
       return json(res, 200, { block, conversation: store.getConversation(block.conversationId) });
     }
+    if (segments[3] === 'terminate' && method === 'POST') {
+      const block = await engine.terminateBlock(blockId);
+      return json(res, 200, { block, conversation: block?.conversationId ? store.getConversation(block.conversationId) : null });
+    }
     if (segments[3] === 'calls' && method === 'GET') {
       const phase = url.searchParams.get('phase') || 'work';
       return json(res, 200, { calls: store.listCalls(blockId, { phase }) });

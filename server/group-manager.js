@@ -100,6 +100,10 @@ function isTerminal(block) {
   return block.status === 'cancelled' && !isPaused(block);
 }
 
+function isTerminatedGroup(group) {
+  return !!(group?.inputMeta?.terminated || group?.inputMeta?.terminateRequestedAt);
+}
+
 // Effective state of a chain branch: a thread that dispatched a nested group
 // is not finished until that nested group's next node has also finished (and
 // merged its worktree back into the thread's target branch).
@@ -480,7 +484,8 @@ function syncGroup(groupId) {
       try { require('./engine/lifecycle').updateConversationLifecycle(group.conversationId); } catch (_) {}
     }
   }
-  if (nextStatus === 'done' && !(current.nextBlockId && store.getBlock(current.nextBlockId))) {
+  if (nextStatus === 'done' && !isTerminatedGroup(group) && !isTerminatedGroup(updated)
+    && !(current.nextBlockId && store.getBlock(current.nextBlockId))) {
     scheduleComplete(groupId);
   }
   return updated;
@@ -492,6 +497,7 @@ async function completeGroup(groupId) {
   try {
     const group = store.getBlock(groupId);
     if (!group || group.kind !== 'group') return null;
+    if (isTerminatedGroup(group)) return null;
     const meta = group.inputMeta || {};
     const gm = groupMetaOf(group);
     if (gm.nextBlockId && store.getBlock(gm.nextBlockId)) return null;
@@ -601,7 +607,7 @@ function recover() {
     try {
       const fresh = store.getBlock(group.id);
       const children = groupChildren(fresh);
-      if (children.length && children.every(child => branchState(child) === 'done')) {
+      if (!isTerminatedGroup(fresh) && children.length && children.every(child => branchState(child) === 'done')) {
         cleanupMergedChildWorktrees(fresh, children);
       }
     } catch (error) { console.error('parallel worktree cleanup recovery failed:', error); }

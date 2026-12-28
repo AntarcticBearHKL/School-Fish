@@ -25,6 +25,7 @@ module.exports = {
   submitBlock: submit.submitBlock,
   resolveBlock: lifecycle.resolveBlock,
   cancelBlock: lifecycle.cancelBlock,
+  terminateBlock: lifecycle.terminateBlock,
   pauseBlock: lifecycle.pauseBlock,
   restartBlock: lifecycle.restartBlock,
   deleteBlock: lifecycle.deleteBlock,

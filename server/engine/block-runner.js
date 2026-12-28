@@ -9,7 +9,7 @@ const toolRunner = require('./tool-runner');
 const pipeline = require('../worktree-pipeline');
 const mergeBlocks = require('../merge-blocks');
 const processGuard = require('../tools/process-guard');
-const { isPauseSignal } = require('./abort');
+const { isPauseSignal, isTerminateSignal } = require('./abort');
 const summaryJobs = require('./summary');
 const workIndex = require('../work-index');
 const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled']);
@@ -67,11 +67,12 @@ function buildToolCallProcessItems(round, toolCalls) {
 function markBlockTerminal(blockId, status, extra = {}) {
   const before = store.getBlock(blockId);
   const isTask = before?.kind === 'task';
+  const skipSummary = extra.skipSummary === true;
   // A re-completed Block discards its old summary immediately; the async
   // summary job below writes the new one (or marks it failed).
   const summaryReset = isTask ? {
     summary: '',
-    summaryStatus: 'pending',
+    summaryStatus: skipSummary ? '' : 'pending',
     summaryTokens: 0,
     summaryTokensEstimated: 0,
     summaryModel: '',
@@ -84,6 +85,8 @@ function markBlockTerminal(blockId, status, extra = {}) {
     endedAt: extra.endedAt || Date.now(),
     ...(extra.error !== undefined ? { error: extra.error } : {}),
     ...(extra.result !== undefined ? { result: extra.result } : {}),
+    ...(extra.process !== undefined ? { process: extra.process } : {}),
+    ...(extra.inputMeta !== undefined ? { inputMeta: extra.inputMeta } : {}),
     ...summaryReset,
   });
   // Any terminal Block kills every OS process its tools started (shell trees,
@@ -102,10 +105,54 @@ function markBlockTerminal(blockId, status, extra = {}) {
   publishBlock(finalBlock);
   publishProjects();
   // Summary runs asynchronously AFTER the Block is already terminal/published.
-  if (isTask && finalBlock && TERMINAL_STATUSES.has(finalBlock.status)) {
+  if (isTask && finalBlock && TERMINAL_STATUSES.has(finalBlock.status) && !skipSummary) {
     summaryJobs.scheduleSummary(finalBlock.id);
   }
   return finalBlock;
+}
+
+// Terminate a node: cut off its output immediately (empty result and
+// transcript), skip verification/merge, and mark it completed with a
+// terminated flag so downstream nodes / queued requirements can continue.
+function markBlockTerminated(blockId, extra = {}) {
+  const before = store.getBlock(blockId);
+  if (!before) return null;
+  if (before.kind === 'merge' || before.kind === 'background') return before;
+  const meta = { ...(before.inputMeta || {}) };
+  delete meta.pauseRequestedAt;
+  delete meta.pausedAt;
+  delete meta.restartPending;
+  delete meta.terminateRequestedAt;
+  delete meta.verifyAttempts;
+  delete meta.mergeJobId;
+  meta.terminated = true;
+  meta.terminatedAt = extra.terminatedAt || Date.now();
+  meta.pipelinePhase = 'terminated';
+  if (before.kind === 'task') {
+    try {
+      const pair = mergeBlocks.forOwnerTask(blockId);
+      for (const lip of [pair.enter, pair.leave]) {
+        if (!lip || lip.status === 'done') continue;
+        mergeBlocks.updateMergeBlock(lip.id, {
+          status: 'done',
+          error: null,
+          result: '',
+          meta: { mergeState: 'terminated', error: '', conflictFiles: [], jobId: '' },
+          log: [{ text: '节点已终止，跳过合并流程', tone: 'warn' }],
+        });
+      }
+    } catch (_) {}
+  }
+  summaryJobs.invalidateSummary(blockId);
+  try { toolRunner.cancelInflightForBlock(blockId); } catch (_) {}
+  return markBlockTerminal(blockId, 'done', {
+    error: null,
+    result: '',
+    process: [],
+    inputMeta: meta,
+    endedAt: extra.endedAt || Date.now(),
+    skipSummary: true,
+  });
 }
 
 async function pauseWithPending(blockId, runtime, saver, pending) {
@@ -340,6 +387,7 @@ async function runWorkFlow(blockId, runtime, signal, saver) {
       continue;
     }
     if (gate.action === 'cancelled') {
+      if (isTerminateSignal(signal)) return markBlockTerminated(blockId);
       return markBlockTerminal(blockId, 'cancelled', { error: null, result: workResult, endedAt: Date.now(), keepDescendants: isPauseSignal(signal) });
     }
     if (gate.action === 'fail') {
@@ -355,6 +403,7 @@ async function runWorkFlow(blockId, runtime, signal, saver) {
         continue;
       }
       if (merged.status === 'cancelled') {
+        if (isTerminateSignal(signal)) return markBlockTerminated(blockId);
         return markBlockTerminal(blockId, 'cancelled', { error: null, result: workResult, endedAt: Date.now(), keepDescendants: isPauseSignal(signal) });
       }
       if (merged.status === 'error') {
@@ -543,6 +592,7 @@ async function resumeWaiting(blockId, { pending, resolution, signal } = {}) {
 }
 
 async function handleExecutionError(blockId, runtime, signal, error) {
+  const terminated = isTerminateSignal(signal);
   const status = signal?.aborted || error?.name === 'AbortError' ? 'cancelled' : 'error';
   // Close any in-flight call rows.
   try {
@@ -551,12 +601,13 @@ async function handleExecutionError(blockId, runtime, signal, error) {
       if (call.status !== 'running') continue;
       store.updateCall(call.id, {
         status: status === 'cancelled' ? 'cancelled' : 'error',
-        error: status === 'cancelled' ? 'cancelled' : String(error?.message || error || 'error'),
+        error: terminated ? 'terminated' : (status === 'cancelled' ? 'cancelled' : String(error?.message || error || 'error')),
         endedAt: Date.now(),
         durationMs: Math.max(0, Date.now() - (call.startedAt || Date.now())),
       });
     }
   } catch (_) {}
+  if (terminated) return markBlockTerminated(blockId);
   // If a streaming thinking item was left open, close it.
   if (runtime?.process) {
     for (const item of runtime.process) {
@@ -580,4 +631,5 @@ module.exports = {
   publishBlock,
   publishProjects,
   markBlockTerminal,
+  markBlockTerminated,
 };

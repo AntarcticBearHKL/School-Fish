@@ -43,6 +43,8 @@
 .node.role-compact.chain:not(.selected) { border-color: var(--accent); }
 .node-toolbar-stop { color: var(--error); }
 .node-toolbar-stop:hover { color: var(--error); background: rgba(180, 85, 73, 0.10); }
+.node-toolbar-btn.node-toolbar-terminate { color: var(--error); }
+.node-toolbar-btn.node-toolbar-terminate:hover { color: var(--error); background: rgba(180, 85, 73, 0.10); }
 .node.role-agent { border-color: #d9c6b5; background: #fffdfb; min-height: 180px; }
 .node.role-agent.selected { border-color: var(--accent); }
 .node.role-agent.chain:not(.selected) { border-color: var(--accent); }
@@ -96,6 +98,7 @@
 .node-status.status-paused { background: #fbf5e9; border-bottom-color: #eedfc3; color: #b07828; }
 .node-status.status-error { background: #fcf1f0; border-bottom-color: #f0d6d2; color: var(--error); }
 .node-status.status-queued, .node-status.status-cancelled { background: #f7f8fa; border-bottom-color: var(--line-soft); color: #8b95a3; }
+.node-status.status-terminated { background: #f2f4f7; border-bottom-color: #e3e7ec; color: #667085; }
 
 /* one-line title and one-line content preview */
 .node-title { overflow: hidden; margin-bottom: 3px; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }

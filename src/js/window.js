@@ -496,6 +496,8 @@
       // Work result comes after the work loop tabs.
       if (block.status === 'done' && block.result) {
         out.push({ key: 'result', label: '结果', html: `<div class="pane-rich">${dom.rich(block.result)}</div>`, info: overviewInfo });
+      } else if (block.status === 'done' && block.inputMeta?.terminated) {
+        out.push({ key: 'result', label: '结果', html: '<div class="pane-empty">已终止，输出为空</div>', info: overviewInfo });
       } else if (block.status === 'error') {
         out.push({ key: 'result', label: '结果', html: `<div class="pane-text tool-error">失败原因：${esc(dom.errorText(block.error))}</div>`, info: overviewInfo });
       } else if (block.status === 'cancelled') {

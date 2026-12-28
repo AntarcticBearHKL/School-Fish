@@ -8,7 +8,7 @@
 const store = require('../store');
 const events = require('./events');
 const blockRunner = require('./block-runner');
-const { pauseReason, isPauseSignal } = require('./abort');
+const { pauseReason, isPauseSignal, terminateReason, isTerminateSignal } = require('./abort');
 const summaryJobs = require('./summary');
 const workIndex = require('../work-index');
 const pipeline = require('../worktree-pipeline');
@@ -186,10 +186,13 @@ function trackActive(blockId, run) {
   active.set(blockId, entry);
   entry.promise = Promise.resolve()
     .then(() => run(controller.signal))
-    .catch(error => blockRunner.markBlockTerminal(blockId, controller.signal.aborted ? 'cancelled' : 'error', {
-      error: controller.signal.aborted ? null : String(error?.message || error),
-      keepDescendants: controller.signal.aborted && isPauseSignal(controller.signal),
-    }))
+    .catch(error => {
+      if (isTerminateSignal(controller.signal)) return blockRunner.markBlockTerminated(blockId);
+      return blockRunner.markBlockTerminal(blockId, controller.signal.aborted ? 'cancelled' : 'error', {
+        error: controller.signal.aborted ? null : String(error?.message || error),
+        keepDescendants: controller.signal.aborted && isPauseSignal(controller.signal),
+      });
+    })
     .then(block => {
       if (block && TERMINAL.has(block.status)) notifyTerminal(block);
       publishProjects();
@@ -213,6 +216,7 @@ function start(blockId) {
     // model starts. A conflict pauses the queued block until resolved/aborted.
     const gate = await pipeline.prepareEntry(blockId, { signal: controller.signal });
     if (controller.signal.aborted) {
+      if (isTerminateSignal(controller.signal)) return blockRunner.markBlockTerminated(blockId);
       return blockRunner.markBlockTerminal(blockId, 'cancelled', {
         error: null,
         keepDescendants: isPauseSignal(controller.signal),
@@ -227,10 +231,13 @@ function start(blockId) {
     }
     return blockRunner.executeFresh(blockId, { signal: controller.signal });
   })()
-    .catch(error => blockRunner.markBlockTerminal(blockId, controller.signal.aborted ? 'cancelled' : 'error', {
-      error: controller.signal.aborted ? null : String(error?.message || error),
-      keepDescendants: isPauseSignal(controller.signal),
-    }))
+    .catch(error => {
+      if (isTerminateSignal(controller.signal)) return blockRunner.markBlockTerminated(blockId);
+      return blockRunner.markBlockTerminal(blockId, controller.signal.aborted ? 'cancelled' : 'error', {
+        error: controller.signal.aborted ? null : String(error?.message || error),
+        keepDescendants: isPauseSignal(controller.signal),
+      });
+    })
     .then(block => {
       if (block && TERMINAL.has(block.status)) notifyTerminal(block);
       publishProjects();
@@ -392,6 +399,149 @@ async function cancelBlock(blockId) {
   notifyTerminal(updated);
   publishProjects();
   return updated;
+}
+
+// Collect every thread/nested group belonging to a parallel group so a group
+// termination can cut off the whole parallel branch without touching the
+// group's own downstream next node.
+function collectGroupTerminationTargets(group, blocks) {
+  const byId = new Map(blocks.map(block => [block.id, block]));
+  const groups = new Set();
+  const tasks = new Set();
+  const addTask = task => {
+    if (!task || task.kind !== 'task' || tasks.has(task.id)) return;
+    tasks.add(task.id);
+    const nestedId = String(task.inputMeta?.dispatchGroupId || '').trim();
+    if (nestedId) addGroup(nestedId);
+  };
+  const addGroup = groupId => {
+    if (!groupId || groups.has(groupId)) return;
+    const row = byId.get(groupId);
+    if (!row || row.kind !== 'group') return;
+    groups.add(groupId);
+    const gm = row.inputMeta?.group || {};
+    const childIds = Array.isArray(gm.childIds) ? gm.childIds : [];
+    for (const id of childIds) addTask(byId.get(id));
+    for (const block of blocks) {
+      if (block.kind !== 'task') continue;
+      if (String(block.inputMeta?.threadGroupId || '') === groupId) addTask(block);
+      if (String(block.inputMeta?.groupResultOf || '') === groupId) addTask(block);
+    }
+    const nextId = String(gm.nextBlockId || '').trim();
+    if (nextId) addTask(byId.get(nextId));
+  };
+  addGroup(group?.id);
+  return { groups, tasks };
+}
+
+async function terminateTask(blockId) {
+  const block = store.getBlock(blockId);
+  if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+  clearApprovalTimer(blockId);
+  const entry = active.get(blockId);
+  if (entry) {
+    const marked = store.getBlock(blockId);
+    if (marked && !(marked.status === 'done' && marked.inputMeta?.terminated)) {
+      store.updateBlock(blockId, { inputMeta: { ...(marked.inputMeta || {}), terminateRequestedAt: Date.now() } });
+    }
+    try { pipeline.onBlockCancelled(blockId); } catch (_) {}
+    entry.controller.abort(terminateReason());
+    await entry.promise.catch(() => {});
+    const fresh = store.getBlock(blockId);
+    if (fresh && fresh.status === 'done' && fresh.inputMeta?.terminated) {
+      publishProjects();
+      return fresh;
+    }
+    const fin = blockRunner.markBlockTerminated(blockId);
+    if (fin) notifyTerminal(fin);
+    publishProjects();
+    return fin || fresh || block;
+  }
+  try { pipeline.onBlockCancelled(blockId); } catch (_) {}
+  const fin = blockRunner.markBlockTerminated(blockId);
+  if (fin) notifyTerminal(fin);
+  publishProjects();
+  return fin || block;
+}
+
+async function terminateGroup(blockId) {
+  const group = store.getBlock(blockId);
+  if (!group) throw Object.assign(new Error('block not found'), { status: 404 });
+  clearApprovalTimer(blockId);
+  // A completed group already packed its branch; terminating it only clears
+  // the group node itself and leaves its downstream chain untouched.
+  if (group.status === 'done') {
+    const fin = blockRunner.markBlockTerminated(blockId);
+    if (fin) notifyTerminal(fin);
+    publishProjects();
+    return fin || group;
+  }
+  const blocks = store.listBlocks(group.conversationId, { includeCompacted: true });
+  const { groups, tasks } = collectGroupTerminationTargets(group, blocks);
+  const flaggedAt = Date.now();
+  // Flag every affected group first so parallel completion/recovery cannot
+  // pack results or auto-create the next node while the branch is cut off.
+  for (const id of groups) {
+    const row = store.getBlock(id);
+    if (!row || row.kind !== 'group') continue;
+    const flagged = store.updateBlock(id, { inputMeta: { ...(row.inputMeta || {}), terminateRequestedAt: flaggedAt } });
+    if (flagged) blockRunner.publishBlock(flagged);
+  }
+  const activeTaskIds = [];
+  const otherTaskIds = [];
+  for (const id of tasks) {
+    const row = store.getBlock(id);
+    if (!row) continue;
+    if (active.has(id)) activeTaskIds.push(id);
+    else otherTaskIds.push(id);
+  }
+  for (const id of otherTaskIds) {
+    clearApprovalTimer(id);
+    blockRunner.markBlockTerminated(id);
+  }
+  await Promise.all(activeTaskIds.map(async id => {
+    const entry = active.get(id);
+    if (!entry) return;
+    try { pipeline.onBlockCancelled(id); } catch (_) {}
+    clearApprovalTimer(id);
+    entry.controller.abort(terminateReason());
+    await entry.promise.catch(() => {});
+    const fresh = store.getBlock(id);
+    if (fresh && !(fresh.status === 'done' && fresh.inputMeta?.terminated)) {
+      const fin = blockRunner.markBlockTerminated(id);
+      if (fin) notifyTerminal(fin);
+    }
+  }));
+  // Finalize nested groups only after their threads are already terminated so
+  // a late child sync cannot flip a terminated nested group back to running.
+  for (const id of groups) {
+    if (id === blockId) continue;
+    clearApprovalTimer(id);
+    blockRunner.markBlockTerminated(id);
+  }
+  const final = blockRunner.markBlockTerminated(blockId);
+  if (final) notifyTerminal(final);
+  publishProjects();
+  return final || store.getBlock(blockId);
+}
+
+// Terminate a node from the toolbar: immediately cut off its generation /
+// active run, empty its result and transcript, and mark it as completed
+// (terminated) so the rest of the lifecycle can continue.
+async function terminateBlock(blockId) {
+  const block = store.getBlock(blockId);
+  if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+  if (block.kind === 'task') return terminateTask(blockId);
+  if (block.kind === 'group') return terminateGroup(blockId);
+  if (block.kind === 'agent' || block.kind === 'compact') {
+    clearApprovalTimer(blockId);
+    try { pipeline.onBlockCancelled(blockId); } catch (_) {}
+    const fin = blockRunner.markBlockTerminated(blockId);
+    if (fin) notifyTerminal(fin);
+    publishProjects();
+    return fin || block;
+  }
+  return block;
 }
 
 // Pause = stop the active run but keep everything needed to resume: the loop
@@ -631,6 +781,7 @@ module.exports = {
   scheduleApprovalAutoDeny,
   clearApprovalTimer,
   cancelBlock,
+  terminateBlock,
   pauseBlock,
   restartBlock,
   deleteBlock,

@@ -174,6 +174,7 @@
       else if (block.status === 'running') rest = '正在执行…';
       else if (block.status === 'error') rest = errorText(block.error);
       else if (block.status === 'cancelled') rest = '已取消';
+      else if (block.status === 'done' && block.inputMeta?.terminated) rest = '终止完成';
       else if (block.status === 'done') rest = String(block.result || '').trim().slice(0, 120) || '已完成';
     }
     return rest.slice(0, 140);
@@ -181,6 +182,7 @@
   function liveText(block) {
     if (!block) return '';
     if (block.status !== 'done' && block.inputMeta?.pausedAt) return '已暂停';
+    if (block.status === 'done' && block.inputMeta?.terminated) return '终止完成';
     if (block.status === 'waiting') {
       if (block.pending?.type === 'approval') return `等待审批 · ${block.pending.payload?.tool || '工具'}`;
       return '等待用户回答';
@@ -200,6 +202,7 @@
   }
   function statusLabel(status, block = null) {
     if (status !== 'done' && block?.inputMeta?.pausedAt) return '已暂停';
+    if (status === 'done' && block?.inputMeta?.terminated) return '终止完成';
     if (status === 'waiting') {
       if (block?.pending?.type === 'question') return '等待回答';
       if (block?.pending?.type === 'approval') return '等待审批';

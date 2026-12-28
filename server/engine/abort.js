@@ -14,4 +14,17 @@ function isPauseSignal(signal) {
   return signal?.reason?.code === 'YAH_PAUSE';
 }
 
-module.exports = { pauseReason, isPauseSignal };
+// Abort reason used when the user terminates a node from its toolbar. Unlike
+// pause/cancel, termination cuts the output and records a completed Block.
+function terminateReason() {
+  const error = new Error('terminated');
+  error.name = 'AbortError';
+  error.code = 'YAH_TERMINATE';
+  return error;
+}
+
+function isTerminateSignal(signal) {
+  return signal?.reason?.code === 'YAH_TERMINATE';
+}
+
+module.exports = { pauseReason, isPauseSignal, terminateReason, isTerminateSignal };
