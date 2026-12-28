@@ -228,6 +228,11 @@
       const addEdge = (fromId, toId) => {
         const key = `${fromId}->${toId}`;
         if (!byId.has(fromId) || !byId.has(toId) || existing.has(key)) return;
+        // Edges inside the same stack are drawn from live sheet positions
+        // below, so do not duplicate them while a sheet is dragged.
+        const fromUnit = layoutData.unitByBlock?.get(fromId);
+        const toUnit = layoutData.unitByBlock?.get(toId);
+        if (fromUnit && fromUnit === toUnit && fromUnit.type === 'stack') return;
         existing.add(key);
         edges.push({ fromBlockId: fromId, toBlockId: toId, type: 'main', temp: true });
       };
@@ -290,6 +295,33 @@
       const endX = scx - dx * t;
       const endY = scy - dy * t;
       stackLinks.push(`<path class="edge-path main stack-link${isActive ? ' active' : ''}" d="M ${startX.toFixed(2)} ${startY.toFixed(2)} L ${endX.toFixed(2)} ${endY.toFixed(2)}"${style} />`);
+    }
+    // Visible sheets inside a stack are now laid out with a real gap (no
+    // overlap), so consecutive visible sheets need live connectors too.
+    for (const [, info] of layoutData.stackInfos || []) {
+      const visible = (info?.sheets || []).filter(sheet => !sheet.omitted && sheet.shell);
+      for (let i = 1; i < visible.length; i += 1) {
+        const prev = visible[i - 1];
+        const next = visible[i];
+        const a = elementWorldBox(prev.shell);
+        const b = elementWorldBox(next.shell);
+        if (!a || !b) continue;
+        const points = Math.abs(a.cx - b.cx) < 1
+          ? [{ x: a.cx, y: a.bottom + 1 }, { x: b.cx, y: b.y - 1 }]
+          : [
+              { x: a.cx, y: a.bottom + 1 },
+              { x: a.cx, y: (a.bottom + b.y) / 2 },
+              { x: b.cx, y: (a.bottom + b.y) / 2 },
+              { x: b.cx, y: b.y - 1 },
+            ];
+        const d = roundedPath(points, 0);
+        const isActive = chainIds.has(prev.blockId) && chainIds.has(next.blockId);
+        const color = YAH.worktreeColors
+          ? YAH.worktreeColors.edgeColor({ from: prev.blockId, to: next.blockId }, byId, colors)
+          : '';
+        const style = color ? ` style="--edge-color:${color}"` : '';
+        stackLinks.push(`<path class="edge-path main stack-internal${isActive ? ' active' : ''}" d="${d}"${style} />`);
+      }
     }
     edgesEl.innerHTML = inactive.map(edge => renderEdge(edge, false)).join('') + active.map(edge => renderEdge(edge, true)).join('') + stackLinks.join('');
   }
