@@ -219,6 +219,13 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     return json(res, 200, { items, count: items.length });
   }
 
+  if (method === 'GET' && pathname === '/api/notifications') {
+    const limit = Number(url.searchParams.get('limit')) || 200;
+    const type = String(url.searchParams.get('type') || '').trim();
+    const items = store.listNotifications({ limit, type });
+    return json(res, 200, { items, count: items.length });
+  }
+
   if (method === 'GET' && pathname === '/api/bootstrap') {
     return json(res, 200, {
       projects: store.listProjects(),

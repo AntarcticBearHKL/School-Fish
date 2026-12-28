@@ -182,6 +182,51 @@ async function resumeBlock(blockId, pending, resolution) {
   return trackActive(blockId, signal => blockRunner.resumeWaiting(blockId, { pending, resolution, signal }));
 }
 
+function approvalCommandFor(tool, args) {
+  if (tool === 'shell' && args && typeof args === 'object') {
+    const command = String(args.command || '');
+    const workdir = String(args.workdir || args.cwd || '').trim();
+    return workdir ? `${command}\n# workdir: ${workdir}` : command;
+  }
+  try {
+    return JSON.stringify(args ?? {}, null, 2);
+  } catch (_) {
+    return String(args ?? '');
+  }
+}
+
+function recordApprovalNotification(block, pending, resolution) {
+  if (!block || pending?.type !== 'approval') return null;
+  try {
+    const payload = pending.payload || {};
+    const tool = String(payload.tool || 'tool');
+    const args = payload.arguments && typeof payload.arguments === 'object' ? payload.arguments : {};
+    const convRow = store.getConversationRow(block.conversationId);
+    const project = convRow ? store.getProject(convRow.project_id) : null;
+    const title = String(block.inputMeta?.title || block.input || '').split(/\r?\n/)[0].slice(0, 120) || block.id;
+    const item = store.createNotification({
+      type: 'approval',
+      projectId: convRow?.project_id || '',
+      projectName: project?.name || '',
+      conversationId: block.conversationId || '',
+      conversationTitle: convRow?.title || convRow?.requirement_input || '',
+      blockId: block.id,
+      title,
+      tool,
+      decision: resolution?.decision === 'allow' ? 'allow' : 'deny',
+      timeout: !!payload.timeout,
+      command: approvalCommandFor(tool, args),
+      args,
+      createdAt: Date.now(),
+    });
+    if (item) events.publish({ type: 'notification', notification: item });
+    return item;
+  } catch (error) {
+    console.error('approval notification failed:', error?.message || error);
+    return null;
+  }
+}
+
 async function resolveBlock(blockId, body = {}) {
   const block = store.getBlock(blockId);
   if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
@@ -195,6 +240,7 @@ async function resolveBlock(blockId, body = {}) {
     throw Object.assign(new Error('pending id mismatch'), { status: 409 });
   }
   const resolution = { decision: body.decision, answer: body.answer, auto: body.auto === true };
+  recordApprovalNotification(block, pending, resolution);
   // Start resume in the background; HTTP/SSE clients observe progress via events.
   resumeBlock(blockId, pending, resolution).catch(error => console.error('resume failed', error));
   await new Promise(resolve => setImmediate(resolve));

@@ -8,6 +8,7 @@ const projects = require('./db/projects');
 const conversations = require('./db/conversations');
 const blocks = require('./db/blocks');
 const calls = require('./db/calls');
+const notifications = require('./db/notifications');
 const skills = require('./db/skills');
 const memory = require('./db/memory');
 
@@ -33,6 +34,7 @@ const api = {
   ...conversations,
   ...blocks,
   ...calls,
+  ...notifications,
   ...skills,
   ...memory,
 };

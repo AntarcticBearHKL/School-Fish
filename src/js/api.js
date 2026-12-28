@@ -33,6 +33,13 @@
   const api = {
     bootstrap: () => request('GET', '/api/bootstrap'),
     getPending: () => request('GET', '/api/pending'),
+    getNotifications: (options = {}) => {
+      const params = new URLSearchParams();
+      if (options.limit) params.set('limit', String(options.limit));
+      if (options.type) params.set('type', options.type);
+      const query = params.toString();
+      return request('GET', `/api/notifications${query ? `?${query}` : ''}`);
+    },
     listProjects: () => request('GET', '/api/projects'),
     createProject: (payload) => request('POST', '/api/projects', payload),
     updateProject: (id, payload) => request('PATCH', `/api/projects/${encodeURIComponent(id)}`, payload),

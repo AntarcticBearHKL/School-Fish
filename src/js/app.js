@@ -13,8 +13,14 @@
   const spaceProject = document.getElementById('space-project');
   const spaceMode = document.getElementById('space-mode');
   const spaceError = document.getElementById('space-error');
+  const notifyPanel = document.getElementById('notify-panel');
+  const notifyBody = document.getElementById('notify-body');
+  const notifyClose = document.getElementById('notify-close');
 
   let eventSource = null;
+  let notificationItems = [];
+  let notificationsLoaded = false;
+  let notificationsLoading = false;
   let spaceSubmitting = false;
   let spaceProjectId = null;
   let spaceParentId = null;
@@ -133,7 +139,7 @@
     countEl.textContent = count > 99 ? '99+' : String(count);
     btn.classList.toggle('has-pending', count > 0);
     const label = count > 0 ? `${count} 项等待人工处理` : '没有等待人工处理的内容';
-    btn.title = count > 0 ? `${label} · 点击前往处理` : label;
+    btn.title = count > 0 ? `${label} · 点击打开通知中心` : `${label} · 点击打开通知中心`;
     btn.setAttribute('aria-label', label);
   }
 
@@ -142,7 +148,95 @@
       const res = await api.getPending();
       pendingItems = Array.isArray(res?.items) ? res.items : [];
       renderPendingBadge();
+      if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
     } catch (_) { /* keep last known badge */ }
+  }
+
+  /* ---------- notification center ---------- */
+  function formatNotifyTime(ts) {
+    const value = Number(ts) || 0;
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function decisionLabel(item) {
+    const allow = item.decision === 'allow';
+    if (item.timeout) return allow ? '继续等待' : '终止工具';
+    return allow ? '允许执行' : '拒绝执行';
+  }
+
+  function renderNotificationCenter() {
+    if (!notifyBody) return;
+    const parts = [];
+    if (pendingItems.length) {
+      parts.push(`<div class="notify-section-title">等待人工处理 <em>${pendingItems.length}</em></div><div class="notify-pending-list">${pendingItems.map((item, index) => {
+        const kind = item.type === 'approval' ? '工具审批' : (item.type === 'question' ? '提问' : '等待');
+        const sub = [item.projectName, item.conversationTitle, formatNotifyTime(item.createdAt)].filter(Boolean).join(' · ');
+        return `<button class="notify-pending-item" type="button" data-notify-pending="${index}"><span class="notify-pending-main"><span class="notify-pending-title">${dom.esc(item.title || item.blockId || '')}</span><span class="notify-pending-sub">${dom.esc(sub)}</span></span><span class="notify-pending-kind">${dom.esc(kind)}</span></button>`;
+      }).join('')}</div>`);
+    }
+    const approvals = notificationItems.filter(item => item && item.type === 'approval');
+    parts.push(`<div class="notify-section-title">审批过的命令 <em>${approvals.length}</em></div>`);
+    if (!notificationsLoaded && notificationsLoading) {
+      parts.push('<div class="notify-empty">读取中…</div>');
+    } else if (!approvals.length) {
+      parts.push('<div class="notify-empty">暂无审批记录</div>');
+    } else {
+      parts.push(`<div class="notify-approval-list">${approvals.map(item => {
+        const decision = decisionLabel(item);
+        const target = [item.projectName, item.conversationTitle, item.title].filter(Boolean).join(' · ');
+        return `<div class="notify-approval-card">
+          <div class="notify-approval-meta">
+            <span class="notify-decision ${item.decision === 'allow' ? 'allow' : 'deny'}">${dom.esc(decision)}</span>
+            <span class="notify-tool">${dom.esc(item.tool || 'tool')}</span>
+            <span class="notify-time">${dom.esc(formatNotifyTime(item.createdAt))}</span>
+          </div>
+          ${target ? `<div class="notify-approval-target" title="${dom.esc(target)}">${dom.esc(target)}</div>` : ''}
+          <pre class="notify-command">${dom.esc(item.command || '（无参数）')}</pre>
+        </div>`;
+      }).join('')}</div>`);
+    }
+    notifyBody.innerHTML = parts.join('');
+  }
+
+  async function loadNotifications() {
+    if (notificationsLoading) return;
+    notificationsLoading = true;
+    if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
+    try {
+      const res = await api.getNotifications({ limit: 300, type: 'approval' });
+      notificationItems = Array.isArray(res?.items) ? res.items : [];
+      notificationsLoaded = true;
+    } catch (_) {
+      notificationsLoaded = true;
+    } finally {
+      notificationsLoading = false;
+      if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
+    }
+  }
+
+  function openNotificationCenter() {
+    if (!notifyPanel) return;
+    notifyPanel.classList.add('open');
+    notifyPanel.setAttribute('aria-hidden', 'false');
+    document.getElementById('win-notify')?.classList.add('active');
+    renderNotificationCenter();
+    loadNotifications();
+  }
+
+  function closeNotificationCenter() {
+    if (!notifyPanel) return;
+    notifyPanel.classList.remove('open');
+    notifyPanel.setAttribute('aria-hidden', 'true');
+    document.getElementById('win-notify')?.classList.remove('active');
+  }
+
+  function toggleNotificationCenter() {
+    if (notifyPanel?.classList.contains('open')) closeNotificationCenter();
+    else openNotificationCenter();
   }
 
   function schedulePendingRefresh() {
@@ -153,10 +247,12 @@
     }, 160);
   }
 
-  async function goToPendingItem() {
+  async function goToPendingItem(targetItem = null) {
     if (!pendingItems.length) { refreshPending(); return; }
     if (spaceOverlay.classList.contains('open')) closeSpace();
-    const target = pendingItems[0];
+    const target = targetItem || pendingItems[0];
+    if (!target) return;
+    closeNotificationCenter();
     if (target.projectId) S.activeProjectId = target.projectId;
     if (target.conversationId && S.conversation?.id !== target.conversationId) {
       await selectConversation(target.conversationId);
@@ -775,6 +871,12 @@
         api.getConversation(S.conversation.id).then(res => {
           if (S.conversation && res.conversation.id === S.conversation.id) replaceConversation(res.conversation);
         }).catch(() => {});
+      } else if (event.type === 'notification') {
+        if (event.notification) {
+          notificationItems = [event.notification, ...notificationItems.filter(item => item.id !== event.notification.id)];
+          notificationsLoaded = true;
+        }
+        if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
       }
     });
   }
@@ -922,7 +1024,23 @@
     document.getElementById('win-min').addEventListener('click', () => window.yah?.minimize?.());
     document.getElementById('win-max').addEventListener('click', () => window.yah?.maximize?.());
     document.getElementById('win-close').addEventListener('click', () => window.yah?.close?.());
-    document.getElementById('win-notify')?.addEventListener('click', () => { goToPendingItem(); });
+    document.getElementById('win-notify')?.addEventListener('click', ev => {
+      ev.stopPropagation();
+      toggleNotificationCenter();
+    });
+    notifyClose?.addEventListener('click', () => closeNotificationCenter());
+    notifyBody?.addEventListener('click', ev => {
+      const btn = ev.target.closest?.('[data-notify-pending]');
+      if (!btn) return;
+      const index = Number(btn.dataset.notifyPending);
+      const item = pendingItems[index];
+      if (item) goToPendingItem(item);
+    });
+    document.addEventListener('click', ev => {
+      if (!notifyPanel?.classList.contains('open')) return;
+      if (ev.target.closest?.('#notify-panel') || ev.target.closest?.('#win-notify')) return;
+      closeNotificationCenter();
+    });
     const syncWindowMaximized = () => {
       if (!window.yah?.isMaximized) return;
       Promise.resolve(window.yah.isMaximized()).then(maximized => {
@@ -934,6 +1052,7 @@
   }
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
+      if (notifyPanel?.classList.contains('open')) { ev.preventDefault(); closeNotificationCenter(); return; }
       if (spaceOverlay.classList.contains('open')) { ev.preventDefault(); closeSpace(); }
       return;
     }

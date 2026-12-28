@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 30;
+const SCHEMA_VERSION = 31;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -136,6 +136,25 @@ CREATE TABLE IF NOT EXISTS calls (
   UNIQUE(block_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_calls_block ON calls(block_id, seq);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL DEFAULT 'approval',
+  project_id TEXT NOT NULL DEFAULT '',
+  project_name TEXT NOT NULL DEFAULT '',
+  conversation_id TEXT NOT NULL DEFAULT '',
+  conversation_title TEXT NOT NULL DEFAULT '',
+  block_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  tool TEXT NOT NULL DEFAULT '',
+  decision TEXT NOT NULL DEFAULT '',
+  timeout INTEGER NOT NULL DEFAULT 0,
+  command TEXT NOT NULL DEFAULT '',
+  args TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_type ON notifications(type, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS skills (
   id TEXT PRIMARY KEY,
