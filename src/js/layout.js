@@ -169,25 +169,43 @@
     const unitById = new Map(list.map(unit => [unit.id, unit]));
     const roots = list.filter(unit => !unit.parentId || !unitById.has(unit.parentId));
     const cx = new Map();
+    const bounds = new Map();
     let cursor = 0;
     const placeX = id => {
       const unit = unitById.get(id);
-      if (!unit || cx.has(id)) return cx.get(id) || 0;
+      if (!unit) {
+        const existing = cx.get(id) || 0;
+        return { cx: existing, min: existing - NODE_W / 2, max: existing + NODE_W / 2 };
+      }
+      if (cx.has(id)) {
+        const existing = cx.get(id);
+        const box = bounds.get(id) || { min: existing - NODE_W / 2, max: existing + NODE_W / 2 };
+        return { cx: existing, ...box };
+      }
       const kids = (unit.childIds || []).filter(kid => unitById.has(kid));
       let center;
+      let min;
+      let max;
       if (!kids.length) {
         center = cursor + NODE_W / 2;
         cursor += colSpacing;
+        min = center - NODE_W / 2;
+        max = center + NODE_W / 2;
       } else {
-        const xs = kids.map(placeX);
-        // The first child is the main continuation and stays in the same
-        // vertical queue/column as its parent; extra children (side branches
-        // and late follow-ups) are placed to the right instead of pulling the
-        // parent / parallel chain left by half a column.
-        center = xs[0];
+        const boxes = kids.map(kid => placeX(kid));
+        min = Math.min(...boxes.map(box => box.min));
+        max = Math.max(...boxes.map(box => box.max));
+        // A single chain stays straight. Forks are centered over the full
+        // horizontal span of all child subtrees, so two branches are
+        // symmetrical left/right and odd counts stay balanced (one centered,
+        // the rest evenly on both sides) regardless of stack/circle collapse.
+        center = boxes.length === 1 ? boxes[0].cx : (min + max) / 2;
+        min = Math.min(min, center - NODE_W / 2);
+        max = Math.max(max, center + NODE_W / 2);
       }
       cx.set(id, center);
-      return center;
+      bounds.set(id, { min, max });
+      return { cx: center, min, max };
     };
     for (const root of roots) placeX(root.id);
     for (const unit of list) if (!cx.has(unit.id)) placeX(unit.id);
