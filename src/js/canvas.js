@@ -748,12 +748,12 @@
     const allBlocks = YAH.state.state.conversation?.blocks || [];
     const prevDeck = collapsedPanelEl.querySelector('.collapsed-chain-deck');
     const prevScroll = prevDeck ? prevDeck.scrollTop : 0;
-    // Show the whole chain as a deck of real node cards on the left: every
-    // node (oldest -> newest) is rendered with the same card markup as the
-    // canvas, overlapping like the stack so each title/status stays visible.
-    const sheets = info.sheets || [];
-    const cards = sheets.map((sheet, index) => {
+    // Only the hidden/collapsed nodes are shown in the left deck, using the
+    // same card markup as the canvas and the original stacking order.
+    const sheets = (info.sheets || []).filter(sheet => sheet.omitted);
+    const cards = sheets.map(sheet => {
       const block = sheet.block || {};
+      const zIndex = Number.isFinite(sheet.index) ? sheet.index + 1 : 1;
       let role = block.kind || 'task';
       let state = block.status || 'queued';
       let paused = state !== 'done' && !!block.inputMeta?.pausedAt;
@@ -766,11 +766,11 @@
         // A single malformed Block must never prevent the deck from opening.
         inner = `<div class="node-status status-${esc(state)}"><span class="node-status-text">${esc(YAH.dom.statusLabel(state, block))}</span></div><div class="node-title">${esc(title)}</div>`;
       }
-      return `<div class="collapsed-chain-card" role="button" tabindex="0" data-collapsed-block="${esc(block.id)}" title="${esc(title)} · 单击选中，双击打开详情" style="--card-z:${index + 1}">
+      return `<div class="collapsed-chain-card" role="button" tabindex="0" data-collapsed-block="${esc(block.id)}" title="${esc(title)} · 单击选中，双击打开详情" style="--card-z:${zIndex}">
         <div class="node status-${esc(state)}${paused ? ' paused' : ''} role-${esc(role)}">${inner}</div>
       </div>`;
     }).join('');
-    collapsedPanelEl.innerHTML = `<div class="collapsed-chain-head"><span>完整链条 · ${sheets.length} 个节点</span><button class="collapsed-chain-close" type="button" title="关闭" aria-label="关闭">×</button></div><div class="collapsed-chain-deck">${cards}</div>`;
+    collapsedPanelEl.innerHTML = `<div class="collapsed-chain-head"><span>折叠节点 · ${sheets.length} 个</span><button class="collapsed-chain-close" type="button" title="关闭" aria-label="关闭">×</button></div><div class="collapsed-chain-deck">${cards}</div>`;
     collapsedPanelEl.classList.add('active');
     const deckEl = collapsedPanelEl.querySelector('.collapsed-chain-deck');
     collapsedPanelEl.querySelector('.collapsed-chain-close')?.addEventListener('click', ev => {
