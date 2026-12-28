@@ -214,8 +214,13 @@
       const rows = roots.map(root => {
         const active = root.id === state.activeConversationId;
         const title = root.title || '未命名';
+        const branch = String(root.branch || '').trim();
+        const tip = branch ? `${title}\n分支：${branch}` : title;
         return `<div class="root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
-          <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(title)}">${esc(title)}</button>
+          <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(tip)}">
+            <span class="root-title">${esc(title)}</span>
+            ${branch ? `<span class="root-branch" title="画布分支 ${esc(branch)}">${esc(branch)}</span>` : ''}
+          </button>
           <button class="root-memory-btn" type="button" data-task-memory="${esc(project.id)}" data-tip="短期记忆" aria-label="短期记忆">${ICONS.memory}</button>
         </div>`;
       }).join('');

@@ -216,7 +216,18 @@ function ensureProjectMainBranch(project) {
   if (!project) return '';
   const workspace = projectLayout.workspaceDirFor(project);
   if (!workspace || !isValidRepo(workspace)) return '';
-  const stored = String(store.getProject(project.id)?.mainBranch || project.mainBranch || '');
+  const row = store.getProject(project.id) || project;
+  const envEntry = (row.env || []).find(item => String(item?.key || '').trim() === 'YAH_MAIN_BRANCH');
+  const desired = String(envEntry?.value || '').trim();
+  const stored = String(row.mainBranch || project.mainBranch || '');
+  // Project env YAH_MAIN_BRANCH (default main) takes priority when that branch
+  // exists; otherwise fall back to the remembered branch/current/main/master.
+  if (desired && branchExists(workspace, desired)) {
+    if (stored !== desired) {
+      try { store.updateProjectMainBranch(project.id, desired); } catch (_) {}
+    }
+    return desired;
+  }
   if (stored && branchExists(workspace, stored)) return stored;
   let branch = gitOps.currentBranch(workspace);
   if (branch && !branchExists(workspace, branch)) branch = '';
@@ -225,6 +236,30 @@ function ensureProjectMainBranch(project) {
   if (!branch) return '';
   try { store.updateProjectMainBranch(project.id, branch); } catch (_) {}
   return branch;
+}
+
+// The canvas root worktree is the Agent root worktree of a conversation. All
+// Block/child worktrees in that canvas merge back into this worktree/branch;
+// only explicit publishing may touch another project branch.
+function canvasWorktreeForBlock(block, project, projects = store.listProjects()) {
+  if (!block || !project) return null;
+  const conversationId = block.conversationId || '';
+  if (!conversationId) return null;
+  const blocks = store.listBlocks(conversationId, { includeCompacted: true });
+  const agent = blocks.find(item => item && item.kind === 'agent' && !item.parentBlockId && item.inputMeta?.worktreeId)
+    || blocks.find(item => item && item.kind === 'agent' && item.inputMeta?.worktreeId);
+  if (!agent) return null;
+  const worktreeId = String(agent.inputMeta.worktreeId || '');
+  if (!worktreeId) return null;
+  const branch = String(agent.inputMeta.worktreeBranch || branchNameFor(worktreeId));
+  let wtPath = worktreePath(project, projects, worktreeId);
+  if (!wtPath || !fs.existsSync(wtPath)) {
+    try {
+      wtPath = ensureWorktreeExists(project, projects, { worktreeId, worktreeBranch: branch }) || wtPath;
+    } catch (_) {}
+  }
+  if (!wtPath) return null;
+  return { worktreeId, branch, path: wtPath, agentBlockId: agent.id };
 }
 
 function mainBranchFor(project) {
@@ -486,6 +521,7 @@ module.exports = {
   ensureRepoReady,
   ensureProjectMainBranch,
   mainBranchFor,
+  canvasWorktreeForBlock,
   createAgentWorktree,
   resolveChildWorktree,
   ensureWorktreeExists,

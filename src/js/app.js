@@ -734,6 +734,11 @@
       await refreshProjects();
       toast('对话已重命名', 'success');
     },
+    onConversationPublished: async res => {
+      await refreshProjects();
+      const target = res?.targetBranch || '';
+      toast(res?.changed ? `画布已发布到 ${target}` : `目标分支 ${target} 已是最新`, 'success');
+    },
     onConversationDeleted: async conversationId => {
       const wasActive = S.activeConversationId === conversationId;
       if (wasActive) {
@@ -792,6 +797,7 @@
     onWorkMemory: projectId => openWorkMemoryWindow(projectId),
     onConversationContextMenu: (conversationId, x, y) => {
       YAH.contextmenu.open([
+        { label: '发布分支…', action: () => YAH.modals.openPublishConversation(conversationId) },
         { label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameConversation(conversationId) },
         { label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteConversation(conversationId) },
       ], x, y);

@@ -47,13 +47,21 @@ function patchTaskMeta(taskId, mutator) {
   return updated;
 }
 
-// Normal tasks merge back into the project's main branch (main workspace).
-// Parallel threads carry mergeTargetWorktreeId / mergeTargetBranch: they fork
-// from the orchestrator's branch and merge back into that orchestrator branch
-// (its worktree) instead of main. The node after a parallel group inherits the
-// orchestrator's worktree/branch and is the one responsible for merging it to
-// main.
+// All Blocks in a canvas work against that canvas's root worktree/branch:
+// serial nodes share the canvas worktree directly, and forked child worktrees
+// only merge back into the canvas worktree branch (never directly into the
+// project's publish/main branch). Only explicit publishing touches project
+// branches.
 function mergeTargetForTask(task, project, projects, mainWorkspace, mainBranch) {
+  const canvas = worktrees.canvasWorktreeForBlock(task, project, projects);
+  if (canvas) {
+    return {
+      targetWorktreeId: canvas.worktreeId,
+      targetBranch: canvas.branch,
+      targetWorkspace: canvas.path,
+      targetIsMain: false,
+    };
+  }
   const meta = task?.inputMeta || {};
   const targetWorktreeId = String(meta.mergeTargetWorktreeId || '').trim();
   if (!targetWorktreeId || targetWorktreeId === String(meta.worktreeId || '')) {
@@ -70,7 +78,10 @@ function mergeTargetForTask(task, project, projects, mainWorkspace, mainBranch) 
   return { targetWorktreeId, targetBranch, targetWorkspace: targetPath, targetIsMain: false };
 }
 
-function mergeTargetOptions(task) {
+function mergeTargetOptions(task, ctx = null) {
+  if (ctx?.targetWorktreeId) {
+    return { targetWorktreeId: ctx.targetWorktreeId, targetBranch: ctx.mainBranch || '' };
+  }
   const meta = task?.inputMeta || {};
   const targetWorktreeId = String(meta.mergeTargetWorktreeId || '').trim();
   if (!targetWorktreeId) return {};
@@ -94,14 +105,14 @@ function contextForTask(task) {
   const workspace = target.targetWorkspace;
   const targetBranch = target.targetBranch;
   if (!worktreeId) {
-    return { conv, project, projects, workspace, mainBranch: targetBranch, targetIsMain: target.targetIsMain, mainWorkspace, worktreeId: '', branch: '', path: '' };
+    return { conv, project, projects, workspace, mainBranch: targetBranch, targetIsMain: target.targetIsMain, targetWorktreeId: target.targetWorktreeId || '', mainWorkspace, worktreeId: '', branch: '', path: '' };
   }
   const branch = String(meta.worktreeBranch || worktrees.branchNameFor(worktreeId));
   let wtPath = worktrees.worktreePath(project, projects, worktreeId);
   if (!wtPath || !fs.existsSync(wtPath)) {
     try { wtPath = worktrees.ensureWorktreeExists(project, projects, { worktreeId, worktreeBranch: branch }) || wtPath; } catch (_) {}
   }
-  return { conv, project, projects, workspace, mainBranch: targetBranch, targetIsMain: target.targetIsMain, mainWorkspace, worktreeId, branch, path: wtPath || '' };
+  return { conv, project, projects, workspace, mainBranch: targetBranch, targetIsMain: target.targetIsMain, targetWorktreeId: target.targetWorktreeId || '', mainWorkspace, worktreeId, branch, path: wtPath || '' };
 }
 
 function countCommits(workspace, from, to) {
@@ -317,11 +328,14 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
     return { action: 'fail', error: message };
   }
 
-  // 2. verification command in the worktree
+  // 2. verification command: only when this task is already running in the
+  // canvas/target worktree itself (which has its own installed dependencies).
+  // Child worktrees are verified later, in the canvas worktree, after merging.
   const command = String(ctx.project.verifyCommand || '').trim();
   const meta = task.inputMeta || {};
   const attempts = Number(meta.verifyAttempts) || 0;
-  if (command) {
+  const isChildWorktree = !!(ctx.path && ctx.workspace && ctx.path !== ctx.workspace);
+  if (command && !isChildWorktree) {
     mergeBlocks.updateMergeBlock(leave.id, {
       status: 'running',
       meta: { mergeState: 'verifying' },
@@ -368,9 +382,12 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
       log: [{ text: `测试通过 · ${command}`, tone: 'ok' }],
     });
   } else {
+    const message = command
+      ? '子 worktree 不直接运行验证，合并到画布工作区后再验证'
+      : '未配置验证命令，跳过测试';
     mergeBlocks.updateMergeBlock(leave.id, {
       meta: { lastVerify: { ok: true, skipped: true, command: '', at: Date.now() } },
-      log: [{ text: '未配置验证命令，跳过测试', tone: 'info' }],
+      log: [{ text: message, tone: 'info' }],
     });
   }
 
@@ -450,7 +467,7 @@ async function awaitMergeFlow(taskBlockId, { signal } = {}) {
     mergeBlockId: leave.id,
     worktreeId: ctx.worktreeId,
     branch: ctx.branch,
-    options: { flow, ...mergeTargetOptions(task) },
+    options: { flow, ...mergeTargetOptions(task, ctx) },
   });
   patchTaskMeta(task.id, m => { m.pipelinePhase = 'merging'; m.mergeJobId = job.id; });
   mergeBlocks.updateMergeBlock(leave.id, {
@@ -498,7 +515,7 @@ function confirmExit(taskBlockId) {
   if (active) return { ok: true, alreadyQueued: true, job: active, block: leave };
   const job = mergeManager.enqueueMergeBack({
     projectId: ctx.project.id, conversationId: task.conversationId, blockId: task.id, mergeBlockId: leave.id,
-    worktreeId: ctx.worktreeId, branch: ctx.branch, options: { flow: 'direct', ...mergeTargetOptions(task) },
+    worktreeId: ctx.worktreeId, branch: ctx.branch, options: { flow: 'direct', ...mergeTargetOptions(task, ctx) },
   });
   patchTaskMeta(task.id, m => { m.pipelinePhase = 'merging'; m.mergeJobId = job.id; });
   const updated = mergeBlocks.updateMergeBlock(leave.id, {
@@ -650,7 +667,7 @@ async function retryMergeBlock(mergeBlockId) {
     const ctx = contextForTask(task);
     const job = mergeManager.enqueueMergeBack({
       projectId: ctx.project.id, conversationId: task.conversationId, blockId: task.id, mergeBlockId: block.id,
-      worktreeId: ctx.worktreeId, branch: ctx.branch, options: { flow: 'direct', ...mergeTargetOptions(task) },
+      worktreeId: ctx.worktreeId, branch: ctx.branch, options: { flow: 'direct', ...mergeTargetOptions(task, ctx) },
     });
     patchTaskMeta(task.id, m => { m.pipelinePhase = 'merging'; m.mergeJobId = job.id; });
   }

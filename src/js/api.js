@@ -40,6 +40,8 @@
     getConversation: (id) => request('GET', `/api/conversations/${encodeURIComponent(id)}`),
     renameConversation: (id, title) => request('PATCH', `/api/conversations/${encodeURIComponent(id)}`, { title }),
     deleteConversation: (id) => request('DELETE', `/api/conversations/${encodeURIComponent(id)}`),
+    getProjectBranches: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/branches`),
+    publishConversation: (conversationId, targetBranch) => request('POST', `/api/conversations/${encodeURIComponent(conversationId)}/publish`, { targetBranch }),
     createTask: (projectId, payload = {}) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/conversations`, payload),
     createRequirement: (projectId, conversationId, input) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/requirements`, { conversationId, input }),
     getMemory: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/memory`),

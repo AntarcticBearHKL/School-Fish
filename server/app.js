@@ -12,6 +12,7 @@ const providerRuntimeService = require('./provider-runtime-service');
 const memory = require('./memory');
 const workIndex = require('./work-index');
 const workAsk = require('./work-ask');
+const publish = require('./publish');
 const summaryJobs = require('./engine/summary');
 const agentMemory = require('./agent-memory');
 const projectLayout = require('./project-layout');
@@ -313,6 +314,16 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     }
     engine.publish({ type: 'work-index', projectId: project.id });
     return json(res, 200, { ok: true, ...result, items: workIndex.listWork(project.id) });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'branches' && !segments[4] && method === 'GET') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    return json(res, 200, { projectId: project.id, ...publish.listBranches(project.id) });
+  }
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'publish' && !segments[4] && method === 'POST') {
+    const result = publish.publishConversation(segments[2], body?.targetBranch);
+    engine.publish({ type: 'projects', projects: result.projects });
+    return json(res, 200, result);
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'env' && !segments[4] && method === 'PUT') {
     const project = store.updateProjectEnv(segments[2], body?.env ?? []);

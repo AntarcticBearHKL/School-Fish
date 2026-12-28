@@ -1,15 +1,16 @@
 'use strict';
 
 const { getDb, now, newId, clip, parseArray } = require('./connection');
-const { normalizeEnv, validateEnv, defaultEnvForProject } = require('../env');
+const { normalizeEnv, validateEnv, defaultEnvForProject, mergeDefaultEnv } = require('../env');
 
 function projectFromRow(row) {
   if (!row) return null;
+  const directories = parseArray(row.directories, []);
   return {
     id: row.id,
     name: row.name,
-    directories: parseArray(row.directories, []),
-    env: normalizeEnv(parseArray(row.env, [])),
+    directories,
+    env: mergeDefaultEnv(normalizeEnv(parseArray(row.env, [])), { name: row.name, directories }),
     mainBranch: row.main_branch || '',
     verifyCommand: row.verify_command || '',
     sortOrder: row.sort_order,
@@ -39,16 +40,25 @@ function listProjects() {
       WHERE c.project_id = ?
       ORDER BY c.created_at ASC
     `).all(row.id);
-    project.roots = roots.map(r => ({
-      id: r.conversation_id,
-      conversationId: r.conversation_id,
-      title: r.title || '未命名',
-      status: r.requirement_status || 'done',
-      requirementStatus: r.requirement_status || 'done',
-      requirementInput: r.requirement_input || '',
-      createdAt: r.conversation_created_at,
-      updatedAt: r.conversation_updated_at,
-    }));
+    project.roots = roots.map(r => {
+      let branch = '';
+      try {
+        const agentRow = db.prepare("SELECT input_meta FROM blocks WHERE conversation_id = ? AND kind = 'agent' AND parent_block_id IS NULL ORDER BY seq ASC LIMIT 1").get(r.conversation_id);
+        const meta = agentRow ? JSON.parse(agentRow.input_meta || '{}') : {};
+        branch = String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : ''));
+      } catch (_) {}
+      return {
+        id: r.conversation_id,
+        conversationId: r.conversation_id,
+        title: r.title || '未命名',
+        branch,
+        status: r.requirement_status || 'done',
+        requirementStatus: r.requirement_status || 'done',
+        requirementInput: r.requirement_input || '',
+        createdAt: r.conversation_created_at,
+        updatedAt: r.conversation_updated_at,
+      };
+    });
     project.mergeActive = activeMergeCount(row.id);
     return project;
   });

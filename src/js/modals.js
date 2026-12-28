@@ -103,6 +103,74 @@
   }
 
   /* ---------- conversation rename / delete ---------- */
+  function findConversationInfo(conversationId) {
+    const projects = YAH.state?.state?.projects || [];
+    for (const project of projects) {
+      const root = (project.roots || []).find(item => item.id === conversationId);
+      if (root) return { projectId: project.id, title: root.title || '未命名对话', branch: root.branch || '' };
+    }
+    return { projectId: '', title: '未命名对话', branch: '' };
+  }
+
+  function openPublishConversation(conversationId) {
+    const info = findConversationInfo(conversationId);
+    open({
+      title: '发布画布分支',
+      bodyHtml: `
+        <div class="field-hint">画布「${esc(info.title)}」当前分支：<code>${esc(info.branch || '—')}</code>。发布只会把这个分支合并到你选择的目标分支，不会自动推送远端。</div>
+        <label class="field"><span class="field-label">发布到分支</span>
+          <select class="text-input" id="modal-publish-target" disabled><option value="">加载中…</option></select>
+        </label>
+        <div class="modal-error" data-modal-error></div>
+      `,
+      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn primary" type="button" id="modal-publish-confirm" disabled>发布</button>`,
+      onMount() {
+        const select = document.getElementById('modal-publish-target');
+        const errorEl = bodyEl.querySelector('[data-modal-error]');
+        const publishBtn = document.getElementById('modal-publish-confirm');
+        let loaded = false;
+        if (!info.projectId) {
+          errorEl.textContent = '找不到所属项目';
+          return;
+        }
+        YAH.api.getProjectBranches(info.projectId).then(res => {
+          const branches = Array.isArray(res.branches) ? res.branches : [];
+          if (!branches.length) {
+            select.innerHTML = '<option value="">没有可用目标分支</option>';
+            errorEl.textContent = '项目仓库里没有可用分支（内部 yah/* 分支不会出现在这里）。';
+            return;
+          }
+          select.innerHTML = branches.map(branch => `<option value="${esc(branch)}">${esc(branch)}</option>`).join('');
+          const preferred = res.defaultTarget && branches.includes(res.defaultTarget) ? res.defaultTarget : branches[0];
+          select.value = preferred;
+          select.disabled = false;
+          publishBtn.disabled = false;
+          loaded = true;
+        }).catch(error => {
+          errorEl.textContent = error.message || '读取分支失败';
+        });
+        publishBtn.addEventListener('click', async () => {
+          if (!loaded) return;
+          const targetBranch = String(select.value || '').trim();
+          if (!targetBranch) { errorEl.textContent = '请选择目标分支。'; return; }
+          publishBtn.disabled = true;
+          select.disabled = true;
+          errorEl.textContent = '';
+          try {
+            const res = await YAH.api.publishConversation(conversationId, targetBranch);
+            await callbacks.onConversationPublished?.(res);
+            close();
+          } catch (error) {
+            errorEl.textContent = error.message || '发布失败';
+            publishBtn.disabled = false;
+            select.disabled = false;
+          }
+        });
+      },
+    });
+    overlay.querySelector('[data-modal-cancel]')?.addEventListener('click', close);
+  }
+
   function findConversationTitle(conversationId) {
     const state = YAH.state.state;
     if (state.conversation && state.conversation.id === conversationId && state.conversation.title) return state.conversation.title;
@@ -251,5 +319,5 @@
     overlay.querySelector('[data-modal-cancel]')?.addEventListener('click', close);
   }
 
-  YAH.modals = { configure, close, openNewProject, openRenameConversation, openDeleteConversation, openRenameProject, openDeleteProject };
+  YAH.modals = { configure, close, openNewProject, openRenameConversation, openDeleteConversation, openPublishConversation, openRenameProject, openDeleteProject };
 })();

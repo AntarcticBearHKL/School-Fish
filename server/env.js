@@ -64,6 +64,9 @@ function defaultEnvForProject(project) {
     { key: 'project_dirs', value: dirsText },
     { key: 'workspace', value: workspace },
     { key: 'platform', value: process.platform },
+    // Main development branch used when creating a new canvas worktree.
+    // Defaults to main; can be changed to dev or any existing branch.
+    { key: 'YAH_MAIN_BRANCH', value: 'main' },
   ];
 }
 

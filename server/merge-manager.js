@@ -471,7 +471,10 @@ async function runMergeBack(jobId, entry = {}) {
       updateLeaveLip(job, { log: [{ text: '已并入最新主分支，无冲突', tone: 'ok' }] });
     }
 
-    if (needsVerify) {
+    // Project-main fallback verifies in the task worktree. Canvas target jobs
+    // defer verification until after the merge lands in the canvas worktree,
+    // where the canvas's own installed dependencies live.
+    if (needsVerify && ctx.targetIsMain) {
       const verified = await verifyWorktree(jobId, job, ctx.path, '并入最新主分支后');
       if (verified.status === 'cancelled' || isCancelled(jobId)) return finishCancelled(jobId);
       if (verified.status === 'retry') return 'done';
@@ -491,8 +494,62 @@ async function runMergeBack(jobId, entry = {}) {
     const readyTip = gitOps.revParse(ctx.path, 'HEAD');
     const ff = gitOps.fastForwardMain(ctx.workspace, ctx.mainBranch, readyTip, currentMain);
     if (ff.ok) {
+      if (!ctx.targetIsMain) {
+        const projectRow = store.getProject(job.projectId);
+        const command = String(projectRow?.verifyCommand || '').trim();
+        if (command) {
+          setJobPhase(jobId, 'verifying');
+          appendJobLog(jobId, `在画布工作区运行验证命令：${command}`, 'info');
+          updateLeaveLip(job, {
+            status: 'running',
+            meta: { mergeState: 'verifying' },
+            log: [{ text: `画布验证：${command}`, tone: 'info' }],
+          });
+          const res = await runShellCommand(command, ctx.workspace, {
+            timeoutMs: job.options?.verifyTimeoutMs || 180000,
+            signal: jobAbort(jobId).signal,
+          });
+          if (isCancelled(jobId) || res.aborted) {
+            gitOps.run(ctx.workspace, ['reset', '--hard', mainOid], { timeout: 90000 });
+            return finishCancelled(jobId);
+          }
+          const output = tailOutput(res.output);
+          if (!res.ok) {
+            // Roll the canvas branch/worktree back to its pre-merge commit.
+            gitOps.run(ctx.workspace, ['reset', '--hard', mainOid], { timeout: 90000 });
+            const summary = `测试未通过 · ${command}（退出码 ${res.exitCode}${res.timedOut ? '，超时' : ''}）`;
+            appendJobLog(jobId, summary, 'error');
+            updateLeaveLip(job, {
+              status: 'running',
+              meta: { mergeState: 'fixing', lastVerify: { ok: false, command, exitCode: res.exitCode, output, at: Date.now() } },
+              log: [{ text: summary, tone: 'error' }],
+            });
+            const message = [
+              '【画布验证未通过】',
+              `系统已将当前分支合并到画布分支 ${ctx.mainBranch}，并在画布工作区运行验证命令 \`${command}\` 失败（退出码 ${res.exitCode}${res.timedOut ? '，超时' : ''}）。`,
+              '画布分支已回滚到合并前的提交；输出（尾部）：',
+              '```',
+              output || '(无输出)',
+              '```',
+              '请在当前 worktree 修复以上问题并完成任务；完成后会重新合并到画布并验证。',
+            ].join('\n');
+            finishJob(jobId, { status: 'retry', phase: 'verify-returned', error: '画布验证未通过，已退回节点修复', message });
+            return 'done';
+          }
+          appendJobLog(jobId, `画布测试通过 · ${command}`, 'ok');
+          updateLeaveLip(job, {
+            meta: { lastVerify: { ok: true, skipped: false, at: Date.now(), command, exitCode: res.exitCode, output } },
+            log: [{ text: `画布测试通过 · ${command}`, tone: 'ok' }],
+          });
+        } else {
+          updateLeaveLip(job, {
+            meta: { lastVerify: { ok: true, skipped: true, at: Date.now(), command: '' } },
+            log: [{ text: '未配置验证命令，跳过画布测试', tone: 'info' }],
+          });
+        }
+      }
       const commits = Number(gitOps.run(ctx.workspace, ['rev-list', '--count', `${mainOid}..${ff.mainAfter}`]).out) || 0;
-      appendJobLog(jobId, `写入主分支 ${ctx.mainBranch} → ${shortOid(ff.mainAfter)}（fast-forward）`, 'ok');
+      appendJobLog(jobId, `写入目标分支 ${ctx.mainBranch} → ${shortOid(ff.mainAfter)}（fast-forward）`, 'ok');
       updateLeaveLip(job, {
         status: 'done',
         meta: { mergeState: 'merged', mainCommit: ff.mainAfter, error: '', conflictFiles: [] },
