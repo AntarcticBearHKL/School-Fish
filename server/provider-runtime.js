@@ -1446,7 +1446,7 @@ async function generate(cfg, messages, tools, maxTokens, stream, listener, handl
     if (result.ok || result.aborted || !result.error || !result.error.retryable || attempt >= attempts) {
       return result;
     }
-    await sleep(250 * attempt);
+    await sleep(Math.min(8000, 1000 * (2 ** (attempt - 1))));
     if (isCancelled(handle, cancelFlag)) {
       const cancelled = newResult();
       cancelled.aborted = true;
@@ -3154,8 +3154,9 @@ async function handleGatewayChat(req, res, body, ctx) {
       return;
     }
 
-    // Streaming: retries are disabled because ProviderClient.generate retries
-    // internally, which would duplicate deltas after the first token.
+    // Streaming: ProviderClient.generate retries are disabled so retries never
+    // duplicate deltas. Instead retry below only while nothing has been sent
+    // to the client yet (no headers/deltas), with exponential backoff.
     cfg.retries = 0;
     const id = 'chatcmpl-' + randomUUID().replace(/-/g, '');
     const created = Math.floor(Date.now() / 1000);
@@ -3212,7 +3213,19 @@ async function handleGatewayChat(req, res, body, ctx) {
       },
     };
 
-    const result = await generate(cfg, body.messages, tools, maxTokens, true, listener, handle, null, temperature);
+    const retryLimit = Math.max(3, Math.min(5, Number(active.retries) || 0));
+    let result = null;
+    for (let attempt = 1; attempt <= retryLimit + 1; attempt += 1) {
+      if (clientClosed) break;
+      result = await generate(cfg, body.messages, tools, maxTokens, true, listener, handle, null, temperature);
+      if (clientClosed || result.aborted || result.ok) break;
+      const failure = result.error || makeError('request_failed', 0, '请求失败', false);
+      const canRetry = !headersStarted && failure.retryable && attempt <= retryLimit;
+      if (!canRetry) break;
+      await sleep(Math.min(8000, 1000 * (2 ** (attempt - 1))));
+      if (clientClosed) break;
+    }
+    if (!result) result = newResult();
     if (clientClosed || result.aborted) {
       if (!res.writableEnded) { try { res.end(); } catch (e) { /* ignore */ } }
       return;
