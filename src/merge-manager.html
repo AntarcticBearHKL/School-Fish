@@ -12,12 +12,9 @@
     <header class="mm-top" data-window-drag>
       <div class="mm-top-brand">
         <span class="mm-top-title">MergeManager</span>
-        <span class="mm-top-project" id="mmProjectName"></span>
       </div>
       <div class="mm-top-meta">
         <span class="mm-chip" id="mmMainChip"><i></i>—</span>
-        <button class="mm-chip mm-chip-btn" id="mmVerifyBtn" type="button" title="设置合回前验证命令"></button>
-        <span class="mm-chip mm-chip-status" id="mmStatusChip"><i></i>空闲</span>
       </div>
       <div class="mm-top-controls">
         <button class="mm-win-btn" id="win-min" type="button" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -28,7 +25,6 @@
 
     <div class="mm-main">
       <aside class="mm-col mm-queue-col">
-        <div class="mm-col-head"><span>合并队列</span><em id="mmQueueCount">0</em></div>
         <div class="mm-queue-scroll" id="mmQueue"></div>
       </aside>
 
@@ -44,7 +40,7 @@
         </div>
         <div class="mm-graph-canvas" id="mmGraph"></div>
         <div class="mm-graph-empty" id="mmGraphEmpty">暂无提交历史</div>
-        <div class="mm-graph-foot">拖拽平移 · 滚轮缩放 · 点击提交或分支名查看详情</div>
+        <div class="mm-graph-foot">左键选择 · 中键拖动 · 滚轮缩放 · 点击提交或分支名查看详情</div>
       </main>
 
       <aside class="mm-col mm-wt-col">
@@ -52,20 +48,6 @@
         <div class="mm-wt-list" id="mmWorktrees"></div>
         <div class="mm-detail" id="mmDetail"></div>
       </aside>
-    </div>
-
-    <div class="mm-pop hidden" id="mmVerifyPop">
-      <h4>合回前验证命令</h4>
-      <div class="mm-pop-sub">在 worktree 中执行；退出码 0 才算通过。留空表示跳过测试。</div>
-      <input class="mm-input" id="mmVerifyInput" type="text" placeholder="例如 npm test" autocomplete="off" spellcheck="false" />
-      <div class="mm-pop-actions"><button class="mm-pop-btn primary" id="mmVerifySave" type="button">保存</button><button class="mm-pop-btn" id="mmVerifyCancel" type="button">取消</button></div>
-    </div>
-
-    <div class="mm-pop mm-pop-wide hidden" id="mmMergeWorkPop">
-      <h4>合并工作（汇总到最左 worktree）</h4>
-      <div class="mm-pop-sub" id="mmMergeWorkTarget"></div>
-      <div class="mm-mw-list" id="mmMergeWorkSources"></div>
-      <div class="mm-pop-actions"><button class="mm-pop-btn primary" id="mmMergeWorkAdd" type="button">加入队列</button><button class="mm-pop-btn" id="mmMergeWorkCancel" type="button">取消</button></div>
     </div>
   </div>
 

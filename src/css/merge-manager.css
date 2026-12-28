@@ -34,10 +34,12 @@ body.electron.window-maximized .mm-app { margin: 0; width: 100%; height: 100%; b
 
 /* ---------------- queue column ---------------- */
 .mm-queue-col { border-right: 1px solid var(--line-soft); background: #fcfcfd; }
-.mm-queue-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.mm-queue-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 10px; display: flex; flex-direction: column; gap: 8px; }
 .mm-queue-scroll::-webkit-scrollbar, .mm-wt-list::-webkit-scrollbar { width: 6px; }
 .mm-queue-scroll::-webkit-scrollbar-thumb, .mm-wt-list::-webkit-scrollbar-thumb { border-radius: 999px; background: #d4d8df; }
-.mm-q-sect { display: flex; align-items: center; justify-content: space-between; margin-top: 3px; color: #8a93a0; font-size: 9.5px; font-weight: 600; letter-spacing: 0.04em; }
+.mm-q-sect { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; color: var(--text); font-size: 12px; font-weight: 700; letter-spacing: 0; }
+.mm-q-sect:first-child { margin-top: 0; }
+.mm-q-sect span:last-child { color: var(--dim); font-size: 11px; font-weight: 600; }
 .mm-q-empty { padding: 14px 8px; border: 1px dashed var(--line); border-radius: 10px; color: #9aa3af; font-size: 11px; text-align: center; }
 .mm-job { padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .mm-job.current { border-color: #ecd7c7; background: #fffaf6; }

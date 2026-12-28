@@ -10,11 +10,7 @@
   const projectId = String(params.get('projectId') || '').trim();
 
   const appEl = document.getElementById('mm-app');
-  const projectNameEl = document.getElementById('mmProjectName');
   const mainChipEl = document.getElementById('mmMainChip');
-  const verifyBtnEl = document.getElementById('mmVerifyBtn');
-  const statusChipEl = document.getElementById('mmStatusChip');
-  const queueCountEl = document.getElementById('mmQueueCount');
   const queueEl = document.getElementById('mmQueue');
   const graphEl = document.getElementById('mmGraph');
   const graphEmptyEl = document.getElementById('mmGraphEmpty');
@@ -22,11 +18,6 @@
   const wtCountEl = document.getElementById('mmWtCount');
   const worktreesEl = document.getElementById('mmWorktrees');
   const detailEl = document.getElementById('mmDetail');
-  const verifyPop = document.getElementById('mmVerifyPop');
-  const verifyInput = document.getElementById('mmVerifyInput');
-  const mergeWorkPop = document.getElementById('mmMergeWorkPop');
-  const mergeWorkTarget = document.getElementById('mmMergeWorkTarget');
-  const mergeWorkSources = document.getElementById('mmMergeWorkSources');
 
   const WT_STYLE = [
     { line: '#e684a0', bg: '#fdeff3', border: '#f6d3dd', fg: '#a84d68' },
@@ -45,7 +36,6 @@
   let refreshTimer = 0;
   let refreshing = false;
   let refreshQueued = false;
-  let verifyOpen = false;
   let lastGraphKey = '';
   const SNAPSHOT_CACHE_KEY = projectId ? `yah.mergeManager.snapshot.${projectId}` : '';
 
@@ -180,20 +170,8 @@
 
   function renderHeader() {
     const p = snapshot.project || {};
-    const q = snapshot.queue || {};
-    document.title = `MergeManager · ${p.name || ''}`;
-    projectNameEl.textContent = p.name || '';
+    document.title = 'MergeManager';
     mainChipEl.innerHTML = `<i></i>${esc(p.mainBranch || '无主分支')}${p.mainHead ? ` @ ${esc(shortOid(p.mainHead))}` : ''}`;
-    verifyBtnEl.textContent = `验证命令：${p.verifyCommand ? p.verifyCommand : '未配置'}`;
-    const running = q.running;
-    const activeCount = (running ? 1 : 0) + (q.queued || []).length;
-    statusChipEl.className = `mm-chip mm-chip-status ${running ? (running.status === 'conflict' ? 'conflict' : 'working') : 'idle'}`;
-    statusChipEl.innerHTML = running
-      ? `<i></i>${running.status === 'conflict' ? '冲突待处理' : '处理中'}${(q.queued || []).length ? ` · ${q.queued.length} 排队` : ''}`
-      : '<i></i>空闲';
-    if (!projectId) return;
-    const total = activeCount;
-    queueCountEl.textContent = String(total);
   }
 
   function renderQueue() {
@@ -226,7 +204,6 @@
     } else {
       parts.push('<div class="mm-q-empty">空闲 · 没有正在处理的合并任务</div>');
     }
-    parts.push(`<button class="mm-ghost-btn" type="button" id="mmMergeWorkBtn">＋ 合并工作…</button>`);
     parts.push(`<div class="mm-q-sect"><span>等待队列</span><span>${queued.length}</span></div>`);
     if (queued.length) {
       queued.forEach((job, index) => {
@@ -603,7 +580,6 @@
     try {
       const data = await api.getMergeManager(projectId);
       saveSnapshotCache(data);
-      if (!mergeWorkPop.classList.contains('hidden')) buildMergeWorkPopover(data.mergeWork);
       renderAll(data);
     } catch (error) {
       if (showError && !snapshot) {
@@ -623,41 +599,7 @@
     refreshTimer = setTimeout(() => { refreshTimer = 0; refresh(); }, 220);
   }
 
-  /* ---------------- popovers & actions ---------------- */
-  function closePopovers() {
-    verifyPop.classList.add('hidden');
-    mergeWorkPop.classList.add('hidden');
-    verifyOpen = false;
-  }
-  function openVerifyPopover() {
-    if (!snapshot) return;
-    closePopovers();
-    verifyInput.value = snapshot.project?.verifyCommand || '';
-    verifyPop.classList.remove('hidden');
-    verifyOpen = true;
-    requestAnimationFrame(() => verifyInput.focus());
-  }
-  function buildMergeWorkPopover(mergeWork) {
-    if (!mergeWork) {
-      mergeWorkTarget.textContent = '当前没有可用的最左 worktree。';
-      mergeWorkSources.innerHTML = '';
-      return;
-    }
-    mergeWorkTarget.textContent = `目标：最左 worktree ${mergeWork.targetBranch}（${mergeWork.targetWorktreeId}，只读）`;
-    const sources = mergeWork.sources || [];
-    mergeWorkSources.innerHTML = sources.length ? sources.map(source => `
-      <label class="mm-mw-row${source.busy ? ' disabled' : ''}">
-        <input type="checkbox" value="${esc(source.worktreeId)}" ${source.busy ? 'disabled' : 'checked'} />
-        <span>${esc(source.branch)}</span>
-        <small>${esc(source.busy ? '正忙' : `领先 ${source.ahead} · 落后 ${source.behind}`)}</small>
-      </label>`).join('') : '<div class="mm-q-empty">没有其它 worktree 分支可汇总</div>';
-  }
-  function openMergeWorkPopover() {
-    if (!snapshot) return;
-    closePopovers();
-    buildMergeWorkPopover(snapshot.mergeWork);
-    mergeWorkPop.classList.remove('hidden');
-  }
+  /* ---------------- actions ---------------- */
   function flash(message, error = false) {
     if (!message) return;
     const el = document.createElement('div');
@@ -668,7 +610,6 @@
   }
 
   queueEl.addEventListener('click', async ev => {
-    if (ev.target.closest('#mmMergeWorkBtn')) { openMergeWorkPopover(); return; }
     const actionBtn = ev.target.closest('[data-job-act]');
     if (actionBtn) {
       const jobId = actionBtn.dataset.jobId;
@@ -725,47 +666,6 @@
       zoomValEl.textContent = `${Math.round(cy.zoom() * 100)}%`;
     });
   });
-
-  verifyBtnEl.addEventListener('click', ev => {
-    ev.stopPropagation();
-    if (verifyOpen) { closePopovers(); return; }
-    openVerifyPopover();
-  });
-  document.getElementById('mmVerifyCancel').addEventListener('click', closePopovers);
-  document.getElementById('mmVerifySave').addEventListener('click', async () => {
-    try {
-      await api.updateProject(projectId, { verifyCommand: verifyInput.value.trim() });
-      closePopovers();
-      await refresh();
-      flash('验证命令已保存');
-    } catch (error) { flash(error?.message || '保存失败', true); }
-  });
-  verifyInput.addEventListener('keydown', ev => {
-    if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); document.getElementById('mmVerifySave').click(); }
-    if (ev.key === 'Escape') closePopovers();
-  });
-  document.getElementById('mmMergeWorkCancel').addEventListener('click', closePopovers);
-  document.getElementById('mmMergeWorkAdd').addEventListener('click', async () => {
-    if (!snapshot?.mergeWork) return;
-    const sourceWorktreeIds = [...mergeWorkSources.querySelectorAll('input[type="checkbox"]:checked')].map(input => input.value);
-    if (!sourceWorktreeIds.length) { flash('请至少选择一条来源分支', true); return; }
-    try {
-      const res = await api.createMergeWork(projectId, {
-        targetWorktreeId: snapshot.mergeWork.targetWorktreeId,
-        sourceWorktreeIds,
-        conversationId: snapshot.mergeWork.conversationId,
-      });
-      closePopovers();
-      if (res?.snapshot) renderAll(res.snapshot); else await refresh();
-      flash('已加入合并队列');
-    } catch (error) { flash(error?.message || '加入队列失败', true); }
-  });
-  document.addEventListener('pointerdown', ev => {
-    if (verifyPop.classList.contains('hidden') && mergeWorkPop.classList.contains('hidden')) return;
-    if (ev.target.closest('#mmVerifyPop, #mmMergeWorkPop, #mmVerifyBtn, #mmMergeWorkBtn')) return;
-    closePopovers();
-  }, true);
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closePopovers(); });
 
   function renderSkeleton() {
     const line = (w, cls = '') => `<div class="sk-line${cls ? ` ${cls}` : ''}" style="width:${w}"></div>`;
