@@ -740,12 +740,20 @@
     const sheets = info.sheets || [];
     const cards = sheets.map((sheet, index) => {
       const block = sheet.block || {};
-      const role = roleOf(block, allBlocks);
-      const state = block.status || 'queued';
-      const paused = state !== 'done' && !!block.inputMeta?.pausedAt;
-      const title = block.inputMeta?.title || YAH.nodeCard.firstLine(block.input, 40) || block.id;
+      let role = block.kind || 'task';
+      let state = block.status || 'queued';
+      let paused = state !== 'done' && !!block.inputMeta?.pausedAt;
+      let title = block.inputMeta?.title || YAH.nodeCard.firstLine(block.input, 40) || block.id;
+      let inner;
+      try {
+        role = roleOf(block, allBlocks);
+        inner = YAH.nodeCard.markup(block, role, allBlocks);
+      } catch (error) {
+        // A single malformed Block must never prevent the deck from opening.
+        inner = `<div class="node-status status-${esc(state)}"><span class="node-status-text">${esc(YAH.dom.statusLabel(state, block))}</span></div><div class="node-title">${esc(title)}</div>`;
+      }
       return `<div class="collapsed-chain-card" role="button" tabindex="0" data-collapsed-block="${esc(block.id)}" title="${esc(title)} · 单击选中，双击打开详情" style="--card-z:${index + 1}">
-        <div class="node status-${esc(state)}${paused ? ' paused' : ''} role-${esc(role)}">${YAH.nodeCard.markup(block, role, allBlocks)}</div>
+        <div class="node status-${esc(state)}${paused ? ' paused' : ''} role-${esc(role)}">${inner}</div>
       </div>`;
     }).join('');
     collapsedPanelEl.innerHTML = `<div class="collapsed-chain-head"><span>完整链条 · ${sheets.length} 个节点</span><button class="collapsed-chain-close" type="button" title="关闭" aria-label="关闭">×</button></div><div class="collapsed-chain-deck">${cards}</div>`;
