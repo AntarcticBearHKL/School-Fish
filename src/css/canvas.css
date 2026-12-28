@@ -335,7 +335,7 @@ body.node-dragging-active, body.node-dragging-active * { user-select: none !impo
 .stack-more:hover { transform: translateX(-50%) scale(1.06); background: #fffaf6; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14), 0 0 0 3px rgba(185, 111, 61, 0.16); }
 .stack-more span { pointer-events: none; }
 /* Always-visible connector from the count circle down to the first sheet. */
-.stack-more::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1.8px; height: 13px; transform: translateX(-50%); background: var(--stack-link-color, #c9ced6); pointer-events: none; }
+.stack-more::after { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .chain-stack > .node-shell.chain-sheet { transition: none; }

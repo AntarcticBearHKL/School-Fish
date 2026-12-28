@@ -258,8 +258,8 @@
       const firstVisible = (info.sheets || []).find(sheet => !sheet.omitted);
       if (!wrapper || !firstVisible) continue;
       const circle = elementWorldBox(wrapper.querySelector(':scope > .stack-more'));
-      const sheet = nodeBox(firstVisible.blockId) || elementWorldBox(firstVisible.shell);
-      if (!circle || !sheet || sheet.y - circle.bottom < 1) continue;
+      const sheet = elementWorldBox(firstVisible.shell) || nodeBox(firstVisible.blockId);
+      if (!circle || !sheet) continue;
       const isActive = chainIds.has(firstVisible.blockId);
       const color = YAH.worktreeColors
         ? YAH.worktreeColors.edgeColor({ from: firstVisible.blockId, to: firstVisible.blockId }, byId, colors)
@@ -270,7 +270,27 @@
         if (color) moreEl.style.setProperty('--stack-link-color', color);
         else moreEl.style.removeProperty('--stack-link-color');
       }
-      stackLinks.push(`<path class="edge-path main stack-link${isActive ? ' active' : ''}" d="M ${circle.cx} ${Math.round(circle.bottom)} L ${sheet.cx || circle.cx} ${Math.round(sheet.y) + 1}"${style} />`);
+      // Connect the collapsed-count circle to the nearest border points of
+      // the first visible sheet. This follows the sheet live while it is being
+      // dragged in any direction instead of assuming it sits directly below.
+      const ccx = circle.x + circle.w / 2;
+      const ccy = circle.y + circle.h / 2;
+      const scx = sheet.x + sheet.w / 2;
+      const scy = sheet.y + sheet.h / 2;
+      const dx = scx - ccx;
+      const dy = scy - ccy;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      const cr = Math.min(circle.w, circle.h) / 2;
+      const startX = ccx + ux * cr;
+      const startY = ccy + uy * cr;
+      const tx = Math.abs(dx) > 1e-6 ? (sheet.w / 2) / Math.abs(dx) : Infinity;
+      const ty = Math.abs(dy) > 1e-6 ? (sheet.h / 2) / Math.abs(dy) : Infinity;
+      const t = Math.min(tx, ty);
+      const endX = scx - dx * t;
+      const endY = scy - dy * t;
+      stackLinks.push(`<path class="edge-path main stack-link${isActive ? ' active' : ''}" d="M ${startX.toFixed(2)} ${startY.toFixed(2)} L ${endX.toFixed(2)} ${endY.toFixed(2)}"${style} />`);
     }
     edgesEl.innerHTML = inactive.map(edge => renderEdge(edge, false)).join('') + active.map(edge => renderEdge(edge, true)).join('') + stackLinks.join('');
   }
