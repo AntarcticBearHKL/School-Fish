@@ -335,11 +335,11 @@ async function runToolRound({ blockId, runtime, onProgress, signal = null }) {
   // All tools may run concurrently; for multi-call rounds timeouts surface as
   // normal tool errors instead of pausing for an interactive timeout prompt.
   const allowTimeoutPrompt = checks.length === 1;
-  const outcomes = checks.map(check => {
+  const outcomes = checks.map(({ call, check }) => {
     if (check.outcome) return Promise.resolve(check.outcome);
     return executeToolDefinition(block, check.definition, check.args, signal, {
       allowTimeoutPrompt,
-      call: check.call,
+      call,
     });
   });
   for (let i = 0; i < checks.length; i += 1) {
