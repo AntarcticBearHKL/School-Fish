@@ -1,0 +1,247 @@
+'use strict';
+
+(function () {
+  const YAH = (window.YAH = window.YAH || {});
+
+  const NODE_W = 252;
+  const COL_SPACING = 274;
+  // Vertical connector distance leaves room for the taller node shell (task
+  // card + entry/exit Merge lips) and the selected node's bottom toolbar.
+  const ROW_GAP = 248;
+  const Y0 = 24;
+  const MARGIN = 36;
+  const BOTTOM_HEIGHT = 220;
+  // Vertical connector distance between connected units: tight, so the
+  // canvas chain reads as one compact column with only a hairline connector.
+  const EDGE_GAP = 10;
+
+  /**
+   * Pure tidy-tree layout for a conversation canvas:
+   *  - top-level content chains in one task are placed side by side
+   *  - children are centered under their parent
+   */
+  function compute(blocks) {
+    const treeBlocks = (blocks || []).filter(Boolean);
+    const byId = new Map(treeBlocks.map(block => [block.id, block]));
+    const children = new Map();
+    for (const block of treeBlocks) {
+      if (!block.parentBlockId || !byId.has(block.parentBlockId)) continue;
+      if (!children.has(block.parentBlockId)) children.set(block.parentBlockId, []);
+      children.get(block.parentBlockId).push(block.id);
+    }
+
+    const positions = new Map();
+    let cursor = 0;
+
+    function place(id, depth) {
+      if (!byId.has(id) || positions.has(id)) return null;
+      const kids = (children.get(id) || []).filter(cid => !positions.has(cid));
+      if (!kids.length) {
+        const cx = cursor;
+        cursor += COL_SPACING;
+        positions.set(id, { cx, depth, y: Y0 + depth * ROW_GAP });
+        return cx;
+      }
+      const xs = kids.map(kid => place(kid, depth + 1)).filter(x => x != null);
+      const cx = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : cursor;
+      positions.set(id, { cx, depth, y: Y0 + depth * ROW_GAP });
+      return cx;
+    }
+
+    const parentless = treeBlocks.filter(block => !block.parentBlockId);
+    for (const item of parentless) place(item.id, 0);
+
+    const placed = [...positions.values()];
+    let fallbackDepth = placed.length ? Math.max(...placed.map(pos => pos.depth)) + 1 : 0;
+    for (const block of treeBlocks) {
+      if (positions.has(block.id)) continue;
+      const cx = cursor;
+      cursor += COL_SPACING;
+      positions.set(block.id, { cx, depth: fallbackDepth, y: Y0 + fallbackDepth * ROW_GAP });
+    }
+
+    const centers = [...positions.entries()].map(([id, pos]) => ({ id, ...pos }));
+    if (!centers.length) {
+      return { positions: new Map(), edges: [], width: 0, height: 0, nodeWidth: NODE_W };
+    }
+    const minLeft = Math.min(...centers.map(pos => pos.cx - NODE_W / 2));
+    const maxRight = Math.max(...centers.map(pos => pos.cx + NODE_W / 2));
+    const shift = MARGIN - minLeft;
+    const out = new Map();
+    let maxY = 0;
+    for (const pos of centers) {
+      const cx = pos.cx + shift;
+      const x = Math.round(cx - NODE_W / 2);
+      const y = Math.round(pos.y);
+      out.set(pos.id, { id: pos.id, cx: Math.round(cx), x, y, depth: pos.depth });
+      maxY = Math.max(maxY, y);
+    }
+
+    const edges = [];
+    for (const block of treeBlocks) {
+      if (!block.parentBlockId || !byId.has(block.parentBlockId)) continue;
+      const siblings = children.get(block.parentBlockId) || [];
+      edges.push({ from: block.parentBlockId, to: block.id, type: siblings.length > 1 ? 'branch' : 'main' });
+    }
+
+    return {
+      positions: out,
+      edges,
+      width: maxRight - minLeft + MARGIN * 2,
+      height: maxY + BOTTOM_HEIGHT,
+      nodeWidth: NODE_W,
+    };
+  }
+
+  /* ---------------- stacked chain units ---------------- */
+
+  function stackable(block) {
+    return !!block;
+  }
+
+  // Group the canvas tree into layout units: every maximal serial run
+  // (length >= 2) becomes one stack unit; single/isolated nodes stay standalone.
+  function buildUnits(blocks) {
+    const list = (blocks || []).filter(Boolean).slice().sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    const byId = new Map(list.map(block => [block.id, block]));
+    const children = new Map();
+    for (const block of list) {
+      if (!block.parentBlockId || !byId.has(block.parentBlockId)) continue;
+      if (!children.has(block.parentBlockId)) children.set(block.parentBlockId, []);
+      children.get(block.parentBlockId).push(block.id);
+    }
+    const isRunStart = block => {
+      if (!stackable(block)) return false;
+      const parent = block.parentBlockId ? byId.get(block.parentBlockId) : null;
+      if (!parent) return true;
+      if (!stackable(parent)) return true;
+      return (children.get(parent.id) || []).length !== 1;
+    };
+    const assigned = new Set();
+    const units = [];
+    const unitByBlock = new Map();
+    const addUnit = (type, members) => {
+      const ids = members.map(block => block.id);
+      const unit = { id: type === 'stack' ? `stack:${ids[0]}` : ids[0], type, blockIds: ids, parentId: null, childIds: [] };
+      units.push(unit);
+      for (const id of unit.blockIds) { assigned.add(id); unitByBlock.set(id, unit); }
+      return unit;
+    };
+    for (const block of list) {
+      if (assigned.has(block.id)) continue;
+      if (!isRunStart(block)) continue;
+      const run = [];
+      let cursor = block;
+      while (cursor && stackable(cursor) && !assigned.has(cursor.id)) {
+        run.push(cursor);
+        assigned.add(cursor.id);
+        const kids = (children.get(cursor.id) || []).map(id => byId.get(id)).filter(Boolean);
+        if (kids.length !== 1) break;
+        cursor = kids[0];
+      }
+      addUnit(run.length >= 2 ? 'stack' : 'node', run);
+    }
+    for (const block of list) {
+      if (!assigned.has(block.id)) addUnit('node', [block]);
+    }
+    const unitById = new Map(units.map(unit => [unit.id, unit]));
+    for (const unit of units) {
+      const first = byId.get(unit.blockIds[0]);
+      const parentBlock = first?.parentBlockId ? byId.get(first.parentBlockId) : null;
+      const parentUnit = parentBlock ? unitByBlock.get(parentBlock.id) : null;
+      if (!parentUnit || parentUnit.id === unit.id) continue;
+      unit.parentId = parentUnit.id;
+      if (!parentUnit.childIds.includes(unit.id)) parentUnit.childIds.push(unit.id);
+      unit.parentBlockId = parentBlock.id;
+    }
+    // Keep children in block seq order.
+    const seqOfUnit = id => Number(byId.get(unitById.get(id)?.blockIds[0])?.seq) || 0;
+    for (const unit of units) unit.childIds.sort((a, b) => seqOfUnit(a) - seqOfUnit(b));
+    return { units, unitById, unitByBlock, byId, children };
+  }
+
+  // Place units with a constant vertical gap between every connected parent /
+  // child pair. `heights` maps unit id -> measured pixel height.
+  function placeUnits(units, heights = {}, options = {}) {
+    const list = Array.isArray(units) ? units : [];
+    const gap = Number.isFinite(Number(options.gap)) ? Number(options.gap) : EDGE_GAP;
+    const colSpacing = Number.isFinite(Number(options.colSpacing)) ? Number(options.colSpacing) : COL_SPACING;
+    const unitById = new Map(list.map(unit => [unit.id, unit]));
+    const roots = list.filter(unit => !unit.parentId || !unitById.has(unit.parentId));
+    const cx = new Map();
+    let cursor = 0;
+    const placeX = id => {
+      const unit = unitById.get(id);
+      if (!unit || cx.has(id)) return cx.get(id) || 0;
+      const kids = (unit.childIds || []).filter(kid => unitById.has(kid));
+      let center;
+      if (!kids.length) {
+        center = cursor + NODE_W / 2;
+        cursor += colSpacing;
+      } else {
+        const xs = kids.map(placeX);
+        center = (xs[0] + xs[xs.length - 1]) / 2;
+      }
+      cx.set(id, center);
+      return center;
+    };
+    for (const root of roots) placeX(root.id);
+    for (const unit of list) if (!cx.has(unit.id)) placeX(unit.id);
+
+    const resolvedHeights = id => Math.max(1, Number(heights[id]) || 120);
+    const raw = new Map();
+    const placeY = (id, y) => {
+      if (!unitById.has(id) || raw.has(id)) return;
+      const h = resolvedHeights(id);
+      raw.set(id, { id, y, h, cx: cx.get(id) || 0 });
+      const kids = (unitById.get(id).childIds || []).filter(kid => unitById.has(kid));
+      const childY = y + h + gap;
+      for (const kid of kids) placeY(kid, childY);
+    };
+    for (const root of roots) placeY(root.id, Y0);
+    for (const unit of list) if (!raw.has(unit.id)) placeY(unit.id, Y0);
+
+    let minLeft = Infinity;
+    let maxRight = -Infinity;
+    let maxBottom = 0;
+    for (const item of raw.values()) {
+      minLeft = Math.min(minLeft, item.cx - NODE_W / 2);
+      maxRight = Math.max(maxRight, item.cx + NODE_W / 2);
+      maxBottom = Math.max(maxBottom, item.y + item.h);
+    }
+    if (!Number.isFinite(minLeft)) return { positions: new Map(), edges: [], width: 0, height: 0, nodeWidth: NODE_W, gap };
+    const shift = MARGIN - minLeft;
+    const positions = new Map();
+    for (const item of raw.values()) {
+      const center = Math.round(item.cx + shift);
+      const x = Math.round(center - NODE_W / 2);
+      positions.set(item.id, { id: item.id, x, y: Math.round(item.y), cx: center, width: NODE_W, height: item.h });
+    }
+    const edges = [];
+    for (const unit of list) {
+      const kids = (unit.childIds || []).filter(kid => unitById.has(kid));
+      if (!kids.length) continue;
+      const fromBlockId = unit.blockIds[unit.blockIds.length - 1];
+      for (const kidId of kids) {
+        const child = unitById.get(kidId);
+        edges.push({
+          from: unit.id,
+          to: kidId,
+          fromBlockId,
+          toBlockId: child.blockIds[0],
+          type: kids.length > 1 ? 'branch' : 'main',
+        });
+      }
+    }
+    return {
+      positions,
+      edges,
+      width: Math.ceil(maxRight - minLeft + MARGIN * 2),
+      height: Math.ceil(maxBottom + BOTTOM_HEIGHT),
+      nodeWidth: NODE_W,
+      gap,
+    };
+  }
+
+  YAH.layout = { compute, buildUnits, placeUnits, NODE_W, ROW_GAP, EDGE_GAP, Y0 };
+})();

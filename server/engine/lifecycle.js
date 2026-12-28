@@ -1,0 +1,443 @@
+'use strict';
+
+// Push-based Block lifecycle. A Block starts as soon as it is submitted when
+// its parent dependency is ready. When a Block reaches a terminal state it
+// directly wakes its ready queued dependents and refreshes the task status.
+// Worker task Blocks first pass through the worktree pipeline's entry Merge
+// lip (main -> worktree sync) before the model starts.
+const store = require('../store');
+const events = require('./events');
+const blockRunner = require('./block-runner');
+const { pauseReason, isPauseSignal } = require('./abort');
+const pipeline = require('../worktree-pipeline');
+const processGuard = require('../tools/process-guard');
+const toolRunner = require('./tool-runner');
+
+const TERMINAL = new Set(['done', 'error', 'cancelled']);
+const active = new Map();
+const deleting = new Set();
+let booted = false;
+
+function publishProjects(projects = store.listProjects()) {
+  events.publish({ type: 'projects', projects });
+}
+
+function parentReady(block) {
+  if (!block.parentBlockId) return true;
+  const parent = store.getBlock(block.parentBlockId);
+  return !!parent && parent.status === 'done';
+}
+
+function dependenciesReady(block) {
+  // Subtasks inside a parallel group node start immediately, independent of
+  // the group's own status (the group mirrors its children and is not a model
+  // node that has to finish first).
+  if (block?.inputMeta?.threadGroupId) return true;
+  // An explicit restart ignores the parent-done dependency (the user chose
+  // to restart this node even if its parent failed, was paused or cancelled).
+  if (block?.inputMeta?.restartPending) return true;
+  return parentReady(block);
+}
+
+/**
+ * Re-derive the task lifecycle status from its Blocks:
+ * doing while anything is queued/running/waiting, review when finished blocks
+ * contain errors, done otherwise.
+ */
+function isPausedBlock(block) {
+  const meta = block?.inputMeta || {};
+  return meta.pausedAt != null || meta.pauseRequestedAt != null;
+}
+
+function updateConversationLifecycle(conversationId) {
+  const conv = store.getConversationRow(conversationId);
+  if (!conv) return null;
+  const blocks = store.listBlocks(conversationId).filter(block => block.kind === 'task' || block.kind === 'group');
+  let status = 'done';
+  // Paused tasks are stored as cancelled + paused metadata; they still keep
+  // the conversation in progress until resumed and finished / cancelled.
+  if (blocks.some(block => !TERMINAL.has(block.status) || isPausedBlock(block))) status = 'doing';
+  else if (blocks.some(block => block.status === 'error')) status = 'review';
+  if (conv.status !== status) {
+    store.updateConversationStatus(conversationId, status);
+    publishProjects();
+  }
+  return status;
+}
+
+function notifyTerminal(block) {
+  if (!block || !TERMINAL.has(block.status)) return;
+  updateConversationLifecycle(block.conversationId);
+  wakeDependents(block);
+}
+
+function wakeDependents(block) {
+  if (!booted || !block || block.status !== 'done') return;
+  const children = store.listQueuedChildren(block.id);
+  for (const child of children) {
+    if (deleting.has(child.id)) continue;
+    startIfReady(child.id);
+  }
+}
+
+function startIfReady(blockId) {
+  if (deleting.has(blockId) || active.has(blockId)) return null;
+  const block = store.getBlock(blockId);
+  if (!block || block.status !== 'queued' || block.kind !== 'task') return null;
+  if (!dependenciesReady(block)) return null;
+  return start(block.id);
+}
+
+function trackActive(blockId, run) {
+  if (active.has(blockId)) return active.get(blockId).promise;
+  const controller = new AbortController();
+  const entry = { controller, promise: null };
+  active.set(blockId, entry);
+  entry.promise = Promise.resolve()
+    .then(() => run(controller.signal))
+    .catch(error => blockRunner.markBlockTerminal(blockId, controller.signal.aborted ? 'cancelled' : 'error', {
+      error: controller.signal.aborted ? null : String(error?.message || error),
+      keepDescendants: controller.signal.aborted && isPauseSignal(controller.signal),
+    }))
+    .then(block => {
+      if (block && TERMINAL.has(block.status)) notifyTerminal(block);
+      publishProjects();
+      return block;
+    })
+    .finally(() => {
+      active.delete(blockId);
+    });
+  return entry.promise;
+}
+
+function start(blockId) {
+  if (active.has(blockId)) return active.get(blockId).promise;
+  const target = store.getBlock(blockId);
+  if (!target || target.kind !== 'task') return null;
+  const controller = new AbortController();
+  const entry = { controller, promise: null };
+  active.set(blockId, entry);
+  entry.promise = (async () => {
+    // Entry Merge lip: sync latest main into the task worktree before the
+    // model starts. A conflict pauses the queued block until resolved/aborted.
+    const gate = await pipeline.prepareEntry(blockId, { signal: controller.signal });
+    if (controller.signal.aborted) {
+      return blockRunner.markBlockTerminal(blockId, 'cancelled', {
+        error: null,
+        keepDescendants: isPauseSignal(controller.signal),
+      });
+    }
+    if (!gate?.proceed) return store.getBlock(blockId);
+    // A user restart replays the node from its latest loop conversation
+    // (rewinding the interrupted round) instead of starting from scratch.
+    const current = store.getBlock(blockId);
+    if (current?.inputMeta?.restartPending) {
+      return blockRunner.executeResumed(blockId, { signal: controller.signal });
+    }
+    return blockRunner.executeFresh(blockId, { signal: controller.signal });
+  })()
+    .catch(error => blockRunner.markBlockTerminal(blockId, controller.signal.aborted ? 'cancelled' : 'error', {
+      error: controller.signal.aborted ? null : String(error?.message || error),
+      keepDescendants: isPauseSignal(controller.signal),
+    }))
+    .then(block => {
+      if (block && TERMINAL.has(block.status)) notifyTerminal(block);
+      publishProjects();
+      return block;
+    })
+    .finally(() => {
+      active.delete(blockId);
+    });
+  return entry.promise;
+}
+
+// Start a system block immediately (used by conflict-resolution Worker blocks
+// that are attached to no parent and may run beside the paused task).
+function startBlockNow(blockId) {
+  const block = store.getBlock(blockId);
+  if (!block || block.kind !== 'task') return null;
+  if (block.status !== 'queued' && block.status !== 'error') return null;
+  if (block.status === 'error') store.updateBlock(blockId, { status: 'queued', error: null, endedAt: null });
+  return start(blockId);
+}
+
+function resumeRunning(blockId) {
+  if (active.has(blockId)) return active.get(blockId).promise;
+  const block = store.getBlock(blockId);
+  if (!block || block.kind !== 'task') return null;
+  return trackActive(blockId, signal => blockRunner.executeResumed(blockId, { signal }));
+}
+
+function continueBlock(blockId, message) {
+  if (active.has(blockId)) return active.get(blockId).promise;
+  const block = store.getBlock(blockId);
+  if (!block || block.kind !== 'task') return null;
+  return trackActive(blockId, signal => blockRunner.executeContinuation(blockId, message, { signal }));
+}
+
+async function resumeBlock(blockId, pending, resolution) {
+  if (active.has(blockId)) throw Object.assign(new Error('block is already running'), { status: 409 });
+  return trackActive(blockId, signal => blockRunner.resumeWaiting(blockId, { pending, resolution, signal }));
+}
+
+async function resolveBlock(blockId, body = {}) {
+  const block = store.getBlock(blockId);
+  if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+  if (block.status !== 'waiting' || !block.pending) {
+    throw Object.assign(new Error('block is not waiting'), { status: 409 });
+  }
+  if (active.has(blockId)) throw Object.assign(new Error('block is already running'), { status: 409 });
+  const pending = block.pending;
+  const pendingId = String(body.pendingId || '').trim();
+  if (pendingId && pendingId !== pending.id) {
+    throw Object.assign(new Error('pending id mismatch'), { status: 409 });
+  }
+  const resolution = { decision: body.decision, answer: body.answer, auto: body.auto === true };
+  // Start resume in the background; HTTP/SSE clients observe progress via events.
+  resumeBlock(blockId, pending, resolution).catch(error => console.error('resume failed', error));
+  await new Promise(resolve => setImmediate(resolve));
+  return store.getBlock(blockId);
+}
+
+async function cancelBlock(blockId) {
+  const block = store.getBlock(blockId);
+  if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+  if (block.kind === 'group') {
+    const group = require('../group-manager');
+    for (const childId of group.childIdsOf(block)) {
+      const child = store.getBlock(childId);
+      if (!child || TERMINAL.has(child.status)) continue;
+      try { await cancelBlock(childId); } catch (_) {}
+    }
+    try { group.syncGroup(blockId); } catch (_) {}
+    return store.getBlock(blockId);
+  }
+  if (block.kind !== 'task' || TERMINAL.has(block.status)) return block;
+  const entry = active.get(blockId);
+  if (entry) {
+    try { pipeline.onBlockCancelled(blockId); } catch (_) {}
+    entry.controller.abort();
+    await new Promise(resolve => setImmediate(resolve));
+    return store.getBlock(blockId);
+  }
+  try { pipeline.onBlockCancelled(blockId); } catch (_) {}
+  const updated = blockRunner.markBlockTerminal(blockId, 'cancelled', { error: null });
+  notifyTerminal(updated);
+  publishProjects();
+  return updated;
+}
+
+// Pause = stop the active run but keep everything needed to resume: the loop
+// history stays on the Block, queued children are not cancelled, dispatch
+// batches keep waiting (children keep running / keep their paused state), and
+// a parked pull-then-push checkpoint is released. Stored as status='cancelled'
+// plus inputMeta.pausedAt (the blocks table only allows the fixed statuses).
+function markBlockPaused(blockId, current = null) {
+  const block = current || store.getBlock(blockId);
+  if (!block) return null;
+  const meta = { ...(block.inputMeta || {}) };
+  delete meta.pauseRequestedAt;
+  delete meta.restartPending;
+  meta.pausedAt = meta.pausedAt || Date.now();
+  const updated = store.updateBlock(blockId, {
+    status: 'cancelled',
+    pending: null,
+    error: null,
+    endedAt: block.endedAt || Date.now(),
+    inputMeta: meta,
+  });
+  if (!updated) return null;
+  toolRunner.cancelInflightForBlock(blockId);
+  void processGuard.cleanupBlock(blockId);
+  store.recomputeBlockStats(blockId);
+  const finalBlock = store.getBlock(blockId);
+  blockRunner.publishBlock(finalBlock);
+  updateConversationLifecycle(finalBlock.conversationId);
+  publishProjects();
+  return finalBlock;
+}
+
+async function pauseBlock(blockId) {
+  const block = store.getBlock(blockId);
+  if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+  if (block.kind !== 'task' && block.kind !== 'group') return block; // Agent roots / compacts have no loop to pause
+  if (!['running', 'queued', 'waiting'].includes(block.status)) return block;
+  if (block.kind === 'group') {
+    // Pausing a parallel group pauses every active thread in it.
+    const group = require('../group-manager');
+    for (const childId of group.childIdsOf(block)) {
+      const child = store.getBlock(childId);
+      if (!child || !['running', 'queued', 'waiting'].includes(child.status) || child.inputMeta?.pausedAt) continue;
+      try { await pauseBlock(childId); } catch (_) {}
+    }
+    try { group.syncGroup(blockId); } catch (_) {}
+    return store.getBlock(blockId);
+  }
+  if (block.inputMeta?.pausedAt) return block;
+  const entry = active.get(blockId);
+  if (entry) {
+    // Persist the pause intent before aborting so a child finishing at the
+    // same moment never auto-resumes a parent that is on its way to paused.
+    const marked = store.getBlock(blockId);
+    const meta = { ...(marked?.inputMeta || {}), pauseRequestedAt: Date.now() };
+    blockRunner.publishBlock(store.updateBlock(blockId, { inputMeta: meta }));
+    try { pipeline.onBlockPaused(blockId); } catch (_) {}
+    entry.controller.abort(pauseReason());
+    await entry.promise.catch(() => {});
+  }
+  const fresh = store.getBlock(blockId);
+  if (!fresh) return null;
+  if (fresh.status === 'done' || fresh.status === 'error') {
+    if (fresh.inputMeta?.pauseRequestedAt || fresh.inputMeta?.pausedAt) {
+      const meta = { ...(fresh.inputMeta || {}) };
+      delete meta.pauseRequestedAt;
+      delete meta.pausedAt;
+      const cleaned = store.updateBlock(blockId, { inputMeta: meta });
+      blockRunner.publishBlock(cleaned);
+      return cleaned;
+    }
+    return fresh;
+  }
+  return markBlockPaused(blockId, fresh);
+}
+
+// Restart an errored / cancelled (including paused) task from its latest loop
+// conversation: reset verification / merge-failure bookkeeping, queue it with
+// a restart marker, then let the entry-Merge gate + buildRestartRuntime replay
+// the last recorded model round (or continue after its completed tool round).
+async function restartBlock(blockId) {
+  const block = store.getBlock(blockId);
+  if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+  if (block.kind === 'group') {
+    // Restarting a parallel group restarts every failed / cancelled / paused
+    // thread inside it; once all are done again the group re-packages results.
+    const group = require('../group-manager');
+    const ids = new Set(group.childIdsOf(block));
+    for (const id of group.failedTaskIdsForGroup?.(block) || []) ids.add(id);
+    for (const childId of ids) {
+      const child = store.getBlock(childId);
+      if (!child || !['error', 'cancelled'].includes(child.status) || active.has(child.id)) continue;
+      try { await restartBlock(childId); } catch (_) {}
+    }
+    try { group.syncGroup(blockId); } catch (_) {}
+    await new Promise(resolve => setImmediate(resolve));
+    return store.getBlock(blockId);
+  }
+  if (block.kind !== 'task') throw Object.assign(new Error('only task blocks can be restarted'), { status: 400 });
+  if (active.has(blockId)) throw Object.assign(new Error('block is already running'), { status: 409 });
+  if (!['error', 'cancelled'].includes(block.status)) {
+    throw Object.assign(new Error('block is not in a restartable state'), { status: 409 });
+  }
+  pipeline.resetForRestart(blockId);
+  const fresh = store.getBlock(blockId);
+  const meta = { ...(fresh.inputMeta || {}), restartPending: true };
+  delete meta.pausedAt;
+  delete meta.pauseRequestedAt;
+  store.updateBlock(blockId, { status: 'queued', pending: null, error: null, endedAt: null, inputMeta: meta });
+  blockRunner.publishBlock(store.getBlock(blockId));
+  publishProjects();
+  start(blockId);
+  await new Promise(resolve => setImmediate(resolve));
+  return store.getBlock(blockId);
+}
+
+// Delete a block together with every downstream block in its conversation
+// (parent-chain descendants). Active work in that subtree is aborted first.
+async function deleteBlock(blockId) {
+  const cascade = store.collectBlockCascade(blockId);
+  if (!cascade) throw Object.assign(new Error('block not found'), { status: 404 });
+  const { block, ids } = cascade;
+  if (block.kind === 'agent') throw Object.assign(new Error('agent node cannot be deleted'), { status: 400 });
+  const convRow = store.getConversationRow(block.conversationId);
+  const projectId = convRow?.project_id || null;
+  // Deleting a background node stops its service instead of leaving an
+  // orphan process behind; the dock's stop action removes its record too.
+  try {
+    const processTools = require('../tools/legacy/process');
+    for (const id of ids) {
+      const item = store.getBlock(id);
+      if (item?.kind === 'background') processTools.stopBackgroundBlock(id);
+    }
+  } catch (_) {}
+  for (const id of ids) deleting.add(id);
+  try {
+    const waitActive = async () => {
+      const entries = [];
+      for (const id of ids) {
+        const entry = active.get(id);
+        if (entry) entries.push(entry);
+      }
+      if (!entries.length) return;
+      for (const id of ids) { try { pipeline.onBlockCancelled(id); } catch (_) {} }
+      for (const entry of entries) entry.controller.abort();
+      await Promise.allSettled(entries.map(entry => entry.promise));
+    };
+    await waitActive();
+    await waitActive();
+    for (const id of ids) toolRunner.cancelInflightForBlock(id);
+    await Promise.allSettled(ids.map(id => processGuard.cleanupBlock(id)));
+
+    store.deleteBlocks(ids);
+    updateConversationLifecycle(block.conversationId);
+    const conversation = store.getConversation(block.conversationId);
+    events.publish({
+      type: 'blocks.deleted',
+      blockIds: ids,
+      conversationId: block.conversationId,
+      projectId,
+      conversation,
+    });
+    publishProjects();
+    return {
+      blockIds: ids,
+      conversationId: block.conversationId,
+      projectId,
+      conversation,
+    };
+  } finally {
+    for (const id of ids) deleting.delete(id);
+  }
+}
+
+function inMergeWait(block) {
+  if (!block || block.kind !== 'task') return false;
+  const phase = String(block.inputMeta?.pipelinePhase || '');
+  return ['pending-merge', 'merging', 'ready'].includes(phase);
+}
+
+function init() {
+  if (booted) return;
+  // Waiting blocks pause until the user resolves them; running blocks (and
+  // Blocks previously interrupted by a restart) resume automatically by
+  // rewinding their unfinished round and issuing a fresh LLM request. Blocks
+  // waiting on a MergeManager job / pull-then-push confirmation are recovered
+  // by the pipeline + MergeManager instead of restarting the model loop.
+  for (const block of store.listBlocksWithStatus('waiting')) {
+    events.publish({ type: 'block', block });
+  }
+  booted = true;
+  events.publish({ type: 'projects', projects: store.listProjects() });
+  const resumable = [
+    ...store.listBlocksWithStatus('running'),
+    ...store.listBlocksWithStatus('error').filter(block => block.error === 'interrupted by restart'),
+  ].filter(block => !inMergeWait(block));
+  for (const block of resumable) resumeRunning(block.id);
+  for (const block of store.listBlocksWithStatus('queued')) startIfReady(block.id);
+}
+
+module.exports = {
+  init,
+  startIfReady,
+  startBlockNow,
+  resumeRunning,
+  continueBlock,
+  isActive: blockId => active.has(blockId),
+  notifyTerminal,
+  publishProjects,
+  updateConversationLifecycle,
+  resolveBlock,
+  cancelBlock,
+  pauseBlock,
+  restartBlock,
+  deleteBlock,
+};

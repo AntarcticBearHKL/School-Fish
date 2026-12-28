@@ -1,0 +1,674 @@
+'use strict';
+
+const { getDb, now, newId } = require('./connection');
+
+const SCHEMA_VERSION = 21;
+let freshDatabase = false;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  directories TEXT NOT NULL DEFAULT '[]',
+  env TEXT NOT NULL DEFAULT '[]',
+  main_branch TEXT NOT NULL DEFAULT '',
+  verify_command TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'done',
+  requirement_input TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blocks (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  parent_block_id TEXT REFERENCES blocks(id),
+  kind TEXT NOT NULL DEFAULT 'task',
+  compact_skills TEXT NOT NULL DEFAULT '[]',
+  compacted_into TEXT,
+  seq INTEGER NOT NULL,
+  skills TEXT NOT NULL DEFAULT '[]',
+  tools TEXT NOT NULL DEFAULT '[]',
+  input TEXT NOT NULL,
+  input_meta TEXT NOT NULL DEFAULT '{}',
+  sender TEXT NOT NULL DEFAULT '{}',
+  process TEXT NOT NULL DEFAULT '[]',
+  result TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','waiting','done','error','cancelled')),
+  pending TEXT,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  rounds INTEGER NOT NULL DEFAULT 0,
+  input_hit INTEGER NOT NULL DEFAULT 0,
+  input_miss INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  model_duration_ms INTEGER NOT NULL DEFAULT 0,
+  output_duration_ms INTEGER NOT NULL DEFAULT 0,
+  tool_duration_ms INTEGER NOT NULL DEFAULT 0,
+  first_token_ms_sum INTEGER NOT NULL DEFAULT 0,
+  first_token_rounds INTEGER NOT NULL DEFAULT 0,
+  tool_calls INTEGER NOT NULL DEFAULT 0,
+  tool_failures INTEGER NOT NULL DEFAULT 0,
+  context_tokens INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(conversation_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_blocks_parent ON blocks(parent_block_id);
+CREATE INDEX IF NOT EXISTS idx_blocks_status ON blocks(status);
+
+CREATE TABLE IF NOT EXISTS merge_jobs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  conversation_id TEXT,
+  block_id TEXT,
+  merge_block_id TEXT,
+  worktree_id TEXT,
+  branch TEXT,
+  action TEXT NOT NULL,
+  options TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'queued',
+  phase TEXT NOT NULL DEFAULT 'queued',
+  attempt INTEGER NOT NULL DEFAULT 0,
+  expected_main TEXT,
+  main_before TEXT,
+  main_after TEXT,
+  result TEXT NOT NULL DEFAULT '',
+  error TEXT,
+  log TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_merge_jobs_project ON merge_jobs(project_id, status);
+
+CREATE TABLE IF NOT EXISTS calls (
+  id TEXT PRIMARY KEY,
+  block_id TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'work',
+  status TEXT NOT NULL DEFAULT 'running',
+  model TEXT,
+  provider TEXT,
+  route TEXT,
+  request BLOB,
+  response_meta TEXT,
+  usage TEXT,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_hit_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  first_token_ms INTEGER,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  error TEXT,
+  UNIQUE(block_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_calls_block ON calls(block_id, seq);
+
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY,
+  latest_version INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  owner_agent_id TEXT,
+  is_required INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS skill_versions (
+  skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE RESTRICT,
+  version INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  note TEXT,
+  PRIMARY KEY (skill_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS project_memory (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL DEFAULT 1,
+  data TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL
+);
+`;
+
+function ensureSchema() {
+  const db = getDb();
+  const version = Number(db.prepare('PRAGMA user_version').get().user_version) || 0;
+  if (version > SCHEMA_VERSION) throw new Error(`unsupported database version ${version}`);
+  freshDatabase = version === 0;
+  if (version < SCHEMA_VERSION) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(SCHEMA);
+      if (version < 2) {
+        const columns = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        if (!columns.includes('kind')) db.exec("ALTER TABLE blocks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'");
+      }
+      if (version < 4) {
+        // v4: skill content is an ordered string list stored as JSON text.
+        // Convert legacy plain-text snapshots in place so old blocks keep
+        // resolving their pinned skill versions.
+        const { parseSkillContent, serializeSkillItems, hashSkillItems } = require('./skills');
+        const rows = db.prepare('SELECT skill_id, version, content FROM skill_versions').all();
+        for (const row of rows) {
+          const items = parseSkillContent(row.content);
+          const serialized = serializeSkillItems(items);
+          if (row.content !== serialized) {
+            db.prepare('UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = ? AND version = ?').run(
+              serialized, hashSkillItems(items), row.skill_id, row.version
+            );
+          }
+        }
+      }
+      if (version < 5) {
+        // v5: requirement lifecycle columns + project-level short-term memory.
+        const convCols = db.prepare('PRAGMA table_info(conversations)').all().map(col => col.name);
+        if (!convCols.includes('status')) db.exec("ALTER TABLE conversations ADD COLUMN status TEXT NOT NULL DEFAULT 'done'");
+        if (!convCols.includes('requirement_input')) db.exec("ALTER TABLE conversations ADD COLUMN requirement_input TEXT NOT NULL DEFAULT ''");
+        const convRows = db.prepare('SELECT id FROM conversations').all();
+        for (const convRow of convRows) {
+          const first = db.prepare("SELECT input FROM blocks WHERE conversation_id = ? AND kind != 'root' AND TRIM(input) != '' ORDER BY seq ASC LIMIT 1").get(convRow.id);
+          const active = db.prepare("SELECT 1 AS x FROM blocks WHERE conversation_id = ? AND kind != 'root' AND status IN ('queued','running','waiting') LIMIT 1").get(convRow.id);
+          db.prepare('UPDATE conversations SET requirement_input = ?, status = ? WHERE id = ?').run(
+            first?.input || '', active?.x ? 'doing' : 'done', convRow.id
+          );
+        }
+      }
+      if (version < 6) {
+        // v6: project environment variables live on the project itself.
+        const { normalizeEnv, mergeDefaultEnv } = require('../env');
+        const projectCols = db.prepare('PRAGMA table_info(projects)').all().map(col => col.name);
+        if (!projectCols.includes('env')) db.exec("ALTER TABLE projects ADD COLUMN env TEXT NOT NULL DEFAULT '[]'");
+        const projectRows = db.prepare('SELECT id, name, directories, env FROM projects').all();
+        for (const row of projectRows) {
+          let memoryEnv = [];
+          try {
+            const mem = db.prepare('SELECT data FROM project_memory WHERE project_id = ?').get(row.id);
+            const data = mem?.data ? JSON.parse(mem.data) : null;
+            memoryEnv = normalizeEnv(data?.env);
+          } catch (_) { memoryEnv = []; }
+          let currentEnv = [];
+          try { currentEnv = normalizeEnv(JSON.parse(row.env || '[]')); } catch (_) { currentEnv = []; }
+          let directories = [];
+          try { directories = JSON.parse(row.directories || '[]'); } catch (_) { directories = []; }
+          const merged = mergeDefaultEnv(normalizeEnv([...memoryEnv, ...currentEnv]), { name: row.name, directories });
+          db.prepare('UPDATE projects SET env = ? WHERE id = ?').run(JSON.stringify(merged), row.id);
+        }
+      }
+      if (version < 7) {
+        // v7: compression nodes stored as normal Block rows with prompt-only
+        // compact skill rows; compressed-away source blocks stay in the same
+        // table, linked to their compact node via compacted_into and hidden
+        // from the active conversation block list.
+        const blockCols = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        if (!blockCols.includes('compact_skills')) db.exec("ALTER TABLE blocks ADD COLUMN compact_skills TEXT NOT NULL DEFAULT '[]'");
+        if (!blockCols.includes('compacted_into')) db.exec('ALTER TABLE blocks ADD COLUMN compacted_into TEXT');
+      }
+      if (version > 0 && version < 8) {
+        // v8 was the temporary two-root split (interaction/work chains); kept
+        // only so old databases can pass through it before v10 collapses back
+        // to one context root per conversation.
+        const convCols = db.prepare('PRAGMA table_info(conversations)').all().map(col => col.name);
+        if (!convCols.includes('interaction_root_id')) db.exec('ALTER TABLE conversations ADD COLUMN interaction_root_id TEXT');
+        if (!convCols.includes('work_root_id')) db.exec('ALTER TABLE conversations ADD COLUMN work_root_id TEXT');
+        db.exec('DROP INDEX IF EXISTS idx_one_root_per_conversation');
+        const convRows = db.prepare('SELECT id, interaction_root_id, work_root_id FROM conversations').all();
+        for (const row of convRows) {
+          const roots = db.prepare("SELECT * FROM blocks WHERE conversation_id = ? AND parent_block_id IS NULL AND kind = 'root' ORDER BY seq ASC").all(row.id);
+          if (!roots.length) continue;
+          const chainOf = block => {
+            try {
+              const meta = JSON.parse(block.input_meta || '{}');
+              return String(meta?.chain || '');
+            } catch (_) { return ''; }
+          };
+          let interaction = roots.find(block => block.id === row.interaction_root_id)
+            || roots.find(block => chainOf(block) === 'interaction')
+            || roots.find(block => chainOf(block) !== 'work')
+            || roots[0];
+          let work = roots.find(block => block.id === row.work_root_id)
+            || roots.find(block => block.id !== interaction.id && chainOf(block) === 'work')
+            || roots.find(block => block.id !== interaction.id);
+          try {
+            const meta = JSON.parse(interaction.input_meta || '{}');
+            if (meta.chain !== 'interaction') {
+              meta.chain = 'interaction';
+              db.prepare('UPDATE blocks SET input_meta = ? WHERE id = ?').run(JSON.stringify(meta), interaction.id);
+            }
+          } catch (_) {}
+          if (!work) {
+            const seq = Number(db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM blocks WHERE conversation_id = ?').get(row.id).n) || 1;
+            const wid = newId('blk');
+            const ts = now();
+            db.prepare(`
+              INSERT INTO blocks (id, conversation_id, parent_block_id, kind, seq, skills, tools, input, input_meta, sender, process, result, status, created_at, started_at, ended_at, updated_at)
+              VALUES (?, ?, NULL, 'root', ?, ?, '[]', '', ?, '{"kind":"system","name":"系统"}', '[]', '', 'done', ?, ?, ?, ?)
+            `).run(wid, row.id, seq, interaction.skills || '[]', JSON.stringify({ chain: 'work' }), ts, ts, ts, ts);
+            work = { id: wid };
+          }
+          db.prepare('UPDATE conversations SET interaction_root_id = ?, work_root_id = ? WHERE id = ?').run(interaction.id, work.id, row.id);
+        }
+      }
+      if (version > 0 && version < 9) {
+        // v9 was the work/check era: add the historical check columns and call
+        // phases for old databases. Fresh databases use the current schema
+        // directly; v14 removes the check columns again.
+        const blockCols = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        const addBlockCol = (name, ddl) => {
+          if (!blockCols.includes(name)) db.exec(`ALTER TABLE blocks ADD COLUMN ${ddl}`);
+        };
+        addBlockCol('check_skills', "check_skills TEXT NOT NULL DEFAULT '[]'");
+        addBlockCol('phase', "phase TEXT NOT NULL DEFAULT 'work'");
+        addBlockCol('check_status', "check_status TEXT NOT NULL DEFAULT 'none'");
+        addBlockCol('check_result', "check_result TEXT NOT NULL DEFAULT ''");
+        addBlockCol('check_process', "check_process TEXT NOT NULL DEFAULT '[]'");
+        const callCols = db.prepare('PRAGMA table_info(calls)').all().map(col => col.name);
+        if (!callCols.includes('phase')) db.exec("ALTER TABLE calls ADD COLUMN phase TEXT NOT NULL DEFAULT 'work'");
+      }
+      if (version > 0 && version < 10) {
+        // v10: one conversation = one chain starting at a single context root.
+        // Collapse old interaction/work roots: keep the interaction root (or
+        // the first root), reparent its children to it, delete extra roots,
+        // clean old chain tags, then store conversations.root_block_id.
+        const convCols = db.prepare('PRAGMA table_info(conversations)').all().map(col => col.name);
+        const hasInteraction = convCols.includes('interaction_root_id');
+        const hasWork = convCols.includes('work_root_id');
+        const rootAssignments = [];
+        if (hasInteraction || hasWork) {
+          const rows = db.prepare('SELECT * FROM conversations').all();
+          for (const row of rows) {
+            const roots = db.prepare("SELECT * FROM blocks WHERE conversation_id = ? AND parent_block_id IS NULL AND kind = 'root' ORDER BY seq ASC").all(row.id);
+            const preferredId = (hasInteraction && row.interaction_root_id) || (hasWork && row.work_root_id) || '';
+            const keep = roots.find(block => block.id === preferredId) || roots[0] || null;
+            if (keep) {
+              for (const other of roots) {
+                if (other.id === keep.id) continue;
+                db.prepare('UPDATE blocks SET parent_block_id = ? WHERE parent_block_id = ?').run(keep.id, other.id);
+                db.prepare('DELETE FROM blocks WHERE id = ?').run(other.id);
+              }
+              rootAssignments.push([row.id, keep.id]);
+            } else {
+              rootAssignments.push([row.id, null]);
+            }
+            const blocks = db.prepare('SELECT id, input_meta FROM blocks WHERE conversation_id = ?').all(row.id);
+            for (const item of blocks) {
+              let meta;
+              try { meta = JSON.parse(item.input_meta || '{}'); } catch (_) { continue; }
+              if (!meta || typeof meta !== 'object') continue;
+              let changed = false;
+              if (Object.prototype.hasOwnProperty.call(meta, 'chain')) { delete meta.chain; changed = true; }
+              if (Object.prototype.hasOwnProperty.call(meta, 'workRootId')) { delete meta.workRootId; changed = true; }
+              if (changed) db.prepare('UPDATE blocks SET input_meta = ? WHERE id = ?').run(JSON.stringify(meta), item.id);
+            }
+          }
+        }
+        if (hasInteraction) {
+          db.exec('ALTER TABLE conversations RENAME COLUMN interaction_root_id TO root_block_id');
+        } else if (!convCols.includes('root_block_id')) {
+          db.exec('ALTER TABLE conversations ADD COLUMN root_block_id TEXT');
+        }
+        if (hasWork) db.exec('ALTER TABLE conversations DROP COLUMN work_root_id');
+        for (const [conversationId, rootId] of rootAssignments) {
+          if (rootId) db.prepare('UPDATE conversations SET root_block_id = ? WHERE id = ?').run(rootId, conversationId);
+        }
+      }
+      if (version > 0 && version < 11) {
+        // v11: no special context/root node at all. A task (conversation) is an
+        // empty data structure until content Blocks are added; top-level task
+        // Blocks (parent_block_id IS NULL) start their own chains. Remove old
+        // prompt-only root Blocks and the conversation root pointer.
+        const rootRows = db.prepare("SELECT id FROM blocks WHERE kind = 'root'").all();
+        for (const row of rootRows) {
+          db.prepare('UPDATE blocks SET parent_block_id = NULL WHERE parent_block_id = ?').run(row.id);
+          db.prepare('DELETE FROM blocks WHERE id = ?').run(row.id);
+        }
+        const convCols = db.prepare('PRAGMA table_info(conversations)').all().map(col => col.name);
+        if (convCols.includes('root_block_id')) db.exec('ALTER TABLE conversations DROP COLUMN root_block_id');
+      }
+      if (version > 0 && version < 12) {
+        // v12: current context length = latest completed work call's full
+        // prompt + response tokens (not the cumulative sum of every round).
+        const blockCols = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        if (!blockCols.includes('context_tokens')) {
+          db.exec('ALTER TABLE blocks ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0');
+        }
+        db.exec(`
+          UPDATE blocks SET context_tokens = COALESCE((
+            SELECT input_tokens + output_tokens FROM calls
+            WHERE calls.block_id = blocks.id
+              AND calls.phase = 'work'
+              AND calls.status = 'ok'
+              AND (calls.input_tokens > 0 OR calls.output_tokens > 0)
+            ORDER BY calls.seq DESC LIMIT 1
+          ), 0)
+        `);
+      }
+      if (version > 0 && version < 13) {
+        // v13: all task nodes are plain top-level workers. Remove workflow
+        // orchestration state and merge source links.
+        db.exec('DROP TABLE IF EXISTS workflows');
+        const blockCols = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        if (blockCols.includes('merge_of')) db.exec('ALTER TABLE blocks DROP COLUMN merge_of');
+      }
+      if (version > 0 && version < 14) {
+        // v14: checks are gone; every task Block is a plain worker that ends
+        // with its own result. Drop the check/orchestration columns, stale check
+        // call rows and orchestration links from legacy Blocks.
+        db.exec("DELETE FROM calls WHERE phase = 'check'");
+        const blockCols = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        for (const col of ['check_skills', 'phase', 'check_status', 'check_result', 'check_process']) {
+          if (blockCols.includes(col)) db.exec(`ALTER TABLE blocks DROP COLUMN ${col}`);
+        }
+        const LEGACY_META_KEYS = [
+          'role', 'lineageId', 'originGoal', 'goalKind', 'goalParentId',
+          'nextGoalBlockId', 'nextGoalKind', 'mergeBlockId', 'mergedFromBlockId',
+          'mergeOf', 'orchestrationApplied', 'goal',
+        ];
+        const metaRows = db.prepare('SELECT id, input_meta FROM blocks').all();
+        for (const row of metaRows) {
+          let meta;
+          try { meta = JSON.parse(row.input_meta || '{}'); } catch (_) { continue; }
+          if (!meta || typeof meta !== 'object') continue;
+          let changed = false;
+          for (const key of LEGACY_META_KEYS) {
+            if (Object.prototype.hasOwnProperty.call(meta, key)) {
+              delete meta[key];
+              changed = true;
+            }
+          }
+          if (changed) db.prepare('UPDATE blocks SET input_meta = ? WHERE id = ?').run(JSON.stringify(meta), row.id);
+        }
+      }
+      if (version > 0 && version < 15) {
+        // v15: split work time into first-token latency, model output text time
+        // and tool call time; duration is their exact sum.
+        const blockCols = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        if (!blockCols.includes('output_duration_ms')) {
+          db.exec('ALTER TABLE blocks ADD COLUMN output_duration_ms INTEGER NOT NULL DEFAULT 0');
+        }
+        db.exec('UPDATE blocks SET first_token_ms_sum = MAX(0, MIN(first_token_ms_sum, model_duration_ms))');
+        db.exec('UPDATE blocks SET output_duration_ms = MAX(0, model_duration_ms - first_token_ms_sum), duration_ms = model_duration_ms + tool_duration_ms');
+      }
+      if (version > 0 && version < 16) {
+        // v16: skills are split into system skills (owner_agent_id NULL) and
+        // per-agent skills (owner_agent_id = agent id). Remove every legacy
+        // agent role skill except the worker skill, and rename 工作者 -> worker
+        // in the worker skill content and stored short-term memory tags.
+        const { parseSkillContent, hashSkillItems } = require('./skills');
+        const skillCols = db.prepare('PRAGMA table_info(skills)').all().map(col => col.name);
+        if (!skillCols.includes('owner_agent_id')) db.exec('ALTER TABLE skills ADD COLUMN owner_agent_id TEXT');
+        db.prepare("UPDATE skills SET owner_agent_id = 'worker' WHERE id = 'agent.worker'").run();
+        const legacySkillRows = db.prepare("SELECT id FROM skills WHERE id LIKE 'agent.%' AND id != 'agent.worker'").all();
+        for (const row of legacySkillRows) {
+          db.prepare('DELETE FROM skill_versions WHERE skill_id = ?').run(row.id);
+          db.prepare('DELETE FROM skills WHERE id = ?').run(row.id);
+        }
+        const workerVersions = db.prepare("SELECT skill_id, version, name, description, content FROM skill_versions WHERE skill_id = 'agent.worker'").all();
+        const updateVersion = db.prepare('UPDATE skill_versions SET name = ?, description = ?, content = ?, content_hash = ? WHERE skill_id = ? AND version = ?');
+        for (const row of workerVersions) {
+          const name = String(row.name || '').replace(/工作者/g, 'worker');
+          const content = String(row.content || '').replace(/的工作者/g, '的 worker').replace(/工作者/g, 'worker');
+          if (name !== row.name || content !== row.content) {
+            updateVersion.run(name, row.description || '', content, hashSkillItems(parseSkillContent(content)), row.skill_id, row.version);
+          }
+        }
+        const memoryRows = db.prepare('SELECT project_id, data FROM project_memory').all();
+        const updateMemory = db.prepare('UPDATE project_memory SET data = ?, updated_at = ? WHERE project_id = ?');
+        for (const row of memoryRows) {
+          let data;
+          try { data = JSON.parse(row.data || '{}'); } catch (_) { continue; }
+          if (!data || typeof data !== 'object') continue;
+          let changed = false;
+          const renameTag = item => {
+            if (item && item.tag === '工作者') { item.tag = 'worker'; changed = true; }
+          };
+          if (Array.isArray(data.items)) data.items.forEach(renameTag);
+          if (Array.isArray(data.decisions)) data.decisions.forEach(renameTag);
+          if (changed) updateMemory.run(JSON.stringify(data), now(), row.project_id);
+        }
+      }
+      if (version > 0 && version < 17) {
+        // v17: the worker display name is capitalized to Worker in the agent
+        // skill (name + prompt text) and stored short-term memory tags.
+        const { parseSkillContent, hashSkillItems } = require('./skills');
+        const workerVersions = db.prepare("SELECT skill_id, version, name, description, content FROM skill_versions WHERE skill_id = 'agent.worker'").all();
+        const updateVersion = db.prepare('UPDATE skill_versions SET name = ?, description = ?, content = ?, content_hash = ? WHERE skill_id = ? AND version = ?');
+        for (const row of workerVersions) {
+          const name = String(row.name || '').replace(/\bworker\b/g, 'Worker');
+          const content = String(row.content || '').replace(/\bworker\b/g, 'Worker');
+          if (name !== row.name || content !== row.content) {
+            updateVersion.run(name, row.description || '', content, hashSkillItems(parseSkillContent(content)), row.skill_id, row.version);
+          }
+        }
+        const memoryRows = db.prepare('SELECT project_id, data FROM project_memory').all();
+        const updateMemory = db.prepare('UPDATE project_memory SET data = ?, updated_at = ? WHERE project_id = ?');
+        for (const row of memoryRows) {
+          let data;
+          try { data = JSON.parse(row.data || '{}'); } catch (_) { continue; }
+          if (!data || typeof data !== 'object') continue;
+          let changed = false;
+          const renameTag = item => {
+            if (item && item.tag === 'worker') { item.tag = 'Worker'; changed = true; }
+          };
+          if (Array.isArray(data.items)) data.items.forEach(renameTag);
+          if (Array.isArray(data.decisions)) data.decisions.forEach(renameTag);
+          if (changed) updateMemory.run(JSON.stringify(data), now(), row.project_id);
+        }
+      }
+      if (version > 0 && version < 18) {
+        // v18: all skills become agent-level; old system skills are deleted and
+        // every agent owns three mandatory prompts (system / env / agent).
+        // Every conversation gets an Agent root block: existing top-level
+        // blocks are reparented under it and updated to carry the mandatory
+        // skill rows as individual entries in block.skills.
+        const { serializeSkillItems, hashSkillItems } = require('./skills');
+        const { WORKER_REQUIRED_SKILLS, WORKER_REQUIRED_SKILL_IDS, WORKER_TOOLS } = require('../agent-defaults');
+        const skillCols = db.prepare('PRAGMA table_info(skills)').all().map(col => col.name);
+        if (!skillCols.includes('is_required')) db.exec('ALTER TABLE skills ADD COLUMN is_required INTEGER NOT NULL DEFAULT 0');
+        for (const id of ['system.base', 'env.context', 'project.baseline']) {
+          db.prepare('DELETE FROM skill_versions WHERE skill_id = ?').run(id);
+          db.prepare('DELETE FROM skills WHERE id = ?').run(id);
+        }
+        db.prepare("UPDATE skills SET owner_agent_id = 'worker' WHERE owner_agent_id IS NULL OR owner_agent_id = ''").run();
+        db.exec('UPDATE skills SET is_required = 0');
+        const ts = now();
+        for (const def of WORKER_REQUIRED_SKILLS) {
+          const existing = db.prepare('SELECT * FROM skills WHERE id = ?').get(def.id);
+          if (!existing) {
+            db.prepare("INSERT INTO skills (id, latest_version, status, owner_agent_id, is_required, created_at, updated_at) VALUES (?, 1, 'active', 'worker', 1, ?, ?)").run(def.id, ts, ts);
+            db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, 1, ?, ?, ?, ?, ?, ?)').run(
+              def.id, def.name, def.description || '', serializeSkillItems(def.content), hashSkillItems(def.content), ts, 'built-in seed'
+            );
+            continue;
+          }
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(def.id, existing.latest_version);
+          if (!latest) {
+            db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, 1, ?, ?, ?, ?, ?, ?)').run(
+              def.id, def.name, def.description || '', serializeSkillItems(def.content), hashSkillItems(def.content), ts, 'built-in seed'
+            );
+            db.prepare("UPDATE skills SET latest_version = 1, owner_agent_id = 'worker', is_required = 1, status = 'active', updated_at = ? WHERE id = ?").run(ts, def.id);
+            continue;
+          }
+          if (latest.name !== def.name) {
+            db.prepare('UPDATE skill_versions SET name = ?, description = ? WHERE skill_id = ? AND version = ?').run(def.name, latest.description || def.description || '', def.id, latest.version);
+          }
+          db.prepare("UPDATE skills SET owner_agent_id = 'worker', is_required = 1, status = 'active', updated_at = ? WHERE id = ?").run(ts, def.id);
+        }
+        const requiredRefs = WORKER_REQUIRED_SKILL_IDS.map(id => {
+          const row = db.prepare('SELECT id, latest_version FROM skills WHERE id = ?').get(id);
+          return { id: row.id, version: row.latest_version };
+        });
+        const requiredIds = new Set(WORKER_REQUIRED_SKILL_IDS);
+        const extraRows = db.prepare("SELECT id, latest_version FROM skills WHERE owner_agent_id = 'worker' AND status = 'active' AND is_required = 0 ORDER BY id ASC").all();
+        const agentSkillRefs = [...requiredRefs, ...extraRows.map(row => ({ id: row.id, version: row.latest_version }))];
+        const toolsJson = JSON.stringify(WORKER_TOOLS);
+        const convRows = db.prepare('SELECT id, created_at, updated_at FROM conversations ORDER BY created_at ASC').all();
+        const selectAgent = db.prepare("SELECT id FROM blocks WHERE conversation_id = ? AND kind = 'agent' ORDER BY seq ASC LIMIT 1");
+        const bumpSeq = db.prepare('UPDATE blocks SET seq = seq + 10000 WHERE conversation_id = ?');
+        const dropSeq = db.prepare('UPDATE blocks SET seq = seq - 9999 WHERE conversation_id = ? AND id != ?');
+        const insertAgent = db.prepare(`INSERT INTO blocks (id, conversation_id, parent_block_id, kind, compact_skills, seq, skills, tools, input, input_meta, sender, process, result, status, pending, error, created_at, started_at, ended_at, updated_at)
+          VALUES (?, ?, NULL, 'agent', '[]', 1, ?, ?, '', ?, ?, '[]', '', 'done', NULL, NULL, ?, ?, ?, ?)`);
+        const reparentTop = db.prepare('UPDATE blocks SET parent_block_id = ? WHERE conversation_id = ? AND id != ? AND parent_block_id IS NULL');
+        const listBlockRows = db.prepare('SELECT id, kind, skills FROM blocks WHERE conversation_id = ? AND id != ?');
+        const updateBlockSkills = db.prepare('UPDATE blocks SET skills = ? WHERE id = ?');
+        for (const conv of convRows) {
+          let agentId = selectAgent.get(conv.id)?.id || null;
+          if (!agentId) {
+            agentId = newId('blk');
+            bumpSeq.run(conv.id);
+            const meta = JSON.stringify({ agentId: 'worker', agentName: 'Worker' });
+            const sender = JSON.stringify({ kind: 'agent', name: 'Worker' });
+            const createdAt = Number(conv.created_at) || ts;
+            insertAgent.run(agentId, conv.id, JSON.stringify(agentSkillRefs), toolsJson, meta, sender, createdAt, ts, ts, ts);
+            dropSeq.run(conv.id, agentId);
+          } else {
+            db.prepare("UPDATE blocks SET skills = ?, tools = ?, status = 'done' WHERE id = ?").run(JSON.stringify(agentSkillRefs), toolsJson, agentId);
+          }
+          reparentTop.run(agentId, conv.id, agentId);
+          for (const block of listBlockRows.all(conv.id, agentId)) {
+            if (block.kind === 'compact') continue;
+            let existing = [];
+            try { existing = JSON.parse(block.skills || '[]'); } catch (_) { existing = []; }
+            if (!Array.isArray(existing)) existing = [];
+            const byId = new Map(existing.filter(ref => ref && ref.id).map(ref => [ref.id, ref]));
+            const merged = requiredRefs.map(ref => byId.get(ref.id) || ref);
+            const seen = new Set(merged.map(ref => ref.id));
+            for (const ref of existing) {
+              if (!ref || !ref.id || seen.has(ref.id) || requiredIds.has(ref.id)) continue;
+              seen.add(ref.id);
+              merged.push(ref);
+            }
+            updateBlockSkills.run(JSON.stringify(merged), block.id);
+          }
+        }
+      }
+      if (version < 19) {
+        // v19: project-level fixed main branch + verify command and the
+        // MergeManager job queue (entry/exit merge blocks use blocks.kind='merge').
+        const projectCols = db.prepare('PRAGMA table_info(projects)').all().map(col => col.name);
+        if (!projectCols.includes('main_branch')) db.exec("ALTER TABLE projects ADD COLUMN main_branch TEXT NOT NULL DEFAULT ''");
+        if (!projectCols.includes('verify_command')) db.exec("ALTER TABLE projects ADD COLUMN verify_command TEXT NOT NULL DEFAULT ''");
+        db.exec(`CREATE TABLE IF NOT EXISTS merge_jobs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          conversation_id TEXT,
+          block_id TEXT,
+          merge_block_id TEXT,
+          worktree_id TEXT,
+          branch TEXT,
+          action TEXT NOT NULL,
+          options TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'queued',
+          phase TEXT NOT NULL DEFAULT 'queued',
+          attempt INTEGER NOT NULL DEFAULT 0,
+          expected_main TEXT,
+          main_before TEXT,
+          main_after TEXT,
+          result TEXT NOT NULL DEFAULT '',
+          error TEXT,
+          log TEXT NOT NULL DEFAULT '[]',
+          created_at INTEGER NOT NULL,
+          started_at INTEGER,
+          ended_at INTEGER,
+          updated_at INTEGER NOT NULL
+        )`);
+        db.exec('CREATE INDEX IF NOT EXISTS idx_merge_jobs_project ON merge_jobs(project_id, status)');
+      }
+      if (version > 0 && version < 20) {
+        // v20: parallel summary loop removed. Drop its call rows and block columns.
+        db.exec("DELETE FROM calls WHERE phase = 'summary'");
+        const blockCols = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        for (const col of ['summary', 'summary_status', 'summary_process']) {
+          if (blockCols.includes(col)) db.exec(`ALTER TABLE blocks DROP COLUMN ${col}`);
+        }
+      }
+      if (version > 0 && version < 21) {
+        // v21: the engine no longer injects hidden WORK_RULES / REPORT_FORMAT_RULE
+        // text. Append those rules to the Worker Agent prompt as a new visible,
+        // editable skill version instead.
+        const { serializeSkillItems, parseSkillContent, hashSkillItems } = require('./skills');
+        const { WORKER_AGENT_PROMPT_APPEND } = require('../agent-defaults');
+        const skillRow = db.prepare('SELECT * FROM skills WHERE id = ?').get('agent.worker');
+        const latest = skillRow
+          ? db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get('agent.worker', skillRow.latest_version)
+          : null;
+        if (latest) {
+          const items = parseSkillContent(latest.content);
+          const marker = '每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。';
+          if (!items.some(item => String(item).includes(marker))) {
+            const nextItems = [...items, ...WORKER_AGENT_PROMPT_APPEND];
+            const nextVersion = Number(latest.version) + 1;
+            const ts = now();
+            db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+              'agent.worker', nextVersion, latest.name || 'Agent提示词', 'Worker 的职责、执行约定与输出格式',
+              serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'move hidden work rules into Agent prompt'
+            );
+            db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, 'agent.worker');
+          }
+        }
+      }
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
+  }
+}
+
+function seedDefaults() {
+  const db = getDb();
+  const ts = now();
+  const { serializeSkillItems, hashSkillItems } = require('./skills');
+  const { WORKER_REQUIRED_SKILLS } = require('../agent-defaults');
+  for (const skill of WORKER_REQUIRED_SKILLS) {
+    const exists = db.prepare('SELECT id FROM skills WHERE id = ?').get(skill.id);
+    if (exists) continue;
+    const items = Array.isArray(skill.content) ? skill.content : [String(skill.content || '')];
+    db.prepare("INSERT INTO skills (id, latest_version, status, owner_agent_id, is_required, created_at, updated_at) VALUES (?, 1, 'active', 'worker', 1, ?, ?)").run(skill.id, ts, ts);
+    db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, 1, ?, ?, ?, ?, ?, ?)').run(
+      skill.id, skill.name, skill.description || '', serializeSkillItems(items), hashSkillItems(items), ts, 'built-in seed'
+    );
+  }
+  // The default "Dev" project is created only once for a brand-new database.
+  // Deleting every project later must stay deleted across restarts.
+  const seeded = db.prepare("SELECT value FROM meta WHERE key = 'projects_seeded'").get();
+  if (!seeded) {
+    const count = Number(db.prepare('SELECT COUNT(*) AS n FROM projects').get().n) || 0;
+    if (!count && freshDatabase) {
+      const { defaultEnvForProject } = require('../env');
+      const directories = [process.cwd()];
+      const env = defaultEnvForProject({ name: 'Dev', directories });
+      db.prepare('INSERT INTO projects (id, name, directories, env, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)').run(
+        newId('prj'), 'Dev', JSON.stringify(directories), JSON.stringify(env), ts, ts
+      );
+    }
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('projects_seeded', '1')").run();
+  }
+}
+
+module.exports = { ensureSchema, seedDefaults, SCHEMA_VERSION };

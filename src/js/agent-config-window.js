@@ -1,0 +1,233 @@
+'use strict';
+
+// Unified Agent configuration window (opened from the system menu → Agent).
+// Left: agent list. Right: Skill / Memory / Tools tabs for the selected agent.
+(function () {
+  const YAH = (window.YAH = window.YAH || {});
+
+  function init() {
+    const dom = YAH.dom;
+    const api = YAH.api;
+    const esc = dom.esc;
+    const params = new URLSearchParams(location.search);
+    const subcontent = document.getElementById('subcontent');
+    if (!subcontent) return;
+    const requestedAgent = String(params.get('agentId') || 'worker').trim() || 'worker';
+
+    subcontent.innerHTML = `
+      <div class="agentcfg">
+        <aside class="agentcfg-side" data-window-drag>
+          <div class="agentcfg-side-title">Agent</div>
+          <div class="agentcfg-agents" id="agentcfg-agents"></div>
+        </aside>
+        <section class="agentcfg-main">
+          <div class="agentcfg-top" data-window-drag>
+            <div class="agentcfg-title" id="agentcfg-title">Agent</div>
+            <div class="agentcfg-tabs" id="agentcfg-tabs" role="tablist">
+              <button class="agentcfg-tab active" type="button" role="tab" data-agent-tab="skills">Skill</button>
+              <button class="agentcfg-tab" type="button" role="tab" data-agent-tab="memory">Memory</button>
+              <button class="agentcfg-tab" type="button" role="tab" data-agent-tab="tools">Tools</button>
+            </div>
+          </div>
+          <div class="agentcfg-body">
+            <div class="agentcfg-pane active" data-agent-pane="skills"><div class="agentcfg-skills" id="agentcfg-skills"></div></div>
+            <div class="agentcfg-pane" data-agent-pane="memory"><div class="agentcfg-memory" id="agentcfg-memory"></div></div>
+            <div class="agentcfg-pane" data-agent-pane="tools"><div class="agentcfg-tools" id="agentcfg-tools"></div></div>
+          </div>
+        </section>
+      </div>`;
+
+    const agentsEl = document.getElementById('agentcfg-agents');
+    const titleEl = document.getElementById('agentcfg-title');
+    const tabsEl = document.getElementById('agentcfg-tabs');
+    const skillsHost = document.getElementById('agentcfg-skills');
+    const memoryHost = document.getElementById('agentcfg-memory');
+    const toolsHost = document.getElementById('agentcfg-tools');
+    {
+      const sk = (w, cls = '') => `<div class="sk-line${cls ? ` ${cls}` : ''}" style="width:${w}"></div>`;
+      agentsEl.innerHTML = `<div class="sk-stack">${sk('72%', 'lg')}${sk('84%')}${sk('64%')}</div>`;
+      skillsHost.innerHTML = `<div class="sk-stack"><div class="sk-card">${sk('68%', 'lg')}${sk('94%', 'sm')}${sk('86%', 'sm')}</div><div class="sk-card">${sk('58%', 'lg')}${sk('90%', 'sm')}</div></div>`;
+      memoryHost.innerHTML = `<div class="sk-stack"><div class="sk-card">${sk('64%', 'lg')}${sk('92%', 'sm')}${sk('76%', 'sm')}</div></div>`;
+      toolsHost.innerHTML = `<div class="sk-stack"><div class="sk-card">${sk('70%', 'lg')}${sk('88%', 'sm')}</div><div class="sk-card">${sk('56%', 'lg')}${sk('84%', 'sm')}</div></div>`;
+    }
+
+    let agents = [];
+    let activeAgentId = '';
+    let activeTab = 'skills';
+    let skillsMountedFor = '';
+    let toolsCache = null;
+    let memoryEntries = [];
+    let memoryActive = '';
+    let memoryLoading = false;
+
+    function paneOf(name) { return subcontent.querySelector(`.agentcfg-pane[data-agent-pane="${name}"]`); }
+    function setTab(name) {
+      activeTab = ['skills', 'memory', 'tools'].includes(name) ? name : 'skills';
+      tabsEl.querySelectorAll('[data-agent-tab]').forEach(btn => {
+        const on = btn.dataset.agentTab === activeTab;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      subcontent.querySelectorAll('.agentcfg-pane').forEach(pane => pane.classList.toggle('active', pane.dataset.agentPane === activeTab));
+      if (activeTab === 'skills') ensureSkills();
+      else if (activeTab === 'memory') ensureMemory();
+      else if (activeTab === 'tools') ensureTools();
+    }
+
+    function ensureSkills() {
+      if (!activeAgentId) return;
+      if (skillsMountedFor === activeAgentId) return;
+      skillsMountedFor = activeAgentId;
+      skillsHost.innerHTML = '';
+      if (YAH.skillsWindow) YAH.skillsWindow.mount(skillsHost, { agentId: activeAgentId });
+    }
+
+    function renderMemory() {
+      if (!activeAgentId) return;
+      const entries = memoryEntries;
+      const list = entries.map(entry => {
+        const label = entry.name || entry.path || '未命名';
+        return `<button class="agentcfg-mem-item${entry.path === memoryActive ? ' active' : ''}" type="button" data-mem-path="${esc(entry.path)}" title="${esc(entry.path)}">${esc(label)}</button>`;
+      }).join('');
+      memoryHost.innerHTML = `
+        <div class="agentcfg-split">
+          <aside class="agentcfg-subside" data-window-drag>
+            <div class="agentcfg-subsect">Memory <em>${entries.length}</em></div>
+            <div class="agentcfg-mem-list">${list || '<div class="cat-empty">暂无记忆</div>'}</div>
+          </aside>
+          <div class="agentcfg-submain"><pre class="agentcfg-mem-code" id="agentcfg-mem-code">${memoryLoading ? '读取中…' : esc(memoryActive ? '' : '暂无记忆')}</pre></div>
+        </div>`;
+    }
+    async function selectMemory(filePath) {
+      memoryActive = String(filePath || '');
+      memoryLoading = !!memoryActive;
+      renderMemory();
+      if (!memoryActive) return;
+      const requested = memoryActive;
+      try {
+        const res = await api.getAgentMemoryFile(activeAgentId, requested);
+        if (memoryActive !== requested) return;
+        const codeEl = document.getElementById('agentcfg-mem-code');
+        if (codeEl) codeEl.textContent = String(res?.entry?.content ?? '');
+      } catch (error) {
+        const codeEl = document.getElementById('agentcfg-mem-code');
+        if (codeEl) codeEl.textContent = `读取失败：${error?.message || error}`;
+      }
+      memoryLoading = false;
+    }
+    async function ensureMemory(force = false) {
+      if (!activeAgentId) return;
+      if (memoryEntries.length && !force && !memoryActive) return;
+      const agentId = activeAgentId;
+      try {
+        const res = await api.getAgentMemory(agentId);
+        if (agentId !== activeAgentId) return;
+        memoryEntries = Array.isArray(res.entries) ? res.entries : [];
+        if (!memoryEntries.some(entry => entry.path === memoryActive)) memoryActive = memoryEntries[0]?.path || '';
+        await selectMemory(memoryActive);
+      } catch (_) {
+        if (agentId !== activeAgentId) return;
+        memoryEntries = [];
+        memoryActive = '';
+        renderMemory();
+      }
+    }
+    memoryHost.addEventListener('click', ev => {
+      const btn = ev.target.closest('[data-mem-path]');
+      if (btn) selectMemory(btn.dataset.memPath);
+    });
+
+    function renderTools() {
+      if (!activeAgentId) return;
+      if (!toolsCache) { toolsHost.innerHTML = '<div class="cat-empty">读取中…</div>'; return; }
+      const { tools, groups, activeGroup } = toolsCache;
+      const groupList = groups.map(group => `<button class="agentcfg-tool-group${group.id === activeGroup ? ' active' : ''}" type="button" data-tool-group="${esc(group.id)}"><span>${esc(group.label)}</span><em>${group.count}</em></button>`).join('');
+      const list = tools.filter(tool => String(tool.group || 'all') === activeGroup).map(tool => {
+        const props = tool.parameters?.properties || {};
+        const count = Object.keys(props).length;
+        const meta = [count ? `${count} 参数` : '无参数', tool.requiresApproval ? '审批' : ''].filter(Boolean).join(' · ');
+        return `<div class="agentcfg-tool">
+          <div class="agentcfg-tool-head"><b>${esc(tool.name)}</b><span>${esc(meta)}</span></div>
+          <div class="agentcfg-tool-desc">${esc(tool.description || '')}</div>
+        </div>`;
+      }).join('');
+      toolsHost.innerHTML = `
+        <div class="agentcfg-split">
+          <aside class="agentcfg-subside" data-window-drag>
+            <div class="agentcfg-subsect">工具分类</div>
+            <div class="agentcfg-tool-groups">${groupList}</div>
+          </aside>
+          <div class="agentcfg-submain agentcfg-tool-list">${list || '<div class="cat-empty">—</div>'}</div>
+        </div>`;
+    }
+    async function ensureTools(force = false) {
+      if (!activeAgentId) return;
+      if (toolsCache && !force) { renderTools(); return; }
+      toolsHost.innerHTML = '<div class="cat-empty">读取中…</div>';
+      const agentId = activeAgentId;
+      try {
+        const res = await api.getTools({ agentId });
+        if (agentId !== activeAgentId) return;
+        const tools = Array.isArray(res?.tools) ? res.tools : [];
+        const groups = Array.isArray(res?.groups) && res.groups.length ? res.groups : [{ id: 'all', label: '全部', count: tools.length }];
+        toolsCache = { tools, groups, activeGroup: groups[0].id };
+        renderTools();
+      } catch (_) {
+        if (agentId !== activeAgentId) return;
+        toolsCache = null;
+        toolsHost.innerHTML = '<div class="cat-empty">—</div>';
+      }
+    }
+    toolsHost.addEventListener('click', ev => {
+      const btn = ev.target.closest('[data-tool-group]');
+      if (!btn || !toolsCache) return;
+      toolsCache.activeGroup = btn.dataset.toolGroup;
+      renderTools();
+    });
+
+    function renderAgents() {
+      agentsEl.innerHTML = agents.map(agent => {
+        const on = agent.id === activeAgentId;
+        return `<button class="agentcfg-agent${on ? ' active' : ''}" type="button" data-agent-id="${esc(agent.id)}">
+          <span class="agentcfg-agent-name">${esc(agent.name || agent.id)}</span>
+          <span class="agentcfg-agent-meta">${(agent.skills || []).length} 个提示词 · ${(agent.tools || []).length} 个工具</span>
+        </button>`;
+      }).join('') || '<div class="cat-empty">—</div>';
+    }
+
+    function selectAgent(agentId) {
+      const agent = agents.find(item => item.id === agentId) || agents[0];
+      if (!agent) return;
+      activeAgentId = agent.id;
+      document.title = `${agent.name || agent.id} · Agent`;
+      titleEl.textContent = agent.name || agent.id;
+      renderAgents();
+      skillsMountedFor = '';
+      toolsCache = null;
+      memoryEntries = [];
+      memoryActive = '';
+      skillsHost.innerHTML = '';
+      toolsHost.innerHTML = '';
+      memoryHost.innerHTML = '';
+      setTab(activeTab);
+    }
+
+    agentsEl.addEventListener('click', ev => {
+      const btn = ev.target.closest('[data-agent-id]');
+      if (btn) selectAgent(btn.dataset.agentId);
+    });
+    tabsEl.addEventListener('click', ev => {
+      const btn = ev.target.closest('[data-agent-tab]');
+      if (btn) setTab(btn.dataset.agentTab);
+    });
+
+    api.getAgents().then(res => {
+      agents = Array.isArray(res?.agents) ? res.agents : [];
+      selectAgent(agents.some(agent => agent.id === requestedAgent) ? requestedAgent : (agents[0]?.id || ''));
+    }).catch(() => {
+      agentsEl.innerHTML = '<div class="cat-empty">—</div>';
+    });
+  }
+
+  YAH.agentConfigWindow = { init };
+})();

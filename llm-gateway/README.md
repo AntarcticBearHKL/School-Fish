@@ -31,7 +31,7 @@ Set keys with provider environment variables (for example `DEEPSEEK_API_KEY`, `O
 
 ## Model exposure and task routing
 
-YAH fixes its model to DeepSeek V4.1 Flash. The app rewrites its config (`%APPDATA%\yah\llm.json` by default, `YAH_LLM_CONFIG` overrides it) to a single exposed model and routes every task to it; session-level model pins are ignored. The standalone HTTP service reads `llm-gateway/config.json`, falling back to `config.example.json`, and still supports the generic multi-model format below. A model is exposed when it has an `id`, `label`, `provider` and `model`. Example:
+YAH follows the model/provider selected in its Provider configuration. Before each request it rewrites `%APPDATA%\yah\llm.json` (override with `YAH_LLM_CONFIG`) to expose exactly the active model and route every task to it. The standalone HTTP service reads `llm-gateway/config.json`, falling back to `config.example.json`, and supports the generic multi-model format below. A model is exposed when it has an `id`, `label`, `provider` and `model`. Example:
 
 ```json
 {
@@ -39,32 +39,30 @@ YAH fixes its model to DeepSeek V4.1 Flash. The app rewrites its config (`%APPDA
     {
       "id": "deepseek-v4.1-flash",
       "label": "DeepSeek V4.1 Flash",
-      "description": "所有任务统一使用的唯一模型",
+      "description": "Active model exposed by YAH",
       "provider": "opencode-go",
       "model": "deepseek-v4.1-flash",
       "apiKeyFromRequest": true,
-      "tasks": ["chat", "manager", "lead", "research", "programmer", "tester", "writer", "reviewer"]
+      "tasks": ["chat", "assistant", "architect", "researcher", "programmer", "tester"]
     }
   ],
   "routes": {
     "chat": "deepseek-v4.1-flash",
-    "manager": "deepseek-v4.1-flash",
-    "lead": "deepseek-v4.1-flash",
-    "research": "deepseek-v4.1-flash",
+    "assistant": "deepseek-v4.1-flash",
+    "architect": "deepseek-v4.1-flash",
+    "researcher": "deepseek-v4.1-flash",
     "programmer": "deepseek-v4.1-flash",
-    "tester": "deepseek-v4.1-flash",
-    "writer": "deepseek-v4.1-flash",
-    "reviewer": "deepseek-v4.1-flash"
+    "tester": "deepseek-v4.1-flash"
   },
   "defaultModel": "deepseek-v4.1-flash"
 }
 ```
 
-Task names are `chat`, `manager`, `lead`, `research`, `programmer`, `tester`, `writer` and `reviewer`. YAH sends the task that matches the active agent profile, but its fixed config maps all of them to DeepSeek V4.1 Flash. A request with an explicit `model` alias overrides the task route in the generic gateway; YAH itself always forces the Flash alias.
+Task names are `chat`, `assistant`, `architect`, `researcher`, `programmer` and `tester`. YAH sends the task name matching the active agent; its generated config maps every task to the active model. A request with an explicit `model` alias overrides the task route in the generic gateway.
 
 `apiKeyFromRequest` lets the gateway use the `apiKey` sent by YAH. OpenCode and OpenCode Go models always accept the request key. Other providers read their own environment variables (for example `OPENROUTER_API_KEY`) unless the model opts in.
 
-YAH's Settings panel shows the fixed model; the composer no longer offers a model picker, and the `/api/llm-config` endpoint always returns the single Flash model.
+YAH's Settings panel shows the active provider/model, lets the user choose reasoning effort and update the OpenCode Go API key, and manages versioned Skills. Provider connections and models are read from `%APPDATA%\yah\provider.json`.
 
 ```bash
 node bin/yah-llm-gateway.js models

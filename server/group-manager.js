@@ -1,0 +1,590 @@
+'use strict';
+
+// Parallel task groups ("folder" nodes):
+//   A Worker task calls dispatch_tasks -> a new kind='group' Block is inserted
+//   as its child in the chain. The group contains N normal task Blocks (one
+//   per dispatched subtask). Every subtask forks its own worktree from the
+//   orchestrator's branch and merges back into the orchestrator's branch.
+//   When every subtask is done, all their results are packed into one text
+//   Block result; the next normal task node is created automatically as the
+//   group's child with that packed text as its input (context = orchestrator
+//   transcript + packed results + normal model loop).
+const store = require('./store');
+const events = require('./engine/events');
+const worktrees = require('./worktrees');
+const mergeBlocks = require('./merge-blocks');
+const gitOps = require('./git-ops');
+
+const pendingSync = new Set();
+const completing = new Set();
+let initialized = false;
+
+function publishBlock(block) {
+  if (block) events.publish({ type: 'block', block });
+}
+
+function clipText(value, max) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function firstLine(value, max = 60) {
+  const line = String(value || '').split(/\r?\n/).map(part => part.trim()).find(Boolean) || '';
+  return clipText(line, max);
+}
+
+function normalizeTasks(args) {
+  const raw = Array.isArray(args?.tasks) ? args.tasks : (typeof args?.tasks === 'string' ? [args.tasks] : []);
+  if (!raw.length) throw Object.assign(new Error('tasks must be a non-empty array of subtasks'), { status: 400 });
+  return raw.map((item, index) => {
+    const source = typeof item === 'string' ? { input: item } : (item && typeof item === 'object' ? item : {});
+    const input = String(source.input ?? source.prompt ?? source.task ?? '').trim();
+    if (!input) throw Object.assign(new Error(`tasks[${index}].input is required`), { status: 400 });
+    const title = clipText(source.title, 80) || firstLine(input, 40) || `子任务 ${index + 1}`;
+    return { title, input };
+  });
+}
+
+function groupMetaOf(group) {
+  return group?.inputMeta?.group || {};
+}
+
+function childIdsOf(group) {
+  const ids = Array.isArray(groupMetaOf(group).childIds) ? groupMetaOf(group).childIds : [];
+  return ids.map(String).filter(Boolean);
+}
+
+function collectFailedTasks(task, out, seen) {
+  if (!task || seen.has(task.id)) return;
+  seen.add(task.id);
+  if (branchState(task) !== 'failed') return;
+  if (task.status === 'error' || (task.status === 'cancelled' && !isPaused(task))) {
+    out.push(task.id);
+    return;
+  }
+  const groupId = String(task.inputMeta?.dispatchGroupId || '').trim();
+  if (!groupId) { out.push(task.id); return; }
+  const group = store.getBlock(groupId);
+  if (!group) return;
+  const before = out.length;
+  for (const child of groupChildren(group)) collectFailedTasks(child, out, seen);
+  if (out.length > before) return;
+  const gm = groupMetaOf(group);
+  let next = gm.nextBlockId ? store.getBlock(gm.nextBlockId) : null;
+  if (!next) next = findExistingNext(groupId, group.conversationId);
+  if (next) collectFailedTasks(next, out, seen);
+}
+
+// Leaf tasks that must be restarted to recover a failed parallel group,
+// including failures inside a thread's nested parallel group / next node.
+function failedTaskIdsForGroup(group) {
+  const out = [];
+  const seen = new Set();
+  for (const child of groupChildren(group)) collectFailedTasks(child, out, seen);
+  return [...new Set(out)];
+}
+
+function groupChildren(group) {
+  return childIdsOf(group).map(id => store.getBlock(id)).filter(Boolean);
+}
+
+function isPaused(block) {
+  const meta = block?.inputMeta || {};
+  return meta.pausedAt != null || meta.pauseRequestedAt != null;
+}
+
+function isTerminal(block) {
+  if (!block) return false;
+  if (block.status === 'done' || block.status === 'error') return true;
+  return block.status === 'cancelled' && !isPaused(block);
+}
+
+// Effective state of a chain branch: a thread that dispatched a nested group
+// is not finished until that nested group's next node has also finished (and
+// merged its worktree back into the thread's target branch).
+function branchState(task, seen = new Set()) {
+  if (!task) return 'failed';
+  if (task.status === 'error') return 'failed';
+  if (task.status === 'cancelled') return isPaused(task) ? 'paused' : 'failed';
+  if (task.status !== 'done') return task.status === 'queued' ? 'queued' : 'running';
+  const groupId = String(task.inputMeta?.dispatchGroupId || '').trim();
+  if (!groupId || seen.has(task.id)) return 'done';
+  const nextSeen = new Set(seen);
+  nextSeen.add(task.id);
+  const group = store.getBlock(groupId);
+  if (!group || group.kind !== 'group') return 'done';
+  const kids = groupChildren(group);
+  if (!kids.length) return group.status === 'error' ? 'failed' : 'running';
+  const states = kids.map(kid => branchState(kid, new Set(nextSeen)));
+  if (states.some(state => state === 'failed')) return 'failed';
+  if (states.some(state => state !== 'done')) return 'running';
+  const gm = groupMetaOf(group);
+  let next = gm.nextBlockId ? store.getBlock(gm.nextBlockId) : null;
+  if (!next) next = findExistingNext(groupId, group.conversationId);
+  if (!next) return group.status === 'error' ? 'failed' : 'running';
+  return branchState(next, nextSeen);
+}
+
+function branchResult(task) {
+  let current = task;
+  const seen = new Set();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    const groupId = String(current.inputMeta?.dispatchGroupId || '').trim();
+    if (!groupId) return String(current.result || '').trim();
+    const group = store.getBlock(groupId);
+    const gm = group ? groupMetaOf(group) : {};
+    let next = gm.nextBlockId ? store.getBlock(gm.nextBlockId) : null;
+    if (!next && group) next = findExistingNext(groupId, group.conversationId);
+    if (!next) return String(current.result || '').trim();
+    current = next;
+  }
+  return String(task?.result || '').trim();
+}
+
+function countChildren(children) {
+  const counts = { total: children.length, done: 0, running: 0, queued: 0, failed: 0, paused: 0 };
+  for (const child of children) {
+    if (!child) continue;
+    const state = branchState(child);
+    if (state === 'done') counts.done += 1;
+    else if (state === 'queued') counts.queued += 1;
+    else if (state === 'running') counts.running += 1;
+    else if (state === 'failed') counts.failed += 1;
+    else if (state === 'paused') counts.paused += 1;
+  }
+  return counts;
+}
+
+function findExistingNext(groupId, conversationId) {
+  const blocks = store.listBlocks(conversationId);
+  return blocks.find(block => block.kind === 'task' && String(block.inputMeta?.groupResultOf || '') === String(groupId)) || null;
+}
+
+// Each parallel subtask becomes its own input line/entry for the next node:
+// one entry = that subtask's original input + its status/branch/merge + final
+// result. The next node receives all entries as separate user inputs (one per
+// parallel input) instead of a single merged blob.
+function buildGroupInputs(group, children) {
+  const meta = group.inputMeta || {};
+  return children.map((child, index) => {
+    const cm = child.inputMeta || {};
+    const title = cm.title || firstLine(child.input, 40) || `子任务 ${index + 1}`;
+    const branch = cm.worktreeBranch || (cm.worktreeId ? worktrees.branchNameFor(cm.worktreeId) : '');
+    const state = branchState(child);
+    const statusLabel = state === 'done' ? '完成' : state === 'failed' ? (child.status === 'cancelled' ? '已取消' : '失败') : state === 'paused' ? '已暂停' : '进行中';
+    const taskInput = String(child.input || '').trim();
+    const result = branchResult(child);
+    const error = String(child.error || '').trim();
+    let header = `输入 ${index + 1} · [${statusLabel}] ${title} (${child.id})${branch ? ` · ${branch}` : ''}`;
+    if (cm.mergedMain) header += ` · 已并入 ${meta.worktreeBranch || '上级分支'} @ ${String(cm.mergedMain).slice(0, 7)}`;
+    const lines = [header, `任务：${taskInput || '（无输入）'}`];
+    if (result) lines.push('结果：', result);
+    else if (error) lines.push(`错误：${error}`);
+    else lines.push('结果：（无文本结果）');
+    return {
+      index: index + 1,
+      blockId: child.id,
+      title,
+      input: taskInput,
+      status: child.status,
+      branch,
+      mergedMain: String(cm.mergedMain || ''),
+      result,
+      error,
+      text: lines.join('\n'),
+    };
+  });
+}
+
+function buildGroupResultText(group, children) {
+  const states = children.map(child => branchState(child));
+  const done = states.filter(state => state === 'done').length;
+  const failed = states.filter(state => state === 'failed').length;
+  const inputs = buildGroupInputs(group, children);
+  const lines = [`【并行任务结果】共 ${children.length} 个：${done} 完成 / ${failed} 失败`];
+  for (const item of inputs) {
+    lines.push(item.text);
+    lines.push('');
+  }
+  lines.push('请基于以上全部并行任务结果继续完成后续工作，必要时核对、修复或整合，然后给出最终 Markdown 报告。');
+  return lines.join('\n');
+}
+
+function dispatchTasks(parentBlockId, args = {}) {
+  const parent = store.getBlock(parentBlockId);
+  if (!parent || parent.kind !== 'task') throw Object.assign(new Error('current node is not a task block'), { status: 400 });
+  if (parent.inputMeta?.worktreeAction) throw Object.assign(new Error('system conflict-resolution blocks cannot dispatch subtasks'), { status: 400 });
+  const parentMeta = parent.inputMeta || {};
+
+  // Idempotent for a dispatch that already created its group (e.g. crash
+  // recovery right after the tool executed).
+  if (parentMeta.dispatchGroupId) {
+    const existing = store.getBlock(parentMeta.dispatchGroupId);
+    if (existing && existing.kind === 'group') {
+      const gm = groupMetaOf(existing);
+      return {
+        ok: true,
+        groupId: existing.id,
+        count: gm.total || childIdsOf(existing).length,
+        total: gm.total || childIdsOf(existing).length,
+        message: `并行任务节点已存在（${existing.id}），共 ${gm.total || childIdsOf(existing).length} 个子任务。结果打包后会交给后续节点处理。`,
+      };
+    }
+  }
+
+  const items = normalizeTasks(args);
+  // Lazy require avoids a module cycle (worktree-pipeline requires dispatch helpers).
+  const pipeline = require('./worktree-pipeline');
+  const ctx = pipeline.contextForTask(parent);
+  if (!ctx?.project) throw Object.assign(new Error('project not found for current node'), { status: 400 });
+  if (!ctx.path || !ctx.worktreeId) throw Object.assign(new Error('current node has no worktree to fork subtasks from'), { status: 400 });
+  const parentBranch = ctx.branch || worktrees.branchNameFor(ctx.worktreeId);
+
+  // Freeze everything the parent has done so far into one snapshot commit so
+  // every forked subtask starts from exactly the same code state.
+  const snapshot = gitOps.commitAll(ctx.path, `YAH: snapshot before dispatch (${parent.id})`);
+  if (snapshot.error) throw Object.assign(new Error(`snapshot commit failed: ${snapshot.error}`), { status: 500 });
+  const baseCommit = gitOps.revParse(ctx.path, 'HEAD') || snapshot.hash || '';
+
+  // Allocate every subtask worktree from the orchestrator's branch before
+  // creating blocks, so a git failure never leaves a half-created group.
+  const planned = items.map(() => null);
+  for (let i = 0; i < items.length; i += 1) {
+    planned[i] = worktrees.resolveChildWorktree(ctx.project, ctx.projects, {
+      parentMeta: { worktreeId: ctx.worktreeId, worktreeBranch: parentBranch },
+      fork: true,
+    });
+  }
+
+  const ts = Date.now();
+  const agentFields = parentMeta.agentId ? { agentId: parentMeta.agentId, agentName: parentMeta.agentName || parentMeta.agentId } : {};
+  const groupBlock = store.createBlock({
+    conversationId: parent.conversationId,
+    parentBlockId: parent.id,
+    kind: 'group',
+    input: `并行任务 · ${items.length} 个子任务`,
+    skills: Array.isArray(parent.skills) ? parent.skills : [],
+    tools: Array.isArray(parent.tools) ? parent.tools : [],
+    sender: { kind: 'agent', name: '并行任务' },
+    status: 'running',
+    startedAt: ts,
+    inputMeta: {
+      title: '并行任务',
+      ...agentFields,
+      worktreeId: ctx.worktreeId,
+      worktreeBranch: parentBranch,
+      ...worktrees.mergeTargetMeta(parentMeta),
+      group: {
+        orchestratorBlockId: parent.id,
+        childIds: [],
+        titles: items.map(item => item.title),
+        total: items.length,
+        done: 0,
+        running: 0,
+        queued: items.length,
+        failed: 0,
+        paused: 0,
+        baseCommit,
+        createdAt: ts,
+        nextBlockId: '',
+      },
+    },
+  });
+
+  const created = [];
+  const childIds = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const child = store.createBlock({
+      conversationId: parent.conversationId,
+      parentBlockId: groupBlock.id,
+      kind: 'task',
+      input: item.input,
+      skills: Array.isArray(parent.skills) ? parent.skills : [],
+      tools: Array.isArray(parent.tools) ? parent.tools : [],
+      sender: { kind: 'agent', name: '并行子任务' },
+      status: 'queued',
+      inputMeta: {
+        title: item.title,
+        ...agentFields,
+        worktreeId: planned[i].worktreeId,
+        worktreeBranch: planned[i].worktreeBranch,
+        threadGroupId: groupBlock.id,
+        threadIndex: i,
+        orchestratorBlockId: parent.id,
+        mergeTargetWorktreeId: ctx.worktreeId,
+        mergeTargetBranch: parentBranch,
+      },
+    });
+    mergeBlocks.ensureForTask(child);
+    childIds.push(child.id);
+    created.push({ index: i + 1, blockId: child.id, title: item.title, worktreeId: planned[i].worktreeId, branch: planned[i].worktreeBranch });
+  }
+
+  const freshGroup = store.getBlock(groupBlock.id);
+  const groupMeta = { ...(freshGroup.inputMeta?.group || {}), childIds, total: childIds.length, queued: childIds.length };
+  const updatedGroup = store.updateBlock(groupBlock.id, {
+    inputMeta: { ...(freshGroup.inputMeta || {}), group: groupMeta },
+  });
+  publishBlock(updatedGroup);
+  for (const item of created) publishBlock(store.getBlock(item.blockId));
+  events.publish({ type: 'projects', projects: store.listProjects() });
+
+  // Start every thread right away; they are independent of the orchestrator
+  // node's done state (the orchestrator freezes right after this tool round).
+  setImmediate(() => {
+    const lifecycle = require('./engine/lifecycle');
+    for (const childId of childIds) {
+      try { lifecycle.startIfReady(childId); } catch (error) { console.error('parallel thread start failed:', error); }
+    }
+  });
+
+  return {
+    ok: true,
+    groupId: groupBlock.id,
+    count: created.length,
+    total: childIds.length,
+    message: `已创建并行任务节点 ${groupBlock.id}，包含 ${created.length} 个子任务。它们从当前分支 fork 并自动合入当前分支；全部完成后所有结果会打包交给后续节点处理。`,
+    tasks: created,
+  };
+}
+
+/* ---------------- group status / completion ---------------- */
+
+function scheduleGroupSync(groupId) {
+  if (!groupId) return;
+  pendingSync.add(groupId);
+  setImmediate(() => {
+    const id = groupId;
+    if (!pendingSync.has(id)) return;
+    pendingSync.delete(id);
+    try { syncGroup(id); } catch (error) { console.error('parallel group sync failed:', error); }
+  });
+}
+
+function scheduleComplete(groupId) {
+  if (!groupId) return;
+  setImmediate(() => {
+    completeGroup(groupId).catch(error => console.error('parallel group completion failed:', error));
+  });
+}
+
+function syncGroup(groupId) {
+  const group = store.getBlock(groupId);
+  if (!group || group.kind !== 'group') return null;
+  const meta = group.inputMeta || {};
+  const current = groupMetaOf(group);
+  const children = groupChildren(group);
+  const counts = countChildren(children);
+  const nextStatus = (counts.total > 0 && counts.done === counts.total)
+    ? 'done'
+    : (counts.failed > 0 ? 'error' : 'running');
+  const nextMeta = {
+    ...meta,
+    group: {
+      ...current,
+      childIds: children.map(child => child.id),
+      total: counts.total,
+      done: counts.done,
+      running: counts.running,
+      queued: counts.queued,
+      failed: counts.failed,
+      paused: counts.paused,
+    },
+  };
+  const nextError = nextStatus === 'error' ? `${counts.failed} 个并行任务失败` : null;
+  let nextEndedAt = group.endedAt;
+  if (nextStatus === 'running') nextEndedAt = null;
+  else if (!nextEndedAt) nextEndedAt = Date.now();
+
+  // A finished group with its next node already created is final; only keep
+  // counters fresh if an ignored late retry changes something.
+  const nextExists = current.nextBlockId ? store.getBlock(current.nextBlockId) : null;
+  if (nextExists && group.status === 'done' && nextStatus === 'done') {
+    const changed = current.total !== counts.total || current.done !== counts.done || current.running !== counts.running
+      || current.queued !== counts.queued || current.failed !== counts.failed || current.paused !== counts.paused;
+    if (!changed) return group;
+    const updated = store.updateBlock(groupId, { inputMeta: nextMeta });
+    publishBlock(updated);
+    return updated;
+  }
+
+  const statusChanged = group.status !== nextStatus;
+  const metaChanged = JSON.stringify(meta.group || {}) !== JSON.stringify(nextMeta.group);
+  let updated = group;
+  if (statusChanged || metaChanged || (group.error || null) !== nextError || (group.endedAt || null) !== (nextEndedAt || null)) {
+    updated = store.updateBlock(groupId, {
+      status: nextStatus,
+      error: nextError,
+      endedAt: nextEndedAt,
+      inputMeta: nextMeta,
+    });
+    publishBlock(updated);
+    if (statusChanged) {
+      try { require('./engine/lifecycle').updateConversationLifecycle(group.conversationId); } catch (_) {}
+    }
+  }
+  if (nextStatus === 'done' && !(current.nextBlockId && store.getBlock(current.nextBlockId))) {
+    scheduleComplete(groupId);
+  }
+  return updated;
+}
+
+async function completeGroup(groupId) {
+  if (completing.has(groupId)) return null;
+  completing.add(groupId);
+  try {
+    const group = store.getBlock(groupId);
+    if (!group || group.kind !== 'group') return null;
+    const meta = group.inputMeta || {};
+    const gm = groupMetaOf(group);
+    if (gm.nextBlockId && store.getBlock(gm.nextBlockId)) return null;
+    const children = groupChildren(group);
+    if (!children.length || children.some(child => branchState(child) !== 'done')) return null;
+
+    const ts = Date.now();
+    const inputs = buildGroupInputs(group, children);
+    const text = buildGroupResultText(group, children);
+    const joinedInput = inputs.map(item => item.text).join('\n\n');
+    const counts = countChildren(children);
+    let next = findExistingNext(groupId, group.conversationId);
+    if (!next) {
+      next = store.createBlock({
+        conversationId: group.conversationId,
+        parentBlockId: group.id,
+        kind: 'task',
+        input: joinedInput,
+        skills: Array.isArray(group.skills) ? group.skills : [],
+        tools: Array.isArray(group.tools) ? group.tools : [],
+        sender: { kind: 'agent', name: '并行任务' },
+        status: 'queued',
+        inputMeta: {
+          title: '处理并行结果',
+          ...(meta.agentId ? { agentId: meta.agentId, agentName: meta.agentName || meta.agentId } : {}),
+          worktreeId: meta.worktreeId || '',
+          worktreeBranch: meta.worktreeBranch || '',
+          ...worktrees.mergeTargetMeta(meta),
+          groupResultOf: groupId,
+          groupInputs: inputs,
+        },
+      });
+      mergeBlocks.ensureForTask(next);
+    }
+
+    const nextMeta = {
+      ...meta,
+      group: {
+        ...gm,
+        ...counts,
+        packagedAt: ts,
+        nextBlockId: next.id,
+      },
+    };
+    const updatedGroup = store.updateBlock(groupId, {
+      status: 'done',
+      error: null,
+      result: text,
+      endedAt: ts,
+      inputMeta: nextMeta,
+    });
+    publishBlock(updatedGroup);
+    publishBlock(next);
+    events.publish({ type: 'projects', projects: store.listProjects() });
+    try { require('./engine/lifecycle').updateConversationLifecycle(group.conversationId); } catch (_) {}
+    // Start the normal next node now that its parent group is done.
+    setImmediate(() => {
+      try { require('./engine/lifecycle').startIfReady(next.id); } catch (error) { console.error('parallel next node start failed:', error); }
+    });
+    return next;
+  } finally {
+    completing.delete(groupId);
+  }
+}
+
+function ensureOrchestratorDone(group) {
+  const gm = groupMetaOf(group);
+  const orchId = String(gm.orchestratorBlockId || '');
+  const orch = orchId ? store.getBlock(orchId) : null;
+  if (!orch || orch.kind !== 'task' || orch.status === 'done') return;
+  const blockRunner = require('./engine/block-runner');
+  const lifecycle = require('./engine/lifecycle');
+  const leave = mergeBlocks.forOwnerTask(orch.id).leave;
+  if (leave) {
+    mergeBlocks.updateMergeBlock(leave.id, {
+      status: 'done', error: null,
+      meta: { mergeState: 'delegated', error: '' },
+      result: '由后续节点合回主分支',
+      log: [{ text: '已分派并行任务：由后续节点统一合回主分支', tone: 'info' }],
+    });
+  }
+  const meta = { ...(orch.inputMeta || {}), dispatchGroupId: group.id, pipelinePhase: 'dispatched' };
+  delete meta.mergedMain;
+  delete meta.verifyAttempts;
+  delete meta.mergeJobId;
+  delete meta.pausedAt;
+  delete meta.pauseRequestedAt;
+  delete meta.restartPending;
+  const titles = Array.isArray(gm.titles) ? gm.titles : [];
+  const total = Number(gm.total) || titles.length;
+  const lines = [`已分派 ${total} 个并行任务，并行任务节点：${group.id}。`];
+  if (titles.length) lines.push(titles.map((title, index) => `${index + 1}. ${title}`).join('\n'));
+  lines.push('子任务正在并行执行；全部完成后结果会打包交给后续节点处理。');
+  const summary = lines.join('\n');
+  store.updateBlock(orch.id, { inputMeta: meta, result: summary });
+  const finalBlock = blockRunner.markBlockTerminal(orch.id, 'done', { result: summary, endedAt: Date.now() });
+  try { lifecycle.notifyTerminal(finalBlock); } catch (_) {}
+}
+
+function recover() {
+  let groups = [];
+  try { groups = store.listGroupBlocks(); } catch (_) { groups = []; }
+  for (const group of groups) {
+    try { ensureOrchestratorDone(group); } catch (error) { console.error('orchestrator recovery failed:', error); }
+    try { syncGroup(group.id); } catch (error) { console.error('parallel group recovery failed:', error); }
+  }
+}
+
+function init() {
+  if (initialized) return;
+  initialized = true;
+  events.subscribe(event => {
+    if (event?.type === 'blocks.deleted' || event?.type === 'blocks.archived') {
+      for (const group of store.listGroupBlocks()) scheduleGroupSync(group.id);
+      return;
+    }
+    if (event?.type !== 'block') return;
+    const block = event.block;
+    if (!block || (block.kind !== 'task' && block.kind !== 'group')) return;
+    const groupIds = new Set();
+    if (block.kind === 'group') groupIds.add(block.id);
+    if (block.kind === 'task' && block.inputMeta?.threadGroupId) groupIds.add(block.inputMeta.threadGroupId);
+    // Any change in a nested subtask / delegated next node must wake every
+    // ancestor parallel group so it waits for nested branches before merging.
+    let current = block;
+    const seen = new Set();
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      const parentId = current.parentBlockId;
+      if (!parentId) break;
+      const parent = store.getBlock(parentId);
+      if (!parent) break;
+      if (parent.kind === 'group') groupIds.add(parent.id);
+      current = parent;
+    }
+    for (const groupId of groupIds) scheduleGroupSync(groupId);
+  });
+  recover();
+}
+
+module.exports = {
+  init,
+  dispatchTasks,
+  syncGroup,
+  scheduleGroupSync,
+  groupChildren,
+  childIdsOf,
+  failedTaskIdsForGroup,
+  isPaused,
+  isTerminal,
+};

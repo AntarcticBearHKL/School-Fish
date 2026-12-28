@@ -1,0 +1,815 @@
+'use strict';
+
+// Worktree pipeline for Worker task blocks:
+//   entry Merge lip  : merge latest main into the task worktree before work
+//   work + auto commit
+//   verify command in the worktree (fail -> feed output back to the same block, max 3 rounds)
+//   exit Merge lip   : queue merge-back to MergeManager (direct or pull-then-push)
+// The task only becomes 'done' after the merge-back succeeds. Conflicts pause
+// the flow and can be resolved by a system conflict-resolution Worker block,
+// manually in the folder, or aborted.
+const fs = require('node:fs');
+const store = require('./store');
+const events = require('./engine/events');
+const worktrees = require('./worktrees');
+const projectLayout = require('./project-layout');
+const gitOps = require('./git-ops');
+const mergeBlocks = require('./merge-blocks');
+const mergeManager = require('./merge-manager');
+const agents = require('./agents');
+const { runShellCommand } = require('./tools/shell');
+const { isPauseSignal } = require('./engine/abort');
+
+const MAX_FIX_ROUNDS = 3;
+const VERIFY_TIMEOUT_MS = 180000;
+const MAX_OUTPUT_TAIL = 1600;
+const confirmWaiters = new Map(); // taskId -> [{ resolve, signal, onAbort }]
+let initialized = false;
+
+function tailOutput(text, max = MAX_OUTPUT_TAIL) {
+  const value = String(text || '').trim();
+  return value.length > max ? `…${value.slice(-max)}` : value;
+}
+
+function shortOid(oid) { return String(oid || '').slice(0, 7); }
+
+function publishBlock(block) {
+  if (block) events.publish({ type: 'block', block });
+}
+
+function patchTaskMeta(taskId, mutator) {
+  const task = store.getBlock(taskId);
+  if (!task || task.kind !== 'task') return null;
+  const meta = { ...(task.inputMeta || {}) };
+  mutator(meta);
+  const updated = store.updateBlock(taskId, { inputMeta: meta });
+  publishBlock(updated);
+  return updated;
+}
+
+// Normal tasks merge back into the project's main branch (main workspace).
+// Parallel threads carry mergeTargetWorktreeId / mergeTargetBranch: they fork
+// from the orchestrator's branch and merge back into that orchestrator branch
+// (its worktree) instead of main. The node after a parallel group inherits the
+// orchestrator's worktree/branch and is the one responsible for merging it to
+// main.
+function mergeTargetForTask(task, project, projects, mainWorkspace, mainBranch) {
+  const meta = task?.inputMeta || {};
+  const targetWorktreeId = String(meta.mergeTargetWorktreeId || '').trim();
+  if (!targetWorktreeId || targetWorktreeId === String(meta.worktreeId || '')) {
+    return { targetWorktreeId: '', targetBranch: mainBranch, targetWorkspace: mainWorkspace, targetIsMain: true };
+  }
+  const targetBranch = String(meta.mergeTargetBranch || worktrees.branchNameFor(targetWorktreeId));
+  let targetPath = worktrees.worktreePath(project, projects, targetWorktreeId);
+  if (!targetPath || !fs.existsSync(targetPath)) {
+    try {
+      targetPath = worktrees.ensureWorktreeExists(project, projects, { worktreeId: targetWorktreeId, worktreeBranch: targetBranch }) || targetPath;
+    } catch (_) {}
+  }
+  if (!targetPath) return { targetWorktreeId: '', targetBranch: mainBranch, targetWorkspace: mainWorkspace, targetIsMain: true };
+  return { targetWorktreeId, targetBranch, targetWorkspace: targetPath, targetIsMain: false };
+}
+
+function mergeTargetOptions(task) {
+  const meta = task?.inputMeta || {};
+  const targetWorktreeId = String(meta.mergeTargetWorktreeId || '').trim();
+  if (!targetWorktreeId) return {};
+  return { targetWorktreeId, targetBranch: String(meta.mergeTargetBranch || '') };
+}
+
+function contextForTask(task) {
+  if (!task || !task.conversationId) return null;
+  const conv = store.getConversationRow(task.conversationId);
+  if (!conv) return null;
+  const project = store.getProject(conv.project_id);
+  if (!project) return null;
+  const projects = store.listProjects();
+  const mainWorkspace = projectLayout.workspaceDirFor(project);
+  const mainBranch = worktrees.ensureProjectMainBranch(project) || project.mainBranch || '';
+  const meta = task.inputMeta || {};
+  const worktreeId = String(meta.worktreeId || '');
+  const target = mergeTargetForTask(task, project, projects, mainWorkspace, mainBranch);
+  // workspace / mainBranch are the merge target (main for normal tasks, the
+  // orchestrator branch for parallel threads).
+  const workspace = target.targetWorkspace;
+  const targetBranch = target.targetBranch;
+  if (!worktreeId) {
+    return { conv, project, projects, workspace, mainBranch: targetBranch, targetIsMain: target.targetIsMain, mainWorkspace, worktreeId: '', branch: '', path: '' };
+  }
+  const branch = String(meta.worktreeBranch || worktrees.branchNameFor(worktreeId));
+  let wtPath = worktrees.worktreePath(project, projects, worktreeId);
+  if (!wtPath || !fs.existsSync(wtPath)) {
+    try { wtPath = worktrees.ensureWorktreeExists(project, projects, { worktreeId, worktreeBranch: branch }) || wtPath; } catch (_) {}
+  }
+  return { conv, project, projects, workspace, mainBranch: targetBranch, targetIsMain: target.targetIsMain, mainWorkspace, worktreeId, branch, path: wtPath || '' };
+}
+
+function countCommits(workspace, from, to) {
+  if (!from || !to) return 0;
+  return Number(gitOps.run(workspace, ['rev-list', '--count', `${from}..${to}`]).out) || 0;
+}
+
+function leaveBlockOf(taskId) {
+  return mergeBlocks.forOwnerTask(taskId).leave;
+}
+
+function enterBlockOf(taskId) {
+  return mergeBlocks.forOwnerTask(taskId).enter;
+}
+
+/* ======================= entry Merge lip ======================= */
+
+async function prepareEntry(taskBlockId, { signal } = {}) {
+  const task = store.getBlock(taskBlockId);
+  if (!task || !mergeBlocks.isMergeableTask(task)) return { proceed: true };
+  const ctx = contextForTask(task);
+  if (!ctx) return { proceed: true };
+  const pair = mergeBlocks.ensureForTask(task);
+  const enter = pair.enter;
+  if (!enter) return { proceed: true };
+  if (!ctx.path || !ctx.workspace || !ctx.mainBranch) {
+    mergeBlocks.updateMergeBlock(enter.id, {
+      status: 'done',
+      meta: { mergeState: 'skipped', error: '' },
+      log: [{ text: '没有可用的 git 仓库或主分支，跳过入场同步', tone: 'warn' }],
+    });
+    return { proceed: true };
+  }
+  if (signal?.aborted) return { proceed: false, reason: 'cancelled' };
+
+  // A merge left in progress by a previous conflict: stay paused until resolved.
+  const unmerged = gitOps.unmergedFiles(ctx.path);
+  if (gitOps.mergeHead(ctx.path) || unmerged.length) {
+    const updated = mergeBlocks.updateMergeBlock(enter.id, {
+      status: 'error',
+      error: '合并主分支冲突',
+      meta: { mergeState: 'conflict', conflictFiles: unmerged, error: '合并主分支时发生冲突' },
+    });
+    ensureAutoResolver(updated);
+    return { proceed: false, reason: 'conflict' };
+  }
+
+  mergeBlocks.updateMergeBlock(enter.id, {
+    status: 'running',
+    error: null,
+    meta: { mergeState: 'syncing', error: '', conflictFiles: [], startedAt: Date.now() },
+    log: [{ text: `开始把主分支 ${ctx.mainBranch} 同步到 ${ctx.branch}`, tone: 'info' }],
+  });
+  try { worktrees.ensureRepoReady(ctx.project); } catch (error) {
+    mergeBlocks.updateMergeBlock(enter.id, {
+      status: 'done',
+      meta: { mergeState: 'skipped', error: '' },
+      log: [{ text: `仓库不可用，跳过入场同步：${error?.message || error}`, tone: 'warn' }],
+    });
+    return { proceed: true };
+  }
+  const mainOid = gitOps.revParse(ctx.workspace, `refs/heads/${ctx.mainBranch}`) || gitOps.revParse(ctx.workspace, 'HEAD');
+  if (!mainOid) {
+    mergeBlocks.updateMergeBlock(enter.id, { status: 'done', meta: { mergeState: 'skipped' }, log: [{ text: '主分支还没有提交，跳过入场同步', tone: 'warn' }] });
+    return { proceed: true };
+  }
+  const tip = gitOps.revParse(ctx.path, 'HEAD');
+  if (!tip) {
+    mergeBlocks.updateMergeBlock(enter.id, { status: 'done', meta: { mergeState: 'skipped' }, log: [{ text: 'worktree 分支还没有提交，跳过入场同步', tone: 'warn' }] });
+    return { proceed: true };
+  }
+  if (gitOps.isAncestor(ctx.path, mainOid, tip)) {
+    mergeBlocks.updateMergeBlock(enter.id, {
+      status: 'done',
+      meta: { mergeState: 'synced', mainCommit: mainOid, error: '', syncedAt: Date.now() },
+      log: [{ text: `已是最新主分支 ${ctx.mainBranch} @ ${shortOid(mainOid)}`, tone: 'ok' }],
+    });
+    return { proceed: true };
+  }
+  if (gitOps.isDirty(ctx.path)) {
+    gitOps.commitAll(ctx.path, `YAH: snapshot before entry sync (${task.id})`);
+    mergeBlocks.updateMergeBlock(enter.id, { log: [{ text: '已先提交 worktree 中未提交的改动（快照）', tone: 'info' }] });
+  }
+  const incoming = countCommits(ctx.workspace, tip, mainOid);
+  const merged = gitOps.mergeInto(ctx.path, mainOid, { message: `YAH: 进入 Merge 合入主分支 ${ctx.mainBranch} 到 ${ctx.branch}` });
+  if (merged.conflict) {
+    const files = merged.files || [];
+    const updated = mergeBlocks.updateMergeBlock(enter.id, {
+      status: 'error',
+      error: '合并主分支冲突',
+      meta: { mergeState: 'conflict', conflictFiles: files, mainCommit: mainOid, error: '合并主分支时发生冲突' },
+      log: [{ text: `合入主分支发生冲突，等待解决：${files.join(', ') || '未解决冲突'}`, tone: 'error' }],
+    });
+    ensureAutoResolver(updated);
+    return { proceed: false, reason: 'conflict' };
+  }
+  if (!merged.ok) {
+    mergeBlocks.updateMergeBlock(enter.id, {
+      status: 'error',
+      error: merged.error || '入场同步失败',
+      meta: { mergeState: 'error', error: merged.error || '入场同步失败' },
+      log: [{ text: `合入主分支失败：${merged.error || '未知错误'}`, tone: 'error' }],
+    });
+    return { proceed: true };
+  }
+  const updated = mergeBlocks.updateMergeBlock(enter.id, {
+    status: 'done',
+    error: null,
+    meta: { mergeState: 'synced', mainCommit: mainOid, error: '', conflictFiles: [], syncedAt: Date.now() },
+    log: [{ text: `已并入主分支 ${ctx.mainBranch} @ ${shortOid(mainOid)}（${incoming} 个提交）`, tone: 'ok' }],
+  });
+  patchTaskMeta(task.id, meta => { meta.entrySyncedMain = mainOid; });
+  return { proceed: true, block: updated };
+}
+
+function resolveEnterConflict(mergeBlock) {
+  const task = store.getBlock(mergeBlock.inputMeta?.ownerBlockId);
+  if (!task) throw Object.assign(new Error('owner task not found'), { status: 404 });
+  const ctx = contextForTask(task);
+  if (!ctx?.path) throw Object.assign(new Error('worktree not found'), { status: 404 });
+  const resolved = gitOps.checkResolvedConflicts(ctx.path);
+  if (!resolved.ok) throw Object.assign(new Error(`仍有未解决的冲突文件：${resolved.unmerged.join(', ')}`), { status: 409 });
+  if (gitOps.mergeHead(ctx.path)) {
+    const committed = gitOps.commitMerge(ctx.path, `YAH: 解决进入 Merge 冲突 (${task.id})`);
+    if (!committed.ok) throw Object.assign(new Error(committed.error || '无法提交冲突解决结果'), { status: 400 });
+  }
+  const mainOid = gitOps.revParse(ctx.workspace, `refs/heads/${ctx.mainBranch}`) || '';
+  const updated = mergeBlocks.updateMergeBlock(mergeBlock.id, {
+    status: 'done',
+    error: null,
+    meta: { mergeState: 'synced', mainCommit: mainOid, conflictFiles: [], error: '', resolvedAt: Date.now() },
+    log: [{ text: `冲突已解决，已并入主分支 ${ctx.mainBranch} @ ${shortOid(mainOid)}`, tone: 'ok' }],
+  });
+  patchTaskMeta(task.id, meta => { meta.entrySyncedMain = mainOid; });
+  // Continue the paused task.
+  setImmediate(() => { try { require('./engine/lifecycle').startIfReady(task.id); } catch (_) {} });
+  return updated;
+}
+
+function abortEnterConflict(mergeBlock) {
+  const task = store.getBlock(mergeBlock.inputMeta?.ownerBlockId);
+  const ctx = task ? contextForTask(task) : null;
+  if (ctx?.path) gitOps.abortMerge(ctx.path);
+  const updated = mergeBlocks.updateMergeBlock(mergeBlock.id, {
+    status: 'done',
+    error: null,
+    meta: { mergeState: 'skipped', conflictFiles: [], error: '' },
+    log: [{ text: '已取消入场合并，跳过本次同步直接运行', tone: 'warn' }],
+  });
+  if (task) setImmediate(() => { try { require('./engine/lifecycle').startIfReady(task.id); } catch (_) {} });
+  return updated;
+}
+
+async function resyncEnter(mergeBlock) {
+  const task = store.getBlock(mergeBlock.inputMeta?.ownerBlockId);
+  if (!task) throw Object.assign(new Error('owner task not found'), { status: 404 });
+  const ctx = contextForTask(task);
+  if (!ctx?.path) throw Object.assign(new Error('worktree not found'), { status: 404 });
+  if (gitOps.mergeHead(ctx.path) || gitOps.unmergedFiles(ctx.path).length) {
+    throw Object.assign(new Error('当前有未解决的合并冲突，请先解决或取消'), { status: 409 });
+  }
+  // Reuse prepareEntry for the actual sync (it works for completed tasks too).
+  const result = await prepareEntry(task.id);
+  if (result.reason === 'conflict') {
+    throw Object.assign(new Error('合并主分支时发生冲突，请解决冲突'), { status: 409 });
+  }
+  return enterBlockOf(task.id) || mergeBlock;
+}
+
+/* ======================= finish work + verify + merge-back ======================= */
+
+function fixMessage(command, result, prefix, round) {
+  const exit = result.exitCode;
+  return [
+    `【${prefix}验证未通过】`,
+    `系统已在当前 worktree 运行验证命令 \`${command}\`，未通过（退出码 ${exit}${result.timedOut ? '，超时' : ''}，第 ${round} 次修复）。`,
+    '输出（尾部）：',
+    '```',
+    tailOutput(result.output) || '(无输出)',
+    '```',
+    '请直接在当前 worktree 修复这些问题并完成任务；不要重复无关工作。完成后系统会再次自动提交、验证并尝试合回主分支。',
+  ].join('\n');
+}
+
+async function afterWork(taskBlockId, runtime, { signal } = {}) {
+  const task = store.getBlock(taskBlockId);
+  if (!task || !mergeBlocks.isMergeableTask(task)) return { action: 'done' };
+  const ctx = contextForTask(task);
+  if (!ctx?.project) return { action: 'done' };
+  const pair = mergeBlocks.ensureForTask(task);
+  const leave = pair.leave;
+  if (!leave) return { action: 'done' };
+  if (!ctx.path || !ctx.workspace || !ctx.mainBranch) {
+    mergeBlocks.updateMergeBlock(leave.id, {
+      status: 'done', error: null,
+      meta: { mergeState: 'skipped', error: '' },
+      log: [{ text: '没有可用的 worktree / 主分支，跳过合回', tone: 'warn' }],
+    });
+    return { action: 'done' };
+  }
+  // 1. checkpoint commit of everything the task changed
+  const title = (task.input || '').split(/\r?\n/)[0].slice(0, 48).trim();
+  const commit = gitOps.commitAll(ctx.path, `YAH: ${title || 'task'} (${task.id})`);
+  if (commit.committed) {
+    mergeBlocks.updateMergeBlock(leave.id, {
+      status: 'queued',
+      meta: { mergeState: 'pending', error: '', committedAt: Date.now() },
+      log: [{ text: `已自动提交 worktree 改动 ${shortOid(commit.hash)}`, tone: 'info' }],
+    });
+  } else if (commit.error) {
+    const message = `自动提交失败：${commit.error}`;
+    mergeBlocks.updateMergeBlock(leave.id, { status: 'error', error: message, meta: { mergeState: 'error', error: message }, log: [{ text: message, tone: 'error' }] });
+    return { action: 'fail', error: message };
+  }
+
+  // 2. verification command in the worktree
+  const command = String(ctx.project.verifyCommand || '').trim();
+  const meta = task.inputMeta || {};
+  const attempts = Number(meta.verifyAttempts) || 0;
+  if (command) {
+    mergeBlocks.updateMergeBlock(leave.id, {
+      status: 'running',
+      meta: { mergeState: 'verifying' },
+      log: [{ text: `开始验证：${command}`, tone: 'info' }],
+    });
+    const result = await runShellCommand(command, ctx.path, { timeoutMs: VERIFY_TIMEOUT_MS, signal });
+    if (signal?.aborted) return { action: 'cancelled' };
+    const output = tailOutput(result.output);
+    if (!result.ok) {
+      const round = attempts + 1;
+      patchTaskMeta(task.id, m => {
+        m.verifyAttempts = round;
+        m.lastVerify = { ok: false, command, exitCode: result.exitCode, at: Date.now(), output };
+      });
+      const summary = `测试未通过 · ${command}（退出码 ${result.exitCode}${result.timedOut ? '，超时' : ''}）`;
+      mergeBlocks.updateMergeBlock(leave.id, {
+        status: 'running',
+        meta: { mergeState: 'fixing', lastVerify: { ok: false, command, exitCode: result.exitCode, output, at: Date.now() } },
+        log: [{ text: summary, tone: 'error' }],
+      });
+      if (round < MAX_FIX_ROUNDS) {
+        const message = fixMessage(command, result, '合回前', round);
+        runtime.process.push({ kind: 'feedback', round: Number(runtime.round) || 0, text: message, at: Date.now() });
+        runtime.working.push({ role: 'user', content: message });
+        return { action: 'retry' };
+      }
+      const error = `验证未通过（已自动尝试修复 ${MAX_FIX_ROUNDS} 轮）`;
+      patchTaskMeta(task.id, m => { m.pipelinePhase = 'verify_failed'; });
+      mergeBlocks.updateMergeBlock(leave.id, {
+        status: 'error',
+        error,
+        meta: { mergeState: 'verify_failed', error, lastVerify: { ok: false, command, exitCode: result.exitCode, output, at: Date.now() } },
+        log: [{ text: `${error}：${command}`, tone: 'error' }],
+      });
+      return { action: 'fail', error };
+    }
+    patchTaskMeta(task.id, m => {
+      m.verifyAttempts = 0;
+      m.lastVerify = { ok: true, command, exitCode: result.exitCode, at: Date.now(), output };
+    });
+    mergeBlocks.updateMergeBlock(leave.id, {
+      status: 'queued',
+      meta: { mergeState: 'pending', lastVerify: { ok: true, command, exitCode: result.exitCode, output, at: Date.now() } },
+      log: [{ text: `测试通过 · ${command}`, tone: 'ok' }],
+    });
+  } else {
+    mergeBlocks.updateMergeBlock(leave.id, {
+      meta: { lastVerify: { ok: true, skipped: true, command: '', at: Date.now() } },
+      log: [{ text: '未配置验证命令，跳过测试', tone: 'info' }],
+    });
+  }
+
+  // 3. anything to merge back?
+  const mainOid = gitOps.revParse(ctx.workspace, `refs/heads/${ctx.mainBranch}`);
+  const tip = gitOps.revParse(ctx.path, 'HEAD');
+  if (!mainOid || !tip) {
+    mergeBlocks.updateMergeBlock(leave.id, { status: 'error', error: '无法读取主分支或 worktree 提交', meta: { mergeState: 'error' }, log: [{ text: '无法读取主分支或 worktree 提交', tone: 'error' }] });
+    return { action: 'fail', error: '无法读取主分支或 worktree 提交' };
+  }
+  const { ahead, behind } = gitOps.aheadBehind(ctx.workspace, mainOid, tip);
+  if (ahead === 0) {
+    mergeBlocks.updateMergeBlock(leave.id, {
+      status: 'done', error: null,
+      meta: { mergeState: 'merged', mainCommit: tip, error: '', noChanges: true, mergedAt: Date.now() },
+      result: '无改动，无需合回',
+      log: [{ text: behind > 0 ? '本节点没有新提交，无需合回主分支' : '已与主分支一致，无需合回', tone: 'ok' }],
+    });
+    patchTaskMeta(task.id, m => { m.pipelinePhase = 'merged'; m.mergedMain = tip; });
+    return { action: 'done' };
+  }
+  const flow = leave.inputMeta?.flow === 'pull-then-push' ? 'pull-then-push' : 'direct';
+  patchTaskMeta(task.id, m => { m.pipelinePhase = flow === 'pull-then-push' ? 'ready' : 'pending-merge'; });
+  return { action: 'merge', flow };
+}
+
+function waitForConfirm(taskId, signal) {
+  return new Promise(resolve => {
+    const list = confirmWaiters.get(taskId) || [];
+    const entry = { resolve: null, signal, onAbort: null };
+    entry.resolve = value => {
+      const idx = list.indexOf(entry);
+      if (idx >= 0) list.splice(idx, 1);
+      if (!list.length) confirmWaiters.delete(taskId);
+      if (signal && entry.onAbort) { try { signal.removeEventListener('abort', entry.onAbort); } catch (_) {} }
+      resolve(value);
+    };
+    if (signal) {
+      entry.onAbort = () => entry.resolve({ confirmed: false, cancelled: true });
+      if (signal.aborted) entry.onAbort();
+      else signal.addEventListener('abort', entry.onAbort, { once: true });
+    }
+    list.push(entry);
+    confirmWaiters.set(taskId, list);
+  });
+}
+
+async function awaitMergeFlow(taskBlockId, { signal } = {}) {
+  const task = store.getBlock(taskBlockId);
+  if (!task) return { status: 'error', error: 'task not found' };
+  const ctx = contextForTask(task);
+  if (!ctx?.path) return { status: 'error', error: 'worktree not found' };
+  const pair = mergeBlocks.ensureForTask(task);
+  const leave = pair.leave;
+  if (!leave) return { status: 'merged' };
+  const flow = leave.inputMeta?.flow === 'pull-then-push' ? 'pull-then-push' : 'direct';
+
+  if (flow === 'pull-then-push' && leave.inputMeta?.mergeState !== 'queued') {
+    mergeBlocks.updateMergeBlock(leave.id, {
+      status: 'queued',
+      meta: { mergeState: 'ready', error: '' },
+      result: '已停在合回前检查点',
+      log: [{ text: '验证通过，已停在检查点；点「合回主分支」后由 MergeManager 并入最新 main、重测并写回主分支', tone: 'info' }],
+    });
+    const confirmed = await waitForConfirm(task.id, signal);
+    if (!confirmed?.confirmed) {
+      patchTaskMeta(task.id, m => { m.pipelinePhase = 'cancelled'; });
+      return { status: 'cancelled' };
+    }
+    mergeBlocks.updateMergeBlock(leave.id, { log: [{ text: '已确认合回，提交到 MergeManager 队列', tone: 'info' }] });
+  }
+
+  const job = mergeManager.enqueueMergeBack({
+    projectId: ctx.project.id,
+    conversationId: task.conversationId,
+    blockId: task.id,
+    mergeBlockId: leave.id,
+    worktreeId: ctx.worktreeId,
+    branch: ctx.branch,
+    options: { flow, ...mergeTargetOptions(task) },
+  });
+  patchTaskMeta(task.id, m => { m.pipelinePhase = 'merging'; m.mergeJobId = job.id; });
+  mergeBlocks.updateMergeBlock(leave.id, {
+    status: 'queued',
+    error: null,
+    meta: { mergeState: 'queued', jobId: job.id, queuedAt: Date.now(), error: '', conflictFiles: [] },
+    log: [{ text: `已进入 MergeManager 队列，等待统一合回 ${ctx.mainBranch}`, tone: 'info' }],
+  });
+
+  const outcome = await mergeManager.waitForJob(job.id, { signal });
+  if (outcome.status === 'merged') {
+    patchTaskMeta(task.id, m => { m.pipelinePhase = 'merged'; m.mergedMain = outcome.mainAfter || ''; m.mergedBranch = ctx.mainBranch || ''; m.mergeJobId = ''; });
+    return { status: 'merged', mainAfter: outcome.mainAfter };
+  }
+  if (outcome.status === 'retry') {
+    patchTaskMeta(task.id, m => { m.pipelinePhase = 'working'; m.mergeJobId = ''; });
+    return { status: 'retry', message: outcome.message };
+  }
+  if (outcome.status === 'cancelled') {
+    patchTaskMeta(task.id, m => { m.pipelinePhase = 'cancelled'; m.mergeJobId = ''; });
+    return { status: 'cancelled' };
+  }
+  patchTaskMeta(task.id, m => { m.pipelinePhase = 'merge_failed'; m.mergeJobId = ''; });
+  return { status: 'error', error: outcome.error || '合回失败' };
+}
+
+// Manual "合回主分支" click for pull-then-push checkpoints, or retry after a
+// cancelled/failed merge. Returns true when an in-memory waiter was resumed;
+// otherwise (e.g. after restart) a fresh merge job is queued and the block is
+// finalized by onJobSettled.
+function confirmExit(taskBlockId) {
+  const task = store.getBlock(taskBlockId);
+  if (!task) throw Object.assign(new Error('task not found'), { status: 404 });
+  const leave = leaveBlockOf(task.id);
+  if (!leave) throw Object.assign(new Error('exit merge block not found'), { status: 404 });
+  const list = confirmWaiters.get(task.id) || [];
+  if (list.length) {
+    for (const entry of [...list]) entry.resolve({ confirmed: true });
+    return { ok: true, resumed: true, block: leave };
+  }
+  if (leave.inputMeta?.mergeState === 'merged') return { ok: true, alreadyMerged: true, block: leave };
+  const ctx = contextForTask(task);
+  if (!ctx?.path) throw Object.assign(new Error('worktree not found'), { status: 404 });
+  const active = mergeManager.activeJobForBlock(task.id);
+  if (active) return { ok: true, alreadyQueued: true, job: active, block: leave };
+  const job = mergeManager.enqueueMergeBack({
+    projectId: ctx.project.id, conversationId: task.conversationId, blockId: task.id, mergeBlockId: leave.id,
+    worktreeId: ctx.worktreeId, branch: ctx.branch, options: { flow: 'direct', ...mergeTargetOptions(task) },
+  });
+  patchTaskMeta(task.id, m => { m.pipelinePhase = 'merging'; m.mergeJobId = job.id; });
+  const updated = mergeBlocks.updateMergeBlock(leave.id, {
+    status: 'queued', error: null,
+    meta: { mergeState: 'queued', jobId: job.id, queuedAt: Date.now(), error: '', conflictFiles: [] },
+    log: [{ text: '已确认合回，提交到 MergeManager 队列', tone: 'info' }],
+  });
+  return { ok: true, queued: true, job, block: updated };
+}
+
+/* ======================= settling jobs after restart ======================= */
+
+function onJobSettled(job, outcome) {
+  const taskId = job?.blockId;
+  if (!taskId) return;
+  const task = store.getBlock(taskId);
+  if (!task || task.kind !== 'task') return;
+  const blockRunner = require('./engine/block-runner');
+  const lifecycle = require('./engine/lifecycle');
+  if (outcome.status === 'merged') {
+    const targetBranch = String(job.options?.targetBranch || '');
+    patchTaskMeta(taskId, m => { m.pipelinePhase = 'merged'; m.mergedMain = outcome.mainAfter || ''; if (targetBranch) m.mergedBranch = targetBranch; m.mergeJobId = ''; });
+    const fresh = store.getBlock(taskId);
+    if (fresh && fresh.status === 'running') {
+      const finalBlock = blockRunner.markBlockTerminal(taskId, 'done', { result: fresh.result, endedAt: Date.now() });
+      lifecycle.notifyTerminal(finalBlock);
+    }
+    return;
+  }
+  if (outcome.status === 'retry') {
+    patchTaskMeta(taskId, m => { m.pipelinePhase = 'working'; m.mergeJobId = ''; });
+    const fresh = store.getBlock(taskId);
+    if (fresh && fresh.status === 'running') lifecycle.continueBlock(taskId, outcome.message).catch(() => {});
+    return;
+  }
+  const status = outcome.status === 'cancelled' ? 'cancelled' : 'error';
+  patchTaskMeta(taskId, m => { m.pipelinePhase = status === 'cancelled' ? 'cancelled' : 'merge_failed'; m.mergeJobId = ''; });
+  const fresh = store.getBlock(taskId);
+  if (fresh && ['running', 'queued'].includes(fresh.status)) {
+    const finalBlock = blockRunner.markBlockTerminal(taskId, status, {
+      error: status === 'cancelled' ? null : (outcome.error || '合回失败'),
+      endedAt: Date.now(),
+    });
+    lifecycle.notifyTerminal(finalBlock);
+  }
+}
+
+function onBlockCancelled(blockId) {
+  const job = mergeManager.activeJobForBlock(blockId);
+  if (job && ['queued', 'running'].includes(job.status)) {
+    try { mergeManager.cancelJob(job.id); } catch (_) {}
+  }
+  const list = confirmWaiters.get(blockId);
+  if (list) for (const entry of [...list]) entry.resolve({ confirmed: false, cancelled: true });
+}
+
+// Pause winds the active run down without treating it as a user cancel:
+// the dispatch batch is kept (children keep running / keep their state) and
+// queued child blocks are not cancelled. A parked pull-then-push checkpoint is
+// released so the node can actually stop; merge jobs are cancelled through
+// their waitForJob abort handler.
+function onBlockPaused(blockId) {
+  const list = confirmWaiters.get(blockId);
+  if (list) for (const entry of [...list]) entry.resolve({ confirmed: false, cancelled: true });
+}
+
+// Reset work-pipeline bookkeeping before a node is restarted from its latest
+// loop conversation: verification gets a fresh repair budget, the task leaves
+// any old verify/merge failure phase, and the exit Merge lip returns to a
+// waiting state (a parent still parked on dispatch keeps its waiting lip).
+function resetForRestart(taskId) {
+  const task = store.getBlock(taskId);
+  if (!task || task.kind !== 'task') return null;
+  if (task.inputMeta?.worktreeAction) return task;
+  const meta = { ...(task.inputMeta || {}) };
+  meta.verifyAttempts = 0;
+  meta.mergeJobId = '';
+  meta.pipelinePhase = 'working';
+  let updated = store.updateBlock(taskId, { inputMeta: meta });
+  const leave = leaveBlockOf(taskId);
+  if (leave) {
+    updated = mergeBlocks.updateMergeBlock(leave.id, {
+      status: 'queued',
+      error: null,
+      meta: { mergeState: 'pending', error: '', conflictFiles: [], jobId: '' },
+      log: [{ text: '节点重启：重新进入工作 / 验证 / 合回流程', tone: 'info' }],
+    });
+  }
+  publishBlock(store.getBlock(taskId));
+  return store.getBlock(taskId);
+}
+
+/* ======================= Merge lip actions ======================= */
+
+function requireMergeBlock(blockId) {
+  const block = store.getBlock(blockId);
+  if (!block || block.kind !== 'merge') throw Object.assign(new Error('merge block not found'), { status: 404 });
+  return block;
+}
+
+function resolveMergeConflict(mergeBlockId, options = {}) {
+  const block = requireMergeBlock(mergeBlockId);
+  const role = block.inputMeta?.mergeRole;
+  if (role === 'enter') return resolveEnterConflict(block);
+  const job = mergeManager.activeJobForMergeBlock(block.id);
+  if (!job || job.status !== 'conflict') throw Object.assign(new Error('当前没有待解决的合并冲突'), { status: 409 });
+  mergeManager.resolveConflict(job.id, options);
+  return store.getBlock(block.id);
+}
+
+function abortMergeConflict(mergeBlockId) {
+  const block = requireMergeBlock(mergeBlockId);
+  const role = block.inputMeta?.mergeRole;
+  if (role === 'enter') return abortEnterConflict(block);
+  const job = mergeManager.activeJobForMergeBlock(block.id);
+  if (!job || job.status !== 'conflict') throw Object.assign(new Error('当前没有待解决的合并冲突'), { status: 409 });
+  mergeManager.abortConflict(job.id);
+  return store.getBlock(block.id);
+}
+
+async function retryMergeBlock(mergeBlockId) {
+  const block = requireMergeBlock(mergeBlockId);
+  const task = store.getBlock(block.inputMeta?.ownerBlockId);
+  if (!task) throw Object.assign(new Error('owner task not found'), { status: 404 });
+  if (block.inputMeta?.mergeRole === 'enter') {
+    return resyncEnter(block);
+  }
+  // exit lip
+  const active = mergeManager.activeJobForMergeBlock(block.id);
+  if (active && ['queued', 'running', 'conflict'].includes(active.status)) {
+    throw Object.assign(new Error(active.status === 'conflict' ? '请先解决合并冲突' : '合回已在队列中'), { status: 409 });
+  }
+  const state = block.inputMeta?.mergeState;
+  if (state === 'merged' || state === 'skipped') return block;
+  // Continue the same task: ask it to fix (if it errored) or re-run verify.
+  const lifecycle = require('./engine/lifecycle');
+  patchTaskMeta(task.id, m => { m.verifyAttempts = 0; m.pipelinePhase = 'working'; });
+  mergeBlocks.updateMergeBlock(block.id, {
+    status: 'queued', error: null,
+    meta: { mergeState: 'pending', error: '', conflictFiles: [] },
+    log: [{ text: state === 'ready' ? '已确认合回' : '用户请求重新验证并合回', tone: 'info' }],
+  });
+  if (task.status === 'error' || task.status === 'cancelled') {
+    const message = '之前合回或验证没有通过。请在当前 worktree 检查并修复问题，完成后系统会重新验证并合回主分支。';
+    lifecycle.continueBlock(task.id, message).catch(() => {});
+  } else if (!lifecycle.isActive?.(task.id)) {
+    // Completed block that never merged (e.g. checkpoint): queue merge directly.
+    if (state === 'ready') return confirmExit(task.id).block || store.getBlock(block.id);
+    const ctx = contextForTask(task);
+    const job = mergeManager.enqueueMergeBack({
+      projectId: ctx.project.id, conversationId: task.conversationId, blockId: task.id, mergeBlockId: block.id,
+      worktreeId: ctx.worktreeId, branch: ctx.branch, options: { flow: 'direct', ...mergeTargetOptions(task) },
+    });
+    patchTaskMeta(task.id, m => { m.pipelinePhase = 'merging'; m.mergeJobId = job.id; });
+  }
+  return store.getBlock(block.id);
+}
+
+function setMergeFlow(mergeBlockId, flow) {
+  const block = requireMergeBlock(mergeBlockId);
+  if (block.inputMeta?.mergeRole !== 'leave') throw Object.assign(new Error('只有离开 Merge 块可以设置合回方式'), { status: 400 });
+  const value = flow === 'pull-then-push' ? 'pull-then-push' : 'direct';
+  const active = mergeManager.activeJobForMergeBlock(block.id);
+  if (active && active.status !== 'conflict') throw Object.assign(new Error('合回正在处理中，无法切换方式'), { status: 409 });
+  return mergeBlocks.updateMergeBlock(block.id, {
+    meta: { flow: value },
+    log: [{ text: value === 'pull-then-push' ? '合回方式设为：先拉后推（停在检查点等待确认）' : '合回方式设为：立即合回', tone: 'info' }],
+  });
+}
+
+/* ======================= conflict resolver Worker block ======================= */
+
+function conflictWorktreePath(mergeBlock) {
+  const role = mergeBlock.inputMeta?.mergeRole;
+  if (role === 'enter') {
+    const task = store.getBlock(mergeBlock.inputMeta?.ownerBlockId);
+    const ctx = task ? contextForTask(task) : null;
+    return ctx?.path || '';
+  }
+  const job = mergeManager.activeJobForMergeBlock(mergeBlock.id);
+  if (!job) return '';
+  const project = store.getProject(job.projectId);
+  if (!project) return '';
+  let targetId = job.worktreeId;
+  if (job.action === 'merge-work') targetId = String(job.options?.targetWorktreeId || job.worktreeId);
+  const wtPath = worktrees.worktreePath(project, store.listProjects(), targetId);
+  return wtPath && fs.existsSync(wtPath) ? wtPath : '';
+}
+
+function conflictFilesFor(mergeBlock, options = {}) {
+  const cwd = conflictWorktreePath(mergeBlock);
+  if (!cwd) return [];
+  if (options.stage) gitOps.stageAll(cwd);
+  return gitOps.unmergedFiles(cwd);
+}
+
+function spawnConflictResolver(mergeBlock, options = {}) {
+  const task = store.getBlock(mergeBlock.inputMeta?.ownerBlockId);
+  if (!task) throw Object.assign(new Error('owner task not found'), { status: 404 });
+  const ctx = contextForTask(task);
+  if (!ctx?.path) throw Object.assign(new Error('worktree not found'), { status: 404 });
+  const files = conflictFilesFor(mergeBlock);
+  const existingId = String(mergeBlock.inputMeta?.resolverBlockId || '');
+  if (existingId) {
+    const existing = store.getBlock(existingId);
+    if (existing && ['queued', 'running', 'waiting'].includes(existing.status)) {
+      return { block: existing, mergeBlock, reused: true };
+    }
+  }
+  const config = agents.resolveAgent('worker');
+  const promptText = [
+    '【解决合并冲突】',
+    `当前 worktree 正在执行 git merge，存在以下冲突，需要你解决：${files.length ? files.map(file => `\n- ${file}`).join('') : '\n- （请用 git status 查看）'}`,
+    '要求：',
+    '1. 只解决冲突、保持双方意图完整，不要做无关改动；',
+    '2. 只能修改当前 worktree 里的文件，不要切换/创建分支，不要执行 git commit / git merge / git merge --abort / git rebase / git reset --hard；',
+    '3. 解决完成后直接给出简短总结，系统会检查冲突文件并自动提交合并。',
+  ].join('\n');
+  const created = store.createBlock({
+    conversationId: task.conversationId,
+    parentBlockId: null,
+    kind: 'task',
+    input: promptText,
+    skills: config.skills,
+    tools: ['shell'],
+    sender: { kind: 'system', name: 'Merge Agent' },
+    inputMeta: {
+      title: '解决合并冲突',
+      agentId: 'worker',
+      agentName: 'Worker',
+      worktreeId: ctx.worktreeId,
+      worktreeBranch: ctx.branch,
+      worktreeAction: 'resolve-conflict',
+      ownerMergeBlockId: mergeBlock.id,
+      ownerTaskId: task.id,
+      system: true,
+    },
+  });
+  mergeBlocks.updateMergeBlock(mergeBlock.id, {
+    meta: { resolverBlockId: created.id },
+    log: [{ text: '已让 Agent 解决冲突（系统子任务）', tone: 'info' }],
+  });
+  emitBlockSafe(created);
+  setImmediate(() => {
+    try { require('./engine/lifecycle').startBlockNow(created.id); } catch (error) { console.error('resolver start failed:', error); }
+  });
+  return { block: created, mergeBlock: store.getBlock(mergeBlock.id), reused: false };
+}
+
+function emitBlockSafe(block) {
+  if (block) events.publish({ type: 'block', block });
+}
+
+function ensureAutoResolver(mergeBlock) {
+  if (!mergeBlock) return;
+  try { spawnConflictResolver(mergeBlock); } catch (error) { console.error('auto conflict resolver failed:', error?.message || error); }
+}
+
+function onResolverFinished(block) {
+  if (!block || block.kind !== 'task' || block.inputMeta?.worktreeAction !== 'resolve-conflict') return false;
+  if (!['done', 'error', 'cancelled'].includes(block.status)) return false;
+  const mergeBlockId = block.inputMeta?.ownerMergeBlockId;
+  const mergeBlock = mergeBlockId ? store.getBlock(mergeBlockId) : null;
+  if (!mergeBlock || mergeBlock.kind !== 'merge') return false;
+  if (block.status !== 'done') {
+    mergeBlocks.updateMergeBlock(mergeBlock.id, {
+      log: [{ text: `解冲突任务未完成（${block.status === 'cancelled' ? '已取消' : '失败'}）：${block.error || ''}`.trim(), tone: 'error' }],
+      meta: { resolverBlockId: '' },
+    });
+    return true;
+  }
+  try {
+    const cwd = conflictWorktreePath(mergeBlock);
+    const resolved = cwd ? gitOps.checkResolvedConflicts(cwd) : { ok: false, unmerged: [] };
+    if (!resolved.ok) throw Object.assign(new Error(`仍有未解决的冲突文件：${resolved.unmerged.join(', ')}`), { status: 409 });
+    resolveMergeConflict(mergeBlock.id, { message: `YAH: 解决合并冲突 (${block.id})` });
+  } catch (error) {
+    mergeBlocks.updateMergeBlock(mergeBlock.id, {
+      log: [{ text: `解冲突后校验失败：${error?.message || error}`, tone: 'error' }],
+    });
+  }
+  return true;
+}
+
+function init() {
+  if (initialized) return;
+  initialized = true;
+  events.subscribe(event => {
+    if (event?.type === 'block' && event.block?.kind === 'task' && event.block?.inputMeta?.worktreeAction === 'resolve-conflict') {
+      onResolverFinished(event.block);
+    }
+  });
+}
+
+module.exports = {
+  init,
+  MAX_FIX_ROUNDS,
+  prepareEntry,
+  afterWork,
+  awaitMergeFlow,
+  confirmExit,
+  onJobSettled,
+  onBlockCancelled,
+  onBlockPaused,
+  resetForRestart,
+  resolveMergeConflict,
+  abortMergeConflict,
+  retryMergeBlock,
+  setMergeFlow,
+  spawnConflictResolver,
+  conflictFilesFor,
+  contextForTask,
+  publishBlock,
+};

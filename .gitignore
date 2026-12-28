@@ -2,3 +2,13 @@ node_modules/
 dist/
 *.log
 .DS_Store
+*.tmp
+.yah/
+
+# YAH runtime data: database, provider configs, per-project memory, agent folder
+data/
+data/memory/
+data/agent/
+# per-Agent git worktrees created under YAH/repo/<project>/<6-char-id>
+repo/
+

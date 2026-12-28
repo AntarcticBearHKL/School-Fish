@@ -1,0 +1,916 @@
+'use strict';
+
+(function () {
+  const YAH = (window.YAH = window.YAH || {});
+  const S = YAH.state.state;
+  const api = YAH.api;
+  const dom = YAH.dom;
+
+  const overlay = document.getElementById('modal-overlay');
+  const toastStack = document.getElementById('toast-stack');
+  const spaceOverlay = document.getElementById('space-overlay');
+  const spaceInput = document.getElementById('space-input');
+  const spaceProject = document.getElementById('space-project');
+  const spaceMode = document.getElementById('space-mode');
+  const spaceError = document.getElementById('space-error');
+
+  let eventSource = null;
+  let spaceSubmitting = false;
+  let spaceProjectId = null;
+  let spaceParentId = null;
+  let spaceSavedView = null;
+  let optimisticSeq = 0;
+  let pendingItems = [];
+  let pendingRefreshTimer = 0;
+
+  function createOptimisticBlock(conv, parentBlockId, text) {
+    optimisticSeq += 1;
+    const id = `optimistic_${Date.now().toString(36)}_${optimisticSeq}`;
+    const seq = Math.max(
+      0,
+      ...(conv.blocks || []).map(block => Number(block.seq) || 0),
+      ...(conv.mergeBlocks || []).map(block => Number(block.seq) || 0),
+    ) + 1;
+    return {
+      id,
+      conversationId: conv.id,
+      parentBlockId: parentBlockId || null,
+      kind: 'task',
+      seq,
+      input: text,
+      result: '',
+      status: 'loading',
+      skills: [],
+      tools: [],
+      sender: { kind: 'user', name: '用户' },
+      inputMeta: { optimistic: true, title: YAH.nodeCard.firstLine(text, 32) || '处理中' },
+    };
+  }
+  function removeOptimisticBlock(id) {
+    if (!id) return;
+    for (const conv of [S.conversation, YAH.state.state.conversation]) {
+      if (!conv || !Array.isArray(conv.blocks)) continue;
+      const index = conv.blocks.findIndex(block => block.id === id);
+      if (index >= 0) conv.blocks.splice(index, 1);
+    }
+  }
+
+  function toast(message, tone = 'error') {
+    const el = document.createElement('div');
+    el.className = `toast ${tone}`;
+    el.textContent = String(message || '');
+    toastStack.appendChild(el);
+    setTimeout(() => { el.remove(); }, 4500);
+  }
+
+  /* ---------- waiting-human notification badge ---------- */
+  function renderPendingBadge() {
+    const btn = document.getElementById('win-notify');
+    const countEl = document.getElementById('win-notify-count');
+    if (!btn || !countEl) return;
+    const count = pendingItems.length;
+    countEl.hidden = count === 0;
+    countEl.textContent = count > 99 ? '99+' : String(count);
+    btn.classList.toggle('has-pending', count > 0);
+    const label = count > 0 ? `${count} 项等待人工处理` : '没有等待人工处理的内容';
+    btn.title = count > 0 ? `${label} · 点击前往处理` : label;
+    btn.setAttribute('aria-label', label);
+  }
+
+  async function refreshPending() {
+    try {
+      const res = await api.getPending();
+      pendingItems = Array.isArray(res?.items) ? res.items : [];
+      renderPendingBadge();
+    } catch (_) { /* keep last known badge */ }
+  }
+
+  function schedulePendingRefresh() {
+    if (pendingRefreshTimer) return;
+    pendingRefreshTimer = setTimeout(() => {
+      pendingRefreshTimer = 0;
+      refreshPending();
+    }, 160);
+  }
+
+  async function goToPendingItem() {
+    if (!pendingItems.length) { refreshPending(); return; }
+    if (spaceOverlay.classList.contains('open')) closeSpace();
+    const target = pendingItems[0];
+    if (target.projectId) S.activeProjectId = target.projectId;
+    if (target.conversationId && S.conversation?.id !== target.conversationId) {
+      await selectConversation(target.conversationId);
+    }
+    if (S.conversation?.id === target.conversationId && YAH.state.anyBlockById(target.blockId)) {
+      YAH.state.setSelection([target.blockId], target.blockId);
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+    }
+    refreshPending();
+  }
+
+  function saveActive() {
+    try {
+      if (S.activeConversationId) localStorage.setItem('yah.activeConversation', S.activeConversationId);
+      else localStorage.removeItem('yah.activeConversation');
+      if (S.activeProjectId) localStorage.setItem('yah.activeProject', S.activeProjectId);
+      else localStorage.removeItem('yah.activeProject');
+    } catch (_) {}
+  }
+
+  /* ---------- project / requirement helpers ---------- */
+  const STATUS_RANK = { doing: 0, review: 1, inbox: 2, done: 3 };
+
+  function findRootInProjects(conversationId) {
+    for (const project of S.projects || []) {
+      const root = (project.roots || []).find(item => item.id === conversationId);
+      if (root) return { project, root };
+    }
+    return null;
+  }
+
+  function pickPreferredRoot(project) {
+    const roots = Array.isArray(project?.roots) ? project.roots.slice() : [];
+    if (!roots.length) return null;
+    roots.sort((a, b) => {
+      const ra = STATUS_RANK[a.requirementStatus] ?? 9;
+      const rb = STATUS_RANK[b.requirementStatus] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+    });
+    return roots[0];
+  }
+
+  function currentProjectId() {
+    return S.activeProjectId || S.conversation?.projectId || S.projects?.[0]?.id || null;
+  }
+
+  async function refreshProjects() {
+    try {
+      const res = await api.listProjects();
+      S.projects = res.projects || [];
+      const matched = S.activeConversationId ? findRootInProjects(S.activeConversationId) : null;
+      if (S.activeConversationId && !matched) {
+        S.activeConversationId = null;
+        S.conversation = null;
+        YAH.state.setConversation(null);
+        YAH.canvas.resetView();
+      } else if (matched && S.conversation) {
+        S.conversation.title = matched.root.title;
+        S.conversation.status = matched.root.requirementStatus || S.conversation.status;
+        S.conversation.requirementInput = matched.root.requirementInput || S.conversation.requirementInput;
+      }
+      if (!S.activeProjectId || !S.projects.some(project => project.id === S.activeProjectId)) {
+        S.activeProjectId = matched?.project?.id || S.projects[0]?.id || null;
+      }
+      saveActive();
+      YAH.sidebar.render();
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+    } catch (error) { toast(error.message); }
+  }
+
+  /* ---------- conversation selection ---------- */
+  async function selectConversation(conversationId) {
+    if (!conversationId) return;
+    if (spaceOverlay.classList.contains('open')) closeSpace();
+    try {
+      const res = await api.getConversation(conversationId);
+      const conv = res.conversation;
+      S.activeConversationId = conversationId;
+      S.activeProjectId = conv.projectId;
+      saveActive();
+      YAH.state.setConversation(conv);
+      YAH.sidebar.render();
+      YAH.canvas.resetView();
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+    } catch (error) {
+      toast(error.message || '加载对话失败');
+    }
+  }
+
+  function replaceConversation(conversation) {
+    if (!conversation) return;
+    YAH.state.setConversation(conversation);
+    YAH.sidebar.render();
+    YAH.canvas.render();
+    YAH.questionDrawer.render();
+  }
+
+  /* ---------- detached windows ---------- */
+  function openCompactWindow(blockId) {
+    if (!blockId) return;
+    const conv = S.conversation;
+    const payload = { blockId, conversationId: conv?.id || '', projectId: conv?.projectId || S.activeProjectId || '' };
+    if (window.yah?.openCompactWindow) {
+      window.yah.openCompactWindow(payload).catch(() => {});
+      return;
+    }
+    const q = `blockId=${encodeURIComponent(blockId)}&conversationId=${encodeURIComponent(payload.conversationId)}&projectId=${encodeURIComponent(payload.projectId)}`;
+    window.open(`/compact.html?${q}`, '_blank', 'popup=yes,width=1080,height=720');
+  }
+
+  function openBlockWindow(blockId) {
+    if (!blockId) return;
+    const block = YAH.state.anyBlockById(blockId);
+    const conv = S.conversation;
+    if (!block || !conv) return;
+    if (block.kind === 'compact') { openCompactWindow(blockId); return; }
+    const payload = {
+      blockId,
+      conversationId: conv.id,
+      projectId: conv.projectId || S.activeProjectId || '',
+      // First-paint snapshot: the detail window renders immediately and only
+      // refreshes calls/conversation from the API in the background.
+      seed: {
+        block,
+        conversation: { id: conv.id, projectId: conv.projectId || null, title: conv.title || '', status: conv.status || '', skillVersions: conv.skillVersions || {} },
+      },
+    };
+    if (window.yah?.openBlockWindow) {
+      window.yah.openBlockWindow(payload).catch(() => {});
+      return;
+    }
+    const q = `window=block&blockId=${encodeURIComponent(payload.blockId)}&conversationId=${encodeURIComponent(payload.conversationId)}&projectId=${encodeURIComponent(payload.projectId)}`;
+    window.open(`/window.html?${q}`, '_blank', 'popup=yes,width=940,height=660');
+  }
+
+  async function openWorktreeFolder(blockId) {
+    if (!blockId) return;
+    if (window.yah?.openWorktreeFolder) {
+      const res = await window.yah.openWorktreeFolder({ blockId }).catch(error => ({ ok: false, error: error?.message || String(error) }));
+      if (res && res.ok === false) toast(res.error || '打开 worktree 文件夹失败');
+      return;
+    }
+    try {
+      const res = await api.getBlockWorktree(blockId);
+      if (res?.path) toast(res.path, 'success');
+    } catch (error) {
+      toast(error.message || '打开 worktree 文件夹失败');
+    }
+  }
+
+  function openReportWindow(blockId) {
+    if (!blockId) return;
+    const block = YAH.state.blockById(blockId);
+    const payload = { blockId, seed: block ? { block } : null };
+    if (window.yah?.openReportWindow) {
+      window.yah.openReportWindow(payload).catch(() => {});
+      return;
+    }
+    window.open(`/window.html?window=report&blockId=${encodeURIComponent(blockId)}`, '_blank', 'popup=yes,width=860,height=720');
+  }
+
+  function openMemoryWindow(projectId) {
+    const pid = projectId || S.conversation?.projectId || currentProjectId();
+    if (!pid) return;
+    if (window.yah?.openMemoryWindow) {
+      window.yah.openMemoryWindow({ projectId: pid }).catch(() => {});
+      return;
+    }
+    window.open(`/window.html?window=memory&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=860,height=620');
+  }
+
+  function openLongMemoryWindow(projectId) {
+    const pid = projectId || currentProjectId();
+    if (!pid) return;
+    if (window.yah?.openLongMemoryWindow) {
+      window.yah.openLongMemoryWindow({ projectId: pid }).catch(() => {});
+      return;
+    }
+    window.open(`/window.html?window=long-memory&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=860,height=620');
+  }
+
+  function openEnvWindow(projectId) {
+    const pid = projectId || S.conversation?.projectId || currentProjectId();
+    if (!pid) return;
+    if (window.yah?.openEnvWindow) {
+      window.yah.openEnvWindow({ projectId: pid }).catch(() => {});
+      return;
+    }
+    window.open(`/window.html?window=env&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=620,height=360');
+  }
+
+  function agentWindowTarget(agentId, agentName) {
+    const fallback = S.agents?.[0] || {};
+    const id = String(agentId || fallback.id || 'worker').trim();
+    const name = String(agentName || fallback.name || id).trim();
+    return { id, name };
+  }
+
+  function openAgentConfigWindow(agentId = 'worker', agentName = '') {
+    const target = agentWindowTarget(agentId, agentName);
+    if (window.yah?.openAgentConfigWindow) {
+      window.yah.openAgentConfigWindow({ agentId: target.id }).catch(() => {});
+      return;
+    }
+    window.open(`/window.html?window=agent-config&agentId=${encodeURIComponent(target.id)}`, '_blank', 'popup=yes,width=1180,height=700');
+  }
+
+  function openMergeManagerWindow(projectId) {
+    const pid = String(projectId || '').trim();
+    if (!pid) return;
+    if (window.yah?.openMergeManagerWindow) {
+      window.yah.openMergeManagerWindow({ projectId: pid }).catch(() => {});
+      return;
+    }
+    window.open(`/merge-manager.html?projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=1240,height=790');
+  }
+
+  function openAuxWindow(kind) {
+    const method = { tools: 'openToolsWindow', provider: 'openProviderWindow', settings: 'openSettingsWindow' }[kind];
+    if (method && window.yah?.[method]) {
+      window.yah[method]().catch(() => {});
+      return;
+    }
+    if (kind === 'provider') {
+      window.open('/provider', '_blank', 'popup=yes,width=1156,height=916');
+      return;
+    }
+    const size = { tools: 'width=920,height=750', settings: 'width=720,height=680' }[kind] || '';
+    window.open(`/window.html?window=${kind}`, '_blank', `popup=yes,${size}`);
+  }
+
+  /* ---------- manual tasks + Space dock: chain task after selected node ---------- */
+  async function createTask(projectId, agentId = 'worker', agentName = '') {
+    const pid = projectId || currentProjectId();
+    if (!pid) { toast('请先创建或选择一个项目'); return; }
+    if (spaceOverlay.classList.contains('open')) closeSpace();
+    try {
+      const res = await api.createTask(pid, agentId ? { agentId } : {});
+      S.projects = res.projects || S.projects;
+      S.activeProjectId = res.conversation.projectId;
+      S.activeConversationId = res.conversation.id;
+      YAH.state.setConversation(res.conversation);
+      const agentBlock = res.agentBlock || (res.conversation.blocks || []).find(block => block.kind === 'agent');
+      if (agentBlock?.id) YAH.state.setSelection([agentBlock.id], agentBlock.id);
+      else YAH.state.setSelection([], null);
+      saveActive();
+      YAH.sidebar.render();
+      YAH.canvas.resetView();
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+      if (agentName) toast(`${agentName} 已创建新会话`, 'success');
+    } catch (error) {
+      toast(error.message || '创建任务失败');
+    }
+  }
+
+  // Dropping an Agent onto the canvas adds a new Agent node to the current
+  // conversation (current canvas). Only when no conversation exists does it
+  // start a fresh Agent-rooted conversation.
+  async function addAgentToCanvas(agentId, agentName) {
+    const conv = S.conversation;
+    if (!conv) {
+      await createTask(currentProjectId(), agentId, agentName);
+      return;
+    }
+    if (spaceOverlay.classList.contains('open')) closeSpace();
+    try {
+      const res = await api.createAgentNode(conv.id, { agentId });
+      S.projects = res.projects || S.projects;
+      YAH.state.setConversation(res.conversation);
+      if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
+      saveActive();
+      YAH.sidebar.render();
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+      if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true }));
+      toast(`${agentName || 'Agent'} 节点已添加到当前画布`, 'success');
+    } catch (error) {
+      toast(error.message || '添加 Agent 节点失败');
+    }
+  }
+
+  function autoGrowSpace() {
+    spaceInput.style.height = 'auto';
+    spaceInput.style.height = `${Math.min(spaceInput.scrollHeight, 170)}px`;
+  }
+
+  function conversationAgentBlock() {
+    return (S.conversation?.blocks || []).find(block => block.kind === 'agent') || null;
+  }
+
+  // From a selected node, walk down its main continuation chain (the first
+  // child at each step) to the terminal node, so Space appends after the chain
+  // tail instead of branching from the middle of an existing chain.
+  function lastChainNode(start) {
+    const blocks = S.conversation?.blocks || [];
+    let current = start;
+    const seen = new Set();
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      const children = blocks
+        .filter(block => block
+          && block.parentBlockId === current.id
+          && block.kind !== 'merge'
+          && block.kind !== 'background'
+          && !block.inputMeta?.threadGroupId
+          && block.inputMeta?.optimistic !== true)
+        .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+      if (!children.length) break;
+      current = children[0];
+    }
+    return current || start;
+  }
+
+  function selectedSpaceParent() {
+    const state = YAH.state.state;
+    const ids = Array.isArray(state.selectedBlockIds) ? state.selectedBlockIds : [];
+    const id = state.selectedBlockId || ids[ids.length - 1] || null;
+    const selected = id ? YAH.state.anyBlockById(id) : null;
+      if (selected) {
+      let base = selected;
+      // Background process nodes are not chain nodes: continue from their
+      // creator's main chain instead.
+      if (base.kind === 'background') {
+        const creator = base.parentBlockId ? YAH.state.blockById(base.parentBlockId) : null;
+        if (creator) base = creator;
+      }
+      // Selecting an entry/exit Merge lip continues from its owner task.
+      if (base.kind === 'merge') {
+        const owner = base.inputMeta?.ownerBlockId ? YAH.state.anyBlockById(base.inputMeta.ownerBlockId) : null;
+        if (owner) base = owner;
+      }
+      // Continuing from a parallel group node chains after its auto-created
+      // result-processing node when that node already exists.
+      if (base.kind === 'group') {
+        const nextId = base.inputMeta?.group?.nextBlockId
+          || (S.conversation?.blocks || []).find(block => block && block.inputMeta?.groupResultOf === base.id)?.id;
+        const next = nextId ? YAH.state.blockById(nextId) : null;
+        if (next) base = next;
+      }
+      return lastChainNode(base);
+    }
+    // Nothing selected: new requirements branch directly from the Agent root.
+    return conversationAgentBlock();
+  }
+
+  function openSpace() {
+    if (!S.conversation) { toast('请先新建或选择一个任务'); return; }
+    const projectId = S.conversation.projectId || currentProjectId();
+    const project = (S.projects || []).find(item => item.id === projectId);
+    const parent = selectedSpaceParent();
+    const chainAfter = parent && parent.kind !== 'agent';
+    spaceProjectId = projectId || null;
+    spaceParentId = parent?.id || null;
+    spaceSavedView = YAH.canvas.getView();
+    spaceProject.textContent = project?.name || 'Dev';
+    if (spaceMode) spaceMode.textContent = chainAfter ? '链式任务' : '新需求';
+    spaceInput.placeholder = chainAfter ? '输入要接在该节点后的新任务…' : '输入新需求…';
+    spaceError.textContent = '';
+    spaceOverlay.classList.add('open');
+    spaceOverlay.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('space-open');
+    if (parent?.id) YAH.canvas.focusBlock(parent.id, { scale: 1.15 });
+    autoGrowSpace();
+    requestAnimationFrame(() => spaceInput.focus());
+  }
+
+  function closeSpace() {
+    spaceOverlay.classList.remove('open');
+    spaceOverlay.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('space-open');
+    spaceError.textContent = '';
+    spaceParentId = null;
+    spaceInput.value = '';
+    autoGrowSpace();
+    if (spaceSavedView) {
+      const saved = spaceSavedView;
+      spaceSavedView = null;
+      YAH.canvas.restoreView(saved);
+    }
+  }
+
+  async function submitSpace() {
+    if (spaceSubmitting) return;
+    const text = String(spaceInput.value || '').trim();
+    if (!text) { spaceInput.focus(); return; }
+    const activeConv = S.conversation;
+    if (!activeConv) { spaceError.textContent = '请先新建或选择一个任务'; return; }
+    const projectId = activeConv.projectId || spaceProjectId || currentProjectId();
+    const parentId = spaceParentId;
+    const parentBlock = parentId ? YAH.state.blockById(parentId) : null;
+    const firstRequirement = !(activeConv.blocks || []).some(block => block.kind === 'task');
+    const agentRoot = (activeConv.blocks || []).find(block => block.kind === 'agent') || null;
+    const optimistic = createOptimisticBlock(activeConv, parentId || agentRoot?.id || null, text);
+    spaceSubmitting = true;
+    spaceError.textContent = '';
+    // Instant feedback: close the input dock and show a skeleton node right away,
+    // then replace it with the real block once the server responds.
+    spaceInput.value = '';
+    autoGrowSpace();
+    closeSpace();
+    YAH.state.upsertBlock(optimistic);
+    if (firstRequirement) YAH.canvas.resetView();
+    YAH.canvas.render();
+    try {
+      let res;
+      if (parentId) {
+        res = await api.createChildBlock(activeConv.id, { parentBlockId: parentId, input: text });
+      } else {
+        res = await api.createRequirement(projectId, activeConv.id, text);
+      }
+      removeOptimisticBlock(optimistic.id);
+      S.projects = res.projects || S.projects;
+      const conv = res.conversation;
+      S.activeConversationId = conv.id;
+      S.activeProjectId = conv.projectId;
+      YAH.state.setConversation(conv);
+      if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
+      saveActive();
+      if (firstRequirement) YAH.canvas.resetView();
+      YAH.sidebar.render();
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+      if (res.block?.id) {
+        requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: firstRequirement || parentBlock?.kind === 'agent' }));
+      }
+    } catch (error) {
+      removeOptimisticBlock(optimistic.id);
+      YAH.canvas.render();
+      spaceInput.value = text;
+      autoGrowSpace();
+      openSpace();
+      spaceError.textContent = error.message || '提交失败';
+    } finally {
+      spaceSubmitting = false;
+      if (spaceOverlay.classList.contains('open')) spaceInput.focus();
+    }
+  }
+
+  /* ---------- selection ---------- */
+  function selectBlock(id, { additive = false } = {}) {
+    if (!YAH.state.anyBlockById(id)) return;
+    if (additive) {
+      const current = Array.isArray(S.selectedBlockIds) ? S.selectedBlockIds.slice() : [];
+      const wasSelected = current.includes(id);
+      const next = wasSelected ? current.filter(item => item !== id) : [...current, id];
+      const primary = wasSelected ? (next[next.length - 1] || null) : id;
+      YAH.state.setSelection(next, primary);
+      YAH.canvas.render();
+      return;
+    }
+    YAH.state.setSelection([id], id);
+    YAH.canvas.render();
+  }
+
+  function clearSelection() {
+    YAH.state.setSelection([], null);
+    YAH.canvas.render();
+  }
+
+  async function resolveBlock(blockId, payload) {
+    try {
+      await api.resolveBlock(blockId, payload);
+      if (S.conversation) {
+        const res = await api.getConversation(S.conversation.id);
+        if (S.conversation && res.conversation.id === S.conversation.id) replaceConversation(res.conversation);
+      }
+    } catch (error) {
+      toast(error.message || '提交失败');
+      throw error;
+    }
+  }
+
+  async function applyBlockDeletion(result) {
+    if (!result) return;
+    const conversationId = result.conversationId;
+    if (!S.conversation || conversationId !== S.conversation.id) {
+      if (Array.isArray(result.projects)) {
+        S.projects = result.projects;
+        YAH.state.replaceProjectList(S.projects);
+        YAH.sidebar.render();
+      }
+      return;
+    }
+    if (Array.isArray(result.projects)) {
+      S.projects = result.projects;
+      YAH.state.replaceProjectList(S.projects);
+    }
+    let conversation = result.conversation;
+    if (!conversation) {
+      try {
+        conversation = (await api.getConversation(conversationId)).conversation;
+      } catch (_) { return; }
+    }
+    replaceConversation(conversation);
+  }
+
+  async function deleteNode(blockId) {
+    if (!blockId) return;
+    const target = YAH.state.blockById(blockId);
+    if (!target) return;
+    try {
+      const res = await api.deleteBlock(blockId);
+      await applyBlockDeletion(res);
+      const count = Array.isArray(res.blockIds) ? res.blockIds.length : 1;
+      toast(`已删除 ${count} 个节点`, 'success');
+    } catch (error) {
+      toast(error.message || '删除失败');
+    }
+  }
+
+  async function stopBackgroundBlock(blockId) {
+    if (!blockId) return;
+    try {
+      const res = await api.stopBackgroundBlock(blockId);
+      await applyBlockDeletion(res);
+    } catch (error) {
+      toast(error.message || '中止后台任务失败');
+    }
+  }
+
+  async function controlBlock(blockId, action) {
+    if (!blockId || !action) return;
+    try {
+      if (action === 'pause') await api.pauseBlock(blockId);
+      else if (action === 'restart') await api.restartBlock(blockId);
+    } catch (error) {
+      const label = action === 'pause' ? '暂停失败' : '重启失败';
+      toast(error.message || label);
+    }
+  }
+
+  function openNodeContextMenu(nodeId, x, y) {
+    const block = YAH.state.blockById(nodeId);
+    if (!block || block.kind === 'agent') return;
+    YAH.contextmenu.open([
+      {
+        label: '删除',
+        icon: dom.ICONS.trash,
+        danger: true,
+        action: () => deleteNode(nodeId),
+      },
+    ], x, y);
+  }
+
+  /* ---------- events ---------- */
+  function startEvents() {
+    if (eventSource) eventSource.close();
+    eventSource = api.subscribeEvents(event => {
+      if (event.type === 'block') {
+        const changed = event.block;
+        if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
+          schedulePendingRefresh();
+        }
+      } else if (event.type === 'blocks.deleted' || event.type === 'blocks.cancelled' || event.type === 'projects') {
+        schedulePendingRefresh();
+      }
+      if (event.type === 'projects') {
+        const hadConversation = !!S.conversation;
+        YAH.state.replaceProjectList(event.projects || []);
+        const matched = S.activeConversationId ? findRootInProjects(S.activeConversationId) : null;
+        if (matched && S.conversation) {
+          S.conversation.title = matched.root.title;
+          S.conversation.status = matched.root.requirementStatus || S.conversation.status;
+          S.conversation.requirementInput = matched.root.requirementInput || S.conversation.requirementInput;
+        }
+        if (hadConversation && !S.conversation) YAH.canvas.resetView();
+        YAH.sidebar.render();
+        YAH.canvas.render();
+        YAH.questionDrawer.render();
+      } else if (event.type === 'block') {
+        const block = event.block;
+        if (!block || !S.conversation || block.conversationId !== S.conversation.id) return;
+        // Drop the matching skeleton placeholder as soon as the real block
+        // arrives over SSE (may beat the POST response).
+        const temp = (S.conversation.blocks || []).find(item => item.inputMeta?.optimistic
+          && item.parentBlockId === block.parentBlockId
+          && String(item.input || '') === String(block.input || ''));
+        if (temp) removeOptimisticBlock(temp.id);
+        const existed = !!YAH.state.blockById(block.id);
+        YAH.state.upsertBlock(block);
+        if (!existed && block.kind !== 'merge') {
+          api.getConversation(S.conversation.id).then(res => {
+            if (S.conversation && res.conversation.id === S.conversation.id) replaceConversation(res.conversation);
+          }).catch(() => {});
+        }
+        YAH.canvas.render();
+        YAH.questionDrawer.render();
+      } else if (event.type === 'merge-queue') {
+        refreshProjects();
+      } else if (event.type === 'blocks.cancelled') {
+        if (!S.conversation) return;
+        let changed = false;
+        for (const id of event.blockIds || []) {
+          const block = YAH.state.blockById(id);
+          if (block) { block.status = 'cancelled'; changed = true; }
+        }
+        if (changed) YAH.canvas.render();
+      } else if (event.type === 'blocks.deleted') {
+        if (!S.conversation || event.conversationId !== S.conversation.id) return;
+        if (!(event.blockIds || []).some(id => YAH.state.blockById(id))) return;
+        applyBlockDeletion(event).catch(() => {});
+      } else if (event.type === 'blocks.archived') {
+        if (!S.conversation || event.conversationId !== S.conversation.id) return;
+        api.getConversation(S.conversation.id).then(res => {
+          if (S.conversation && res.conversation.id === S.conversation.id) replaceConversation(res.conversation);
+        }).catch(() => {});
+      }
+    });
+  }
+
+  /* ---------- modal callbacks ---------- */
+  YAH.modals.configure({
+    onProjectCreated: async project => {
+      try {
+        const res = await api.listProjects();
+        S.projects = res.projects || [];
+        S.activeProjectId = project.id;
+        S.activeConversationId = null;
+        S.conversation = null;
+        YAH.state.setConversation(null);
+        saveActive();
+        YAH.sidebar.render();
+        YAH.canvas.resetView();
+        YAH.canvas.render();
+        toast(`项目「${project.name}」已创建`, 'success');
+      } catch (error) { toast(error.message); }
+    },
+    onConversationRenamed: async conversation => {
+      if (S.conversation && S.conversation.id === conversation.id) S.conversation.title = conversation.title;
+      await refreshProjects();
+      toast('对话已重命名', 'success');
+    },
+    onConversationDeleted: async conversationId => {
+      const wasActive = S.activeConversationId === conversationId;
+      if (wasActive) {
+        S.activeConversationId = null;
+        S.conversation = null;
+        YAH.state.setConversation(null);
+      }
+      await refreshProjects();
+      if (wasActive) {
+        const project = (S.projects || []).find(item => item.id === S.activeProjectId);
+        const pick = pickPreferredRoot(project);
+        if (pick) await selectConversation(pick.id);
+        else {
+          YAH.sidebar.render();
+          YAH.canvas.resetView();
+          YAH.canvas.render();
+        }
+      }
+      toast('对话已删除', 'success');
+    },
+    onProjectRenamed: async project => {
+      await refreshProjects();
+      toast(`项目已重命名为「${project.name}」`, 'success');
+    },
+    onProjectDeleted: async projectId => {
+      const activeDeleted = S.activeProjectId === projectId;
+      if (S.conversation && S.conversation.projectId === projectId) {
+        S.activeConversationId = null;
+        S.conversation = null;
+        YAH.state.setConversation(null);
+      }
+      await refreshProjects();
+      if (activeDeleted) {
+        S.activeProjectId = (S.projects || [])[0]?.id || null;
+        saveActive();
+        const project = (S.projects || []).find(item => item.id === S.activeProjectId);
+        const pick = pickPreferredRoot(project);
+        if (pick) await selectConversation(pick.id);
+        else {
+          YAH.sidebar.render();
+          YAH.canvas.resetView();
+          YAH.canvas.render();
+        }
+      }
+      toast('项目已删除', 'success');
+    },
+  });
+
+  /* ---------- configure modules ---------- */
+  YAH.sidebar.configure({
+    onSelectConversation: id => selectConversation(id),
+    onNewProject: () => YAH.modals.openNewProject(),
+    onNewTask: projectId => createTask(projectId),
+    onEnv: projectId => openEnvWindow(projectId),
+    onTaskMemory: projectId => openMemoryWindow(projectId),
+    onLongMemory: projectId => openLongMemoryWindow(projectId),
+    onConversationContextMenu: (conversationId, x, y) => {
+      YAH.contextmenu.open([
+        { label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameConversation(conversationId) },
+        { label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteConversation(conversationId) },
+      ], x, y);
+    },
+    onProjectContextMenu: (projectId, x, y) => {
+      YAH.contextmenu.open([
+        { label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameProject(projectId) },
+        { label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteProject(projectId) },
+      ], x, y);
+    },
+    onMergeManager: projectId => openMergeManagerWindow(projectId),
+    onOpenAgentConfig: () => openAgentConfigWindow('worker'),
+    onOpenTools: () => openAuxWindow('tools'),
+    onOpenProvider: () => openAuxWindow('provider'),
+    onOpenSettings: () => openAuxWindow('settings'),
+  });
+  YAH.canvas.configure({
+    onSelect: (id, opts) => selectBlock(id, opts),
+    onContextMenu: (id, x, y) => openNodeContextMenu(id, x, y),
+    onOpen: id => openBlockWindow(id),
+    onOpenReport: id => openReportWindow(id),
+    onOpenWorktree: id => openWorktreeFolder(id),
+    onBlockControl: (id, action) => controlBlock(id, action),
+    onStopBackground: id => stopBackgroundBlock(id),
+    onClearSelection: () => clearSelection(),
+    onDropAgent: (agentId, agentName) => addAgentToCanvas(agentId, agentName),
+  });
+  YAH.questionDrawer.configure({
+    onResolve: (blockId, payload) => resolveBlock(blockId, payload),
+  });
+
+  spaceInput.addEventListener('input', () => {
+    autoGrowSpace();
+    if (spaceError.textContent) spaceError.textContent = '';
+  });
+  spaceOverlay.addEventListener('click', ev => {
+    if (!spaceOverlay.classList.contains('open')) return;
+    if (ev.target.closest?.('.space-dock')) return;
+    closeSpace();
+  });
+  spaceInput.addEventListener('keydown', ev => {
+    if (ev.isComposing) return;
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeSpace(); return; }
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitSpace(); }
+  });
+
+  /* ---------- window controls / keyboard ---------- */
+  document.addEventListener('contextmenu', ev => ev.preventDefault());
+  window.addEventListener('contextmenu', ev => ev.preventDefault());
+  function bindWindowControls() {
+    if (window.yah || new URLSearchParams(location.search).get('shell') === 'electron') {
+      document.body.classList.add('electron');
+    }
+    document.getElementById('win-min').addEventListener('click', () => window.yah?.minimize?.());
+    document.getElementById('win-max').addEventListener('click', () => window.yah?.maximize?.());
+    document.getElementById('win-close').addEventListener('click', () => window.yah?.close?.());
+    document.getElementById('win-notify')?.addEventListener('click', () => { goToPendingItem(); });
+  }
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') {
+      if (spaceOverlay.classList.contains('open')) { ev.preventDefault(); closeSpace(); }
+      return;
+    }
+    if (ev.code !== 'Space' || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (spaceOverlay.classList.contains('open') || overlay.classList.contains('open')) return;
+    if (document.body.classList.contains('context-menu-open')) return;
+    const target = ev.target;
+    const tag = target && target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
+    ev.preventDefault();
+    openSpace();
+  });
+
+  /* ---------- boot ---------- */
+  async function boot() {
+    bindWindowControls();
+    refreshPending();
+    setInterval(refreshPending, 8000);
+    try {
+      const bootData = await api.bootstrap();
+      S.projects = bootData.projects || [];
+      S.agents = bootData.agents || [];
+      S.skills = bootData.skills || [];
+      S.tools = bootData.tools || [];
+      S.provider = bootData.provider || null;
+      S.settings = bootData.settings || null;
+      startEvents();
+      let savedConversation = null;
+      let savedProject = null;
+      try {
+        savedConversation = localStorage.getItem('yah.activeConversation');
+        savedProject = localStorage.getItem('yah.activeProject');
+      } catch (_) {}
+      const saved = savedConversation ? findRootInProjects(savedConversation) : null;
+      if (saved) {
+        await selectConversation(savedConversation);
+        return;
+      }
+      let project = savedProject ? S.projects.find(item => item.id === savedProject) : null;
+      if (!project || !(project.roots || []).length) {
+        project = S.projects.find(item => (item.roots || []).length) || project || S.projects[0] || null;
+      }
+      S.activeProjectId = project?.id || null;
+      if (project) {
+        const pick = pickPreferredRoot(project);
+        if (pick) {
+          await selectConversation(pick.id);
+          return;
+        }
+      }
+      YAH.sidebar.render();
+      YAH.canvas.resetView();
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+    } catch (error) {
+      console.error(error);
+      toast(error.message || '启动失败');
+    }
+  }
+
+  boot();
+})();

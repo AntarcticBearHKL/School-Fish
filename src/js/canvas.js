@@ -1,0 +1,1023 @@
+'use strict';
+
+(function () {
+  const YAH = (window.YAH = window.YAH || {});
+
+  const canvasWrap = document.getElementById('canvas-wrap');
+  const viewport = document.getElementById('viewport');
+  const world = document.getElementById('world');
+  const edgesEl = document.getElementById('edges');
+  const nodesEl = document.getElementById('nodes');
+  const marqueeBoxEl = document.getElementById('marquee-box');
+  const floatingToolbarEl = document.createElement('div');
+  floatingToolbarEl.className = 'floating-toolbar';
+  floatingToolbarEl.setAttribute('role', 'toolbar');
+  floatingToolbarEl.setAttribute('aria-label', '节点工具条');
+  let floatingToolbarSig = '';
+  const backgroundDockEl = document.createElement('div');
+  backgroundDockEl.className = 'background-dock';
+  backgroundDockEl.setAttribute('role', 'region');
+  backgroundDockEl.setAttribute('aria-label', '后台服务');
+  let backgroundDockSig = '';
+  let backgroundDockCollapsed = false;
+  let backgroundDockItems = [];
+  let backgroundDockSelected = new Set();
+  let backgroundDrag = null;
+  let auxSelectedId = '';
+  if (canvasWrap) {
+    canvasWrap.appendChild(floatingToolbarEl);
+    canvasWrap.appendChild(backgroundDockEl);
+  }
+
+  const NODE_W = YAH.layout.NODE_W;
+  const BG_CARD_HEIGHT = 180;
+  const BG_STACK_STEP = 58;
+  const BG_CHEVRON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>';
+  const BG_CHEVRON_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l6 6 6-6"/></svg>';
+  const MIN_SCALE = 0.12;
+  const MAX_SCALE = 2.5;
+
+  let callbacks = { onSelect: () => {}, onOpen: () => {}, onOpenReport: () => {}, onOpenWorktree: () => {}, onBlockControl: () => {}, onStopBackground: () => {}, onContextMenu: () => {}, onMarqueeSelect: () => {}, onClearSelection: () => {}, onDropAgent: () => {} };
+  let layoutData = null;
+  let nodeEls = new Map();
+  let unitEls = new Map();
+  let nodeDrag = null;
+  let suppressClickUntil = 0;
+  let edgeDrawFrame = 0;
+  let lastConversationId = '';
+  const stackOpenIds = new Set();
+  // Vertical offset between sheets in a stack: each covered sheet shows its
+  // full status strip and title, so every node peeks out clearly.
+  const STACK_REST_STEP = 64;
+  let view = { x: 0, y: 0, scale: 1 };
+  let userMovedView = false;
+  let drag = null;
+  let marquee = null;
+  const flashIds = new Set();
+
+  function configure(next) { callbacks = { ...callbacks, ...(next || {}) }; }
+
+  /* ---------------- node card ---------------- */
+  function roleOf(block, allBlocks) { return YAH.nodeCard.roleOf(block, allBlocks); }
+
+  // Each node is patched region by region (status / toolbar / title / body /
+  // foot). Only the region whose markup actually changed is replaced, so the
+  // toolbar DOM stays stable and clickable while the model is streaming text.
+  const NODE_PART_KEYS = ['status', 'toolbar', 'title', 'body', 'merge', 'foot'];
+  function elementFromHtml(html) {
+    const template = document.createElement('template');
+    template.innerHTML = String(html || '').trim();
+    return template.content.firstElementChild || null;
+  }
+  function applyNodeParts(el, parts) {
+    if (!el._partEls) el._partEls = {};
+    for (let i = 0; i < NODE_PART_KEYS.length; i += 1) {
+      const key = NODE_PART_KEYS[i];
+      const html = parts?.[key] || '';
+      const entry = el._partEls[key] || { sig: null, el: null };
+      if (entry.sig === html) continue;
+      if (!html) {
+        if (entry.el) entry.el.remove();
+        el._partEls[key] = { sig: html, el: null };
+        continue;
+      }
+      const nextEl = elementFromHtml(html);
+      if (!nextEl) continue;
+      if (entry.el && entry.el.parentNode === el) entry.el.replaceWith(nextEl);
+      else {
+        const nextKeyEl = NODE_PART_KEYS.slice(i + 1).map(k => el._partEls[k]?.el).find(node => node && node.parentNode === el);
+        if (nextKeyEl) el.insertBefore(nextEl, nextKeyEl);
+        else el.appendChild(nextEl);
+      }
+      el._partEls[key] = { sig: html, el: nextEl };
+    }
+  }
+
+  /* ---------------- selection / chain ---------------- */
+  function selectedIds() {
+    const state = YAH.state.state;
+    if (Array.isArray(state.selectedBlockIds) && state.selectedBlockIds.length) return state.selectedBlockIds;
+    return state.selectedBlockId ? [state.selectedBlockId] : [];
+  }
+  function computeChainIds() {
+    const state = YAH.state.state;
+    const blocks = state.conversation?.blocks || [];
+    const byId = new Map(blocks.map(block => [block.id, block]));
+    const mergeById = new Map((state.conversation?.mergeBlocks || []).map(block => [block.id, block]));
+    const ids = new Set();
+    for (const selected of selectedIds()) {
+      // Selecting an entry/exit Merge lip highlights its owner task chain.
+      const merge = mergeById.get(selected);
+      const startId = merge ? String(merge.inputMeta?.ownerBlockId || '') : selected;
+      const startBlock = byId.get(startId);
+      // Background process nodes are not ordinary chain nodes: selecting one
+      // does not highlight the parent chain.
+      if (!startBlock || startBlock.kind === 'background') continue;
+      // Only the chain up to the selected node itself: every ancestor from
+      // the root down to the selected node. Descendants below it stay normal.
+      let current = startBlock;
+      const seen = new Set();
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id);
+        ids.add(current.id);
+        current = current.parentBlockId ? byId.get(current.parentBlockId) : null;
+      }
+    }
+    return ids;
+  }
+
+  /* ---------------- edges / geometry ---------------- */
+  function elementWorldBox(el) {
+    if (!el) return null;
+    const vr = viewport.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const scale = view.scale || 1;
+    if (!r.width || !r.height) return null;
+    const x = (r.left - vr.left - view.x) / scale;
+    const y = (r.top - vr.top - view.y) / scale;
+    const w = r.width / scale;
+    const h = r.height / scale;
+    return { x, y, w, h, cx: x + w / 2, bottom: y + h };
+  }
+  function nodeBox(id) {
+    return elementWorldBox(nodeEls.get(id));
+  }
+  function unitBox(unitId) {
+    const pos = layoutData?.positions.get(unitId);
+    if (!pos) return null;
+    return { x: pos.x, y: pos.y, w: pos.width, h: pos.height, cx: pos.cx, bottom: pos.y + pos.height };
+  }
+  function getBounds() {
+    if (!layoutData?.positions?.size) return { minX: 0, minY: 0, maxX: 1, maxY: 1 };
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const pos of layoutData.positions.values()) {
+      minX = Math.min(minX, pos.x);
+      minY = Math.min(minY, pos.y);
+      maxX = Math.max(maxX, pos.x + pos.width);
+      maxY = Math.max(maxY, pos.y + pos.height);
+    }
+    return { minX, minY, maxX, maxY };
+  }
+  function roundedPath(points, radius = 8) {
+    if (!points.length) return '';
+    let d = `M ${points[0].x} ${points[0].y}`;
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const prev = points[i - 1], cur = points[i], next = points[i + 1];
+      const v1x = prev.x - cur.x, v1y = prev.y - cur.y;
+      const v2x = next.x - cur.x, v2y = next.y - cur.y;
+      const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
+      const r = Math.min(radius, l1 / 2, l2 / 2);
+      const ax = cur.x + (v1x / l1) * r, ay = cur.y + (v1y / l1) * r;
+      const bx = cur.x + (v2x / l2) * r, by = cur.y + (v2y / l2) * r;
+      d += ` L ${ax} ${ay} Q ${cur.x} ${cur.y} ${bx} ${by}`;
+    }
+    const last = points[points.length - 1];
+    d += ` L ${last.x} ${last.y}`;
+    return d;
+  }
+  function scheduleDrawEdges() {
+    if (edgeDrawFrame) return;
+    edgeDrawFrame = requestAnimationFrame(() => {
+      edgeDrawFrame = 0;
+      drawEdges();
+    });
+  }
+  function blockBox(blockId) {
+    return nodeBox(blockId) || unitBox(blockId);
+  }
+  function edgePoints(edge) {
+    const a = blockBox(edge.fromBlockId);
+    const b = blockBox(edge.toBlockId);
+    if (!a || !b) return null;
+    if (edge.type === 'branch') {
+      const busY = b.y - (layoutData.gap || YAH.layout.EDGE_GAP) / 2;
+      return [
+        { x: a.cx, y: a.bottom + 1 }, { x: a.cx, y: busY },
+        { x: b.cx, y: busY }, { x: b.cx, y: b.y - 3 },
+      ];
+    }
+    if (Math.abs(a.cx - b.cx) < 1) return [{ x: a.cx, y: a.bottom + 1 }, { x: a.cx, y: b.y - 3 }];
+    const midY = (a.bottom + b.y) / 2;
+    return [
+      { x: a.cx, y: a.bottom + 1 }, { x: a.cx, y: midY },
+      { x: b.cx, y: midY }, { x: b.cx, y: b.y - 3 },
+    ];
+  }
+  function drawEdges() {
+    if (!layoutData) { edgesEl.innerHTML = ''; return; }
+    const chainIds = computeChainIds();
+    const order = { branch: 0, main: 1 };
+    const blocks = YAH.state.state.conversation?.blocks || [];
+    const byId = new Map(blocks.map(block => [block.id, block]));
+    const edges = (layoutData.edges || []).slice();
+    // While a node is temporarily pulled out, draw its own parent/child
+    // connectors even if they are internal to a collapsed stack.
+    const draggingId = nodeDrag?.moved ? nodeDrag.blockId : '';
+    if (draggingId && byId.has(draggingId)) {
+      const block = byId.get(draggingId);
+      const existing = new Set(edges.map(edge => `${edge.fromBlockId}->${edge.toBlockId}`));
+      const addEdge = (fromId, toId) => {
+        const key = `${fromId}->${toId}`;
+        if (!byId.has(fromId) || !byId.has(toId) || existing.has(key)) return;
+        existing.add(key);
+        edges.push({ fromBlockId: fromId, toBlockId: toId, type: 'main', temp: true });
+      };
+      if (block.parentBlockId) addEdge(block.parentBlockId, draggingId);
+      for (const child of blocks) {
+        if (child.parentBlockId === draggingId) addEdge(draggingId, child.id);
+      }
+    }
+    const colors = YAH.worktreeColors ? YAH.worktreeColors.assign(blocks) : new Map();
+    const isChainEdge = edge => chainIds.has(edge.fromBlockId) && chainIds.has(edge.toBlockId);
+    const inactive = edges.filter(edge => !isChainEdge(edge)).slice().sort((a, b) => (order[a.type] ?? 3) - (order[b.type] ?? 3));
+    const active = edges.filter(isChainEdge);
+    const renderEdge = (edge, isActive) => {
+      const points = edgePoints(edge);
+      if (!points) return '';
+      const d = roundedPath(points, edge.type === 'main' ? 0 : 8);
+      const color = YAH.worktreeColors ? YAH.worktreeColors.edgeColor({ from: edge.fromBlockId, to: edge.toBlockId }, byId, colors) : '';
+      const style = color ? ` style="--edge-color:${color}"` : '';
+      return `<path class="edge-path ${edge.type || 'main'}${isActive ? ' active' : ''}" d="${d}"${style} />`;
+    };
+    edgesEl.innerHTML = inactive.map(edge => renderEdge(edge, false)).join('') + active.map(edge => renderEdge(edge, true)).join('');
+  }
+
+  /* ---------------- temporary node drag (springs back on release) ---------------- */
+  function beginNodeDrag(blockId, shell, ev) {
+    if (ev.button !== 0) return;
+    if (nodeDrag) endNodeDrag();
+    nodeDrag = {
+      blockId,
+      shell,
+      pointerId: ev.pointerId,
+      sx: ev.clientX,
+      sy: ev.clientY,
+      moved: false,
+    };
+  }
+  function moveNodeDrag(ev) {
+    if (!nodeDrag || ev.pointerId !== nodeDrag.pointerId) return;
+    const dxClient = ev.clientX - nodeDrag.sx;
+    const dyClient = ev.clientY - nodeDrag.sy;
+    if (!nodeDrag.moved) {
+      if (Math.hypot(dxClient, dyClient) < 4) return;
+      nodeDrag.moved = true;
+      nodeDrag.shell.classList.add('node-dragging');
+      document.body.classList.add('node-dragging-active');
+    }
+    ev.preventDefault();
+    const scale = view.scale || 1;
+    nodeDrag.shell.style.transform = `translate(${dxClient / scale}px, ${dyClient / scale}px)`;
+    scheduleDrawEdges();
+  }
+  function endNodeDrag() {
+    if (!nodeDrag) return;
+    const drag = nodeDrag;
+    nodeDrag = null;
+    if (!drag.moved) return;
+    // Spring straight back to the layout position; connectors snap with it.
+    drag.shell.style.transform = '';
+    drag.shell.classList.remove('node-dragging');
+    document.body.classList.remove('node-dragging-active');
+    suppressClickUntil = performance.now() + 140;
+    drawEdges();
+  }
+  window.addEventListener('pointermove', moveNodeDrag, { passive: false });
+  window.addEventListener('pointerup', endNodeDrag);
+  window.addEventListener('pointercancel', endNodeDrag);
+  window.addEventListener('blur', endNodeDrag);
+
+  /* ---------------- view transform / pan / zoom ---------------- */
+  function applyTransform() {
+    const tx = Math.round(view.x);
+    const ty = Math.round(view.y);
+    world.style.transform = `translate(${tx}px, ${ty}px) scale(${view.scale})`;
+    // Move the dot-grid backdrop with the panned view while keeping its 22px
+    // spacing fixed. The dots are painted on .canvas-wrap (not .canvas-viewport).
+    canvasWrap.style.backgroundPosition = `${tx}px ${ty}px`;
+  }
+  function fitView() {
+    if (!layoutData) return;
+    const W = viewport.clientWidth;
+    const H = viewport.clientHeight;
+    if (!W || !H) return;
+    const bounds = getBounds();
+    const bw = Math.max(1, bounds.maxX - bounds.minX);
+    const bh = Math.max(1, bounds.maxY - bounds.minY);
+    const leftPad = 26;
+    const rightPad = 26;
+    const topPad = 24;
+    const bottomPad = 24;
+    const availW = Math.max(80, W - leftPad - rightPad);
+    const availH = Math.max(80, H - topPad - bottomPad);
+    const scale = Math.max(MIN_SCALE, Math.min(1.15, availW / bw, availH / bh));
+    view.scale = scale;
+    view.x = leftPad + (availW - bw * scale) / 2 - bounds.minX * scale;
+    view.y = topPad + (availH - bh * scale) / 2 - bounds.minY * scale;
+    applyTransform();
+  }
+  function refit() {
+    if (!layoutData) return;
+    drawEdges();
+    fitView();
+  }
+  function resetView() {
+    userMovedView = false;
+  }
+  function getView() {
+    return { x: view.x, y: view.y, scale: view.scale };
+  }
+  function restoreView(snapshot) {
+    if (!snapshot) return false;
+    view = {
+      x: Number(snapshot.x) || 0,
+      y: Number(snapshot.y) || 0,
+      scale: Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number(snapshot.scale) || 1)),
+    };
+    userMovedView = true;
+    applyTransform();
+    return true;
+  }
+  function focusBlock(blockId, options = {}) {
+    const box = nodeBox(blockId);
+    const W = viewport.clientWidth;
+    const H = viewport.clientHeight;
+    if (!box || !W || !H) return false;
+    const requested = Number(options.scale);
+    const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, requested > 0 ? requested : Math.max(view.scale, 1.15)));
+    view.scale = scale;
+    view.x = Math.round(W / 2 - (box.x + box.w / 2) * scale);
+    view.y = Math.round(H / 2 - (box.y + box.h / 2) * scale);
+    userMovedView = true;
+    applyTransform();
+    return true;
+  }
+  function revealBox(box) {
+    if (!box) return;
+    const W = viewport.clientWidth;
+    const H = viewport.clientHeight;
+    const leftPad = 26;
+    const availW = Math.max(80, W - leftPad - 26);
+    const availH = Math.max(80, H - 24 - 24);
+    const cx = leftPad + availW / 2;
+    const cy = 24 + availH / 2;
+    const sx = (box.x + box.w / 2) * view.scale + view.x;
+    const sy = (box.y + box.h / 2) * view.scale + view.y;
+    if (sx < leftPad + 24 || sx > W - 24 || sy < 48 || sy > H - 24) {
+      view.x += cx - sx;
+      view.y += cy - sy;
+      userMovedView = true;
+      applyTransform();
+    }
+  }
+  function highlightBlock(blockId, { scroll = true } = {}) {
+    if (!blockId) return false;
+    const el = nodeEls.get(blockId);
+    const box = nodeBox(blockId);
+    if (!el || !box) return false;
+    if (scroll) revealBox(box);
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    flashIds.add(blockId);
+    el.classList.add('flash');
+    setTimeout(() => {
+      flashIds.delete(blockId);
+      const current = nodeEls.get(blockId);
+      if (current) current.classList.remove('flash');
+    }, 1400);
+    return true;
+  }
+
+  /* ---------------- status pill (removed by design) ---------------- */
+  function renderStatusPill() {}
+
+  /* ---------------- render tree ---------------- */
+  function mergePairFor(block) {
+    if (!block || block.kind !== 'task' || block.inputMeta?.worktreeAction) return { enter: null, leave: null };
+    if (typeof YAH.state.mergeBlocksForOwner !== 'function') return { enter: null, leave: null };
+    return YAH.state.mergeBlocksForOwner(block.id);
+  }
+
+  // Clicking a sheet inside a collapsed serial stack keeps that node fully
+  // open (it does not stack back when the pointer leaves). Only the clicked
+  // sheet stays expanded in its stack; other sheets may return to the pile.
+  function openStackSheet(shell, blockId) {
+    const wrapper = shell?.closest?.('.chain-stack');
+    if (!wrapper) return;
+    const unitId = wrapper.dataset.unitId;
+    const unit = layoutData?.units?.find(item => item.id === unitId);
+    if (unit) {
+      for (const id of unit.blockIds) {
+        if (id !== blockId) stackOpenIds.delete(id);
+      }
+    }
+    stackOpenIds.add(blockId);
+  }
+  // Outside-click closing of a parallel folder returns its sheet to the pile
+  // (unless another reason — e.g. selection — still keeps that sheet open).
+  function releaseStackSheet(blockId) {
+    if (blockId) stackOpenIds.delete(blockId);
+  }
+  function selectMergeBlock(blockId) {
+    if (!blockId) return;
+    clearAuxSelection();
+    callbacks.onSelect(blockId, { additive: false });
+  }
+  function openReportFor(blockId) {
+    if (!blockId) return false;
+    const blocks = YAH.state.state.conversation?.blocks || [];
+    const block = blocks.find(item => item.id === blockId);
+    if (!block || block.kind !== 'task' || !String(block.result || '').trim()) return false;
+    callbacks.onOpenReport(blockId);
+    return true;
+  }
+  function clearAuxSelection() {
+    auxSelectedId = '';
+  }
+  // Thread cards live inside a group's inner grid and select their own card
+  // locally; mirror that selection into the fixed bottom toolbar.
+  function setThreadSelection(blockId) {
+    auxSelectedId = blockId || '';
+    updateFloatingToolbar();
+  }
+  function floatingNodeToolbar(block) {
+    if (!block) return '';
+    if (block.kind === 'merge') return YAH.mergeBlocksUi?.toolbarHtml ? YAH.mergeBlocksUi.toolbarHtml(block) : '';
+    if (!YAH.nodeCard?.toolbarHtml) return '';
+    return YAH.nodeCard.toolbarHtml(block) || '';
+  }
+  // One stable toolbar docked at the bottom center of the canvas: it never
+  // moves with nodes or stacks; its content follows the selected node / merge
+  // segment / inner thread card and is patched only when that markup changes.
+  function updateFloatingToolbar() {
+    const conv = YAH.state.state.conversation;
+    const blocks = conv?.blocks || [];
+    const mergeBlocks = conv?.mergeBlocks || [];
+    let target = null;
+    if (auxSelectedId) {
+      const block = blocks.find(item => item.id === auxSelectedId);
+      if (block) target = block;
+    }
+    if (!target) {
+      const ids = selectedIds();
+      const id = YAH.state.state.selectedBlockId || ids[ids.length - 1] || '';
+      if (id) target = blocks.find(item => item.id === id) || mergeBlocks.find(item => item.id === id) || null;
+    }
+    const html = target ? floatingNodeToolbar(target) : '';
+    if (!target || !html) {
+      if (floatingToolbarSig) {
+        floatingToolbarSig = '';
+        floatingToolbarEl.innerHTML = '';
+      }
+      floatingToolbarEl.classList.remove('active');
+      delete floatingToolbarEl.dataset.blockId;
+      return;
+    }
+    floatingToolbarEl.dataset.blockId = target.id;
+    const sig = `${target.id}|${html}`;
+    if (sig !== floatingToolbarSig) {
+      floatingToolbarSig = sig;
+      floatingToolbarEl.innerHTML = html;
+    }
+    floatingToolbarEl.classList.add('active');
+  }
+  floatingToolbarEl.addEventListener('pointerdown', ev => ev.stopPropagation());
+  floatingToolbarEl.addEventListener('mousedown', ev => ev.stopPropagation());
+  floatingToolbarEl.addEventListener('wheel', ev => ev.stopPropagation(), { passive: true });
+  floatingToolbarEl.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const btn = ev.target.closest?.('[data-block-control],[data-open-worktree],[data-open-report],[data-open-block],[data-expand-group],[data-stop-background]');
+    if (!btn) return;
+    ev.preventDefault();
+    const ownerId = floatingToolbarEl.dataset.blockId || '';
+    if (btn.dataset.stopBackground) callbacks.onStopBackground?.(btn.dataset.stopBackground);
+    else if (btn.dataset.expandGroup) YAH.groupUi?.toggle(btn.dataset.expandGroup);
+    else if (btn.dataset.blockControl) callbacks.onBlockControl(ownerId, btn.dataset.blockControl);
+    else if (btn.dataset.openWorktree) callbacks.onOpenWorktree(btn.dataset.openWorktree || ownerId);
+    else if (btn.dataset.openReport) callbacks.onOpenReport(btn.dataset.openReport || ownerId);
+    else if (btn.dataset.openBlock) callbacks.onOpen(btn.dataset.openBlock || ownerId);
+  });
+
+  // Fixed bottom-left dock: running background services stack like a deck of
+  // cards over the canvas (no edges, no pan/zoom movement). Only the selected
+  // card's stop action appears in the shared floating toolbar.
+  function renderBackgroundDock(list, selected) {
+    const items = (Array.isArray(list) ? list.slice() : []).sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    backgroundDockItems = items;
+    backgroundDockSelected = selected || new Set();
+    const sig = [
+      backgroundDockCollapsed ? 'c' : 'e',
+      ...items.map(block => [
+        block.id,
+        block.status,
+        block.inputMeta?.background?.note,
+        block.inputMeta?.background?.command,
+        block.inputMeta?.background?.cwd,
+        block.inputMeta?.background?.pid,
+        block.inputMeta?.background?.port,
+        block.inputMeta?.worktreeBranch,
+        selected?.has(block.id) ? 1 : 0,
+      ].join('~')),
+    ].join('|');
+    if (sig === backgroundDockSig) return;
+    backgroundDockSig = sig;
+    if (!items.length) {
+      backgroundDockEl.classList.remove('active', 'collapsed');
+      backgroundDockEl.innerHTML = '';
+      return;
+    }
+    const { esc } = YAH.dom;
+    const stackHeight = BG_CARD_HEIGHT + (items.length - 1) * BG_STACK_STEP;
+    const cards = backgroundDockCollapsed ? '' : items.map((block, index) => {
+      const isSelected = !!selected?.has(block.id);
+      return `<div class="background-card${isSelected ? ' selected' : ''}" data-background-id="${esc(block.id)}" style="top:${index * BG_STACK_STEP}px;--bg-z:${index + 1}" role="button" tabindex="0" aria-label="${esc(block.inputMeta?.background?.note || '后台服务')}">${YAH.nodeCard.backgroundCard(block)}</div>`;
+    }).join('');
+    const toggleTitle = backgroundDockCollapsed ? '展开后台服务' : '折叠后台服务';
+    const toggleIcon = backgroundDockCollapsed ? BG_CHEVRON_DOWN : BG_CHEVRON_UP;
+    backgroundDockEl.innerHTML = `<button class="background-dock-head" type="button" data-background-toggle aria-expanded="${backgroundDockCollapsed ? 'false' : 'true'}" title="${toggleTitle}" aria-label="${toggleTitle}"><span class="background-dock-title">后台服务</span><span class="background-dock-count">${items.length}</span>${toggleIcon}</button>${backgroundDockCollapsed ? '' : `<div class="background-stack" style="height:${stackHeight}px">${cards}</div>`}`;
+    backgroundDockEl.classList.toggle('collapsed', backgroundDockCollapsed);
+    backgroundDockEl.classList.add('active');
+  }
+
+  function beginBackgroundDrag(card, ev) {
+    if (ev.button !== 0) return;
+    if (backgroundDrag) endBackgroundDrag();
+    backgroundDrag = {
+      card,
+      pointerId: ev.pointerId,
+      sx: ev.clientX,
+      sy: ev.clientY,
+      moved: false,
+    };
+  }
+  function moveBackgroundDrag(ev) {
+    if (!backgroundDrag || ev.pointerId !== backgroundDrag.pointerId) return;
+    const dx = ev.clientX - backgroundDrag.sx;
+    const dy = ev.clientY - backgroundDrag.sy;
+    if (!backgroundDrag.moved) {
+      if (Math.hypot(dx, dy) < 4) return;
+      backgroundDrag.moved = true;
+      backgroundDrag.card.classList.add('background-card-dragging');
+      document.body.classList.add('background-dragging-active');
+    }
+    ev.preventDefault();
+    backgroundDrag.card.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+  function endBackgroundDrag() {
+    if (!backgroundDrag) return;
+    const drag = backgroundDrag;
+    backgroundDrag = null;
+    if (!drag.moved) return;
+    // Spring straight back into the dock stack.
+    drag.card.style.transform = '';
+    drag.card.classList.remove('background-card-dragging');
+    document.body.classList.remove('background-dragging-active');
+    suppressClickUntil = performance.now() + 140;
+  }
+  window.addEventListener('pointermove', moveBackgroundDrag, { passive: false });
+  window.addEventListener('pointerup', endBackgroundDrag);
+  window.addEventListener('pointercancel', endBackgroundDrag);
+  window.addEventListener('blur', endBackgroundDrag);
+
+  backgroundDockEl.addEventListener('pointerdown', ev => {
+    ev.stopPropagation();
+    if (ev.button !== 0) return;
+    const card = ev.target.closest?.('.background-card[data-background-id]');
+    if (!card) return;
+    beginBackgroundDrag(card, ev);
+  });
+  backgroundDockEl.addEventListener('mousedown', ev => ev.stopPropagation());
+  backgroundDockEl.addEventListener('wheel', ev => ev.stopPropagation(), { passive: true });
+  backgroundDockEl.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const toggle = ev.target.closest?.('[data-background-toggle]');
+    if (toggle) {
+      ev.preventDefault();
+      const selectedBg = backgroundDockItems.some(block => backgroundDockSelected?.has(block.id));
+      backgroundDockCollapsed = !backgroundDockCollapsed;
+      if (backgroundDockCollapsed && selectedBg) callbacks.onClearSelection?.();
+      renderBackgroundDock(backgroundDockItems, backgroundDockSelected);
+      return;
+    }
+    if (performance.now() < suppressClickUntil) { ev.preventDefault(); return; }
+    const card = ev.target.closest?.('[data-background-id]');
+    if (!card) return;
+    ev.preventDefault();
+    clearAuxSelection();
+    callbacks.onSelect(card.dataset.backgroundId, { additive: false });
+  });
+  backgroundDockEl.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    const card = ev.target.closest?.('[data-background-id]');
+    if (!card) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    clearAuxSelection();
+    callbacks.onSelect(card.dataset.backgroundId, { additive: false });
+  });
+
+  function createShell(blockId) {
+    const el = document.createElement('div');
+    el.className = 'node-shell';
+    el.dataset.id = blockId;
+    el.style.width = `${NODE_W}px`;
+    el.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0) return;
+      ev.stopPropagation();
+      beginNodeDrag(blockId, el, ev);
+    });
+    el.addEventListener('click', ev => {
+      if (performance.now() < suppressClickUntil) { ev.preventDefault(); return; }
+      ev.stopPropagation();
+      const controlBtn = ev.target.closest?.('[data-block-control]');
+      if (controlBtn && el.contains(controlBtn)) {
+        ev.preventDefault();
+        const threadEl = controlBtn.closest?.('.group-thread[data-thread-id]');
+        const action = controlBtn.dataset.blockControl || '';
+        callbacks.onBlockControl(threadEl?.dataset.threadId || blockId, action);
+        return;
+      }
+      const groupToggle = ev.target.closest?.('[data-group-toggle]');
+      if (groupToggle && el.contains(groupToggle)) {
+        ev.preventDefault();
+        clearAuxSelection();
+        YAH.groupUi?.toggle(blockId);
+        callbacks.onSelect(blockId, { additive: false });
+        return;
+      }
+      const worktreeBtn = ev.target.closest?.('[data-open-worktree]');
+      if (worktreeBtn && el.contains(worktreeBtn)) {
+        ev.preventDefault();
+        callbacks.onOpenWorktree(worktreeBtn.dataset.openWorktree || blockId);
+        return;
+      }
+      const reportBtn = ev.target.closest?.('[data-open-report]');
+      if (reportBtn && el.contains(reportBtn)) {
+        ev.preventDefault();
+        callbacks.onOpenReport(reportBtn.dataset.openReport || blockId);
+        return;
+      }
+      const openBtn = ev.target.closest?.('[data-open-block]');
+      if (openBtn && el.contains(openBtn)) {
+        ev.preventDefault();
+        callbacks.onOpen(openBtn.dataset.openBlock || blockId);
+        return;
+      }
+      const lip = ev.target.closest?.('.merge-lip[data-merge-block]');
+      if (lip && el.contains(lip)) {
+        ev.preventDefault();
+        clearAuxSelection();
+        if (el.closest?.('.chain-stack')) openStackSheet(el, blockId);
+        callbacks.onSelect(lip.dataset.mergeBlock, { additive: ev.ctrlKey || ev.metaKey || ev.shiftKey });
+        return;
+      }
+      clearAuxSelection();
+      if (el.closest?.('.chain-stack')) openStackSheet(el, blockId);
+      callbacks.onSelect(blockId, { additive: ev.ctrlKey || ev.metaKey || ev.shiftKey });
+    });
+    el.addEventListener('dblclick', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const block = (YAH.state.state.conversation?.blocks || []).find(item => item.id === blockId);
+      if (!block) return;
+      if (block.kind === 'group') {
+        clearAuxSelection();
+        callbacks.onSelect(blockId, { additive: false });
+        YAH.groupUi?.open?.(blockId);
+        return;
+      }
+      openReportFor(blockId);
+    });
+    el.addEventListener('contextmenu', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      callbacks.onContextMenu?.(blockId, ev.clientX, ev.clientY);
+    });
+    return el;
+  }
+
+  function render(options = {}) {
+    const preserveView = options?.preserveView === true;
+    const state = YAH.state.state;
+    const conv = state.conversation;
+    const allBlocks = conv?.blocks || [];
+    // Parallel thread blocks live inside their group node's expanded grid.
+    const isThread = block => !!(YAH.groupUi && YAH.groupUi.isThreadBlock(block));
+    // Running background services live in a fixed bottom-left floating dock,
+    // never in the canvas tree, chain stacks, selection chain, or edge layer.
+    const backgroundBlocks = allBlocks.filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running');
+    const blocks = allBlocks.filter(block => !isThread(block) && block.kind !== 'background');
+    const mergeBlocks = conv?.mergeBlocks || [];
+    const convChanged = (conv?.id || '') !== lastConversationId;
+    if (convChanged) {
+      lastConversationId = conv?.id || '';
+      userMovedView = false;
+      auxSelectedId = '';
+    }
+    if (!blocks.length) {
+      layoutData = null;
+      nodeEls.clear();
+      unitEls.clear();
+      nodesEl.innerHTML = '';
+      edgesEl.innerHTML = '';
+      renderBackgroundDock(backgroundBlocks, new Set(selectedIds()));
+      return;
+    }
+    const selected = new Set(selectedIds());
+    renderBackgroundDock(backgroundBlocks, selected);
+    const chainIds = computeChainIds();
+    const model = YAH.layout.buildUnits(blocks);
+    const { units, unitByBlock, byId } = model;
+
+    // Phase 1: ensure shell/card DOM, containers and all card regions.
+    const seenBlocks = new Set();
+    for (const block of blocks) {
+      seenBlocks.add(block.id);
+      const unit = unitByBlock.get(block.id);
+      const inStack = unit?.type === 'stack';
+      let el = nodeEls.get(block.id);
+      if (!el) {
+        el = createShell(block.id);
+        nodeEls.set(block.id, el);
+      }
+      if (inStack) {
+        let wrapper = unitEls.get(unit.id);
+        if (!wrapper) {
+          wrapper = document.createElement('div');
+          wrapper.className = 'chain-stack';
+          wrapper.dataset.unitId = unit.id;
+          nodesEl.appendChild(wrapper);
+          unitEls.set(unit.id, wrapper);
+        }
+        if (el.parentNode !== wrapper) wrapper.appendChild(el);
+        el.classList.add('chain-sheet');
+      } else {
+        if (el.parentNode !== nodesEl) nodesEl.appendChild(el);
+        el.classList.remove('chain-sheet');
+        el.style.removeProperty('--stack-y');
+        el.style.transform = '';
+        el.style.zIndex = '';
+      }
+      if (!el._card) {
+        const card = document.createElement('div');
+        card.className = 'node';
+        el.appendChild(card);
+        el._card = card;
+      }
+      const card = el._card;
+
+      const role = roleOf(block, blocks);
+      const isSelected = selected.has(block.id);
+      const inChain = chainIds.has(block.id);
+      const paused = block.status !== 'done' && !!block.inputMeta?.pausedAt;
+      const optimistic = block.inputMeta?.optimistic === true;
+      const groupOpen = block.kind === 'group' && !!YAH.groupUi?.isExpanded?.(block.id);
+      const cardClass = `node status-${block.status}${paused ? ' paused' : ''} role-${role}${groupOpen ? ' group-expanded' : ''}${optimistic ? ' optimistic' : ''}${isSelected ? ' selected' : ''}${inChain && !isSelected ? ' chain' : ''}${flashIds.has(block.id) ? ' flash' : ''}`;
+      if (card.className !== cardClass) card.className = cardClass;
+      const shellClass = `node-shell status-${block.status}${paused ? ' paused' : ''} role-${role}${inStack ? ' chain-sheet' : ''}${isSelected ? ' sel' : ''}${inChain ? ' chain' : ''}${flashIds.has(block.id) ? ' flash' : ''}`;
+      if (el.className !== shellClass) el.className = shellClass;
+      applyNodeParts(card, YAH.nodeCard.parts(block, role, allBlocks));
+      if (block.kind === 'group' && YAH.groupUi) YAH.groupUi.sync(el, block, allBlocks);
+    }
+
+    // Phase 2: stack sheets are laid out as a readable paper pile (each sheet
+    // peeks out by STACK_REST_STEP). Hover only highlights a sheet; selected
+    // nodes keep their position and show their toolbar in the fixed floating
+    // bar at the bottom of the canvas.
+    const stackInfos = new Map();
+    for (const unit of units) {
+      if (unit.type !== 'stack') continue;
+      const members = unit.blockIds.map(id => byId.get(id)).filter(Boolean);
+      let reservedHeight = 0;
+      const sheets = members.map((block, index) => {
+        const shell = nodeEls.get(block.id);
+        const height = shell ? (shell.offsetHeight || 130) : 130;
+        const y = index * STACK_REST_STEP;
+        reservedHeight = Math.max(reservedHeight, y + height);
+        if (shell) {
+          shell.style.setProperty('--stack-y', `${y}px`);
+          shell.style.zIndex = String(index + 1);
+        }
+        return { blockId: block.id, block, shell, height, y, index };
+      });
+      stackInfos.set(unit.id, {
+        sheets,
+        openState: false,
+        reservedHeight: Math.max(1, reservedHeight),
+      });
+    }
+    const heights = {};
+    for (const unit of units) {
+      if (unit.type === 'stack') {
+        const info = stackInfos.get(unit.id);
+        heights[unit.id] = info ? info.reservedHeight : 130;
+      } else {
+        const shell = nodeEls.get(unit.blockIds[0]);
+        heights[unit.id] = shell ? (shell.offsetHeight || 130) : 130;
+      }
+    }
+    layoutData = YAH.layout.placeUnits(units, heights, { gap: YAH.layout.EDGE_GAP });
+    layoutData.units = units;
+    layoutData.unitByBlock = unitByBlock;
+    layoutData.stackInfos = stackInfos;
+
+    for (const unit of units) {
+      const pos = layoutData.positions.get(unit.id);
+      if (!pos) continue;
+      if (unit.type === 'stack') {
+        const wrapper = unitEls.get(unit.id);
+        if (!wrapper) continue;
+        const info = stackInfos.get(unit.id);
+        wrapper.style.left = `${pos.x}px`;
+        wrapper.style.top = `${pos.y}px`;
+        wrapper.style.width = `${NODE_W}px`;
+        wrapper.style.height = `${pos.height}px`;
+        wrapper.dataset.count = String(unit.blockIds.length);
+        wrapper.classList.toggle('stack-open', !!(info && info.openState));
+        for (const sheet of info?.sheets || []) {
+          if (!sheet.shell) continue;
+          sheet.shell.style.left = '0px';
+        }
+      } else {
+        const el = nodeEls.get(unit.blockIds[0]);
+        if (!el) continue;
+        el.style.left = `${pos.x}px`;
+        el.style.top = `${pos.y}px`;
+        el.style.width = `${NODE_W}px`;
+      }
+    }
+
+    const activeUnitIds = new Set(units.map(unit => unit.id));
+    for (const [unitId, wrapper] of [...unitEls]) {
+      if (activeUnitIds.has(unitId)) continue;
+      wrapper.remove();
+      unitEls.delete(unitId);
+    }
+    for (const [id, el] of [...nodeEls]) {
+      if (seenBlocks.has(id)) continue;
+      el.remove();
+      nodeEls.delete(id);
+      stackOpenIds.delete(id);
+    }
+    updateFloatingToolbar();
+    world.style.width = `${layoutData.width}px`;
+    world.style.height = `${layoutData.height}px`;
+    edgesEl.setAttribute('width', String(layoutData.width));
+    edgesEl.setAttribute('height', String(layoutData.height));
+    edgesEl.setAttribute('viewBox', `0 0 ${layoutData.width} ${layoutData.height}`);
+    requestAnimationFrame(() => {
+      drawEdges();
+      if (!userMovedView && !preserveView) fitView();
+      else applyTransform();
+    });
+  }
+
+  /* ---------------- pan / zoom / marquee ---------------- */
+  function hideMarqueeBox() { marqueeBoxEl.classList.remove('active'); }
+  function updateMarqueeBox(m) {
+    marqueeBoxEl.style.left = `${m.x1}px`;
+    marqueeBoxEl.style.top = `${m.y1}px`;
+    marqueeBoxEl.style.width = `${m.x2 - m.x1}px`;
+    marqueeBoxEl.style.height = `${m.y2 - m.y1}px`;
+    marqueeBoxEl.classList.add('active');
+  }
+  function cancelMarquee(ev) {
+    if (!marquee) return;
+    marquee = null;
+    viewport.classList.remove('selecting');
+    hideMarqueeBox();
+    if (ev) { try { viewport.releasePointerCapture(ev.pointerId); } catch (_) {} }
+  }
+  function marqueeBlockIds(m) {
+    const wx1 = (m.x1 - view.x) / view.scale;
+    const wx2 = (m.x2 - view.x) / view.scale;
+    const wy1 = (m.y1 - view.y) / view.scale;
+    const wy2 = (m.y2 - view.y) / view.scale;
+    const ids = [];
+    for (const block of YAH.state.state.conversation?.blocks || []) {
+      const box = nodeBox(block.id);
+      if (!box) continue;
+      if (box.x < wx2 && box.x + box.w > wx1 && box.y < wy2 && box.y + box.h > wy1) ids.push(block.id);
+    }
+    return ids;
+  }
+
+  viewport.addEventListener('mousedown', ev => { if (ev.button === 1) ev.preventDefault(); });
+  viewport.addEventListener('auxclick', ev => { if (ev.button === 1) ev.preventDefault(); });
+  viewport.addEventListener('wheel', ev => {
+    if (!layoutData) return;
+    ev.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const factor = Math.exp(-ev.deltaY * 0.0014);
+    const nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor));
+    const wx = (mx - view.x) / view.scale;
+    const wy = (my - view.y) / view.scale;
+    view.scale = nextScale;
+    view.x = mx - wx * nextScale;
+    view.y = my - wy * nextScale;
+    userMovedView = true;
+    applyTransform();
+  }, { passive: false });
+  viewport.addEventListener('pointerdown', ev => {
+    if (ev.button === 1) {
+      ev.preventDefault();
+      hideMarqueeBox();
+      drag = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y };
+      viewport.classList.add('dragging');
+      try { viewport.setPointerCapture(ev.pointerId); } catch (_) {}
+      return;
+    }
+    if (ev.button !== 0) return;
+    if (ev.target.closest('.node-shell')) return;
+    const rect = viewport.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    marquee = {
+      pointerId: ev.pointerId, rect,
+      sx: ev.clientX - rect.left, sy: ev.clientY - rect.top,
+      x1: 0, y1: 0, x2: 0, y2: 0,
+      additive: ev.ctrlKey || ev.metaKey || ev.shiftKey,
+      moved: false,
+    };
+    try { viewport.setPointerCapture(ev.pointerId); } catch (_) {}
+  });
+  viewport.addEventListener('pointermove', ev => {
+    if (drag) {
+      const dx = ev.clientX - drag.x;
+      const dy = ev.clientY - drag.y;
+      view.x = drag.vx + dx;
+      view.y = drag.vy + dy;
+      userMovedView = true;
+      applyTransform();
+      return;
+    }
+    if (!marquee) return;
+    const px = ev.clientX - marquee.rect.left;
+    const py = ev.clientY - marquee.rect.top;
+    if (!marquee.moved && Math.hypot(px - marquee.sx, py - marquee.sy) > 3) {
+      marquee.moved = true;
+      viewport.classList.add('selecting');
+    }
+    if (!marquee.moved) return;
+    marquee.x1 = Math.min(marquee.sx, px);
+    marquee.y1 = Math.min(marquee.sy, py);
+    marquee.x2 = Math.max(marquee.sx, px);
+    marquee.y2 = Math.max(marquee.sy, py);
+    updateMarqueeBox(marquee);
+  });
+  const endPointer = ev => {
+    if (drag) {
+      drag = null;
+      viewport.classList.remove('dragging');
+      try { viewport.releasePointerCapture(ev.pointerId); } catch (_) {}
+      return;
+    }
+    if (!marquee) return;
+    const m = marquee;
+    cancelMarquee(ev);
+    clearAuxSelection();
+    if (m.moved) callbacks.onMarqueeSelect(marqueeBlockIds(m), { additive: m.additive });
+    else callbacks.onClearSelection?.();
+  };
+  viewport.addEventListener('pointerup', endPointer);
+  viewport.addEventListener('pointercancel', endPointer);
+
+  /* ---------------- agent drag & drop: dragging an Agent creates a new session ---------------- */
+  const AGENT_DRAG_TYPE = 'application/x-yah-agent';
+  function hasAgentDrag(ev) {
+    return Array.from(ev.dataTransfer?.types || []).includes(AGENT_DRAG_TYPE);
+  }
+  viewport.addEventListener('dragenter', ev => {
+    if (!hasAgentDrag(ev)) return;
+    ev.preventDefault();
+    viewport.classList.add('agent-drop');
+  });
+  viewport.addEventListener('dragover', ev => {
+    if (!hasAgentDrag(ev)) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'copy';
+    viewport.classList.add('agent-drop');
+  });
+  viewport.addEventListener('dragleave', ev => {
+    if (ev.target === viewport || !viewport.contains(ev.relatedTarget)) viewport.classList.remove('agent-drop');
+  });
+  viewport.addEventListener('drop', ev => {
+    if (!hasAgentDrag(ev)) return;
+    ev.preventDefault();
+    viewport.classList.remove('agent-drop');
+    let payload = null;
+    try { payload = JSON.parse(ev.dataTransfer.getData(AGENT_DRAG_TYPE) || '{}'); } catch (_) { payload = null; }
+    if (!payload?.agentId) return;
+    callbacks.onDropAgent?.(String(payload.agentId), String(payload.agentName || payload.agentId));
+  });
+
+  window.addEventListener('resize', () => {
+    if (!layoutData) return;
+    drawEdges();
+    if (!userMovedView) fitView();
+    else applyTransform();
+  });
+
+  YAH.canvas = { configure, render, renderStatusPill, resetView, refit, highlightBlock, applyTransform, getView, restoreView, focusBlock, releaseStackSheet, selectMergeBlock, setThreadSelection, refreshFloatingToolbar: updateFloatingToolbar, openReport: openReportFor };
+})();

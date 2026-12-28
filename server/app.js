@@ -1,0 +1,656 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const store = require('./store');
+const engine = require('./engine');
+const tools = require('./tools');
+const agents = require('./agents');
+const providerStore = require('./provider-store');
+const providerRuntimeService = require('./provider-runtime-service');
+const memory = require('./memory');
+const longMemory = require('./long-memory');
+const agentMemory = require('./agent-memory');
+const projectLayout = require('./project-layout');
+const worktrees = require('./worktrees');
+const mergeManager = require('./merge-manager');
+const pipeline = require('./worktree-pipeline');
+const shellConfig = require('./shell-config');
+const githubAuth = require('./github-token');
+
+const ROOT = path.resolve(__dirname, '..');
+const STATIC_DIR = path.join(ROOT, 'src');
+const ASSETS_DIR = path.join(ROOT, 'assets');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ico': 'image/x-icon',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+};
+
+function json(res, status, data) {
+  const body = JSON.stringify(data ?? null);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
+function sendError(res, error) {
+  const status = Number(error?.status) || 400;
+  json(res, status, { error: String(error?.message || error || 'request failed') });
+}
+
+function readBody(req, limit = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error('request body too large'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('error', reject);
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch (_) { reject(Object.assign(new Error('invalid JSON body'), { status: 400 })); }
+    });
+  });
+}
+
+function serveStatic(req, res, pathname) {
+  let base = null;
+  let rel = '';
+  if (pathname === '/' || pathname === '/index.html') {
+    base = STATIC_DIR;
+    rel = 'index.html';
+  } else if (pathname.startsWith('/assets/')) {
+    base = ASSETS_DIR;
+    rel = pathname.slice('/assets/'.length);
+  } else {
+    base = STATIC_DIR;
+    rel = pathname.replace(/^\/+/, '');
+  }
+  const target = path.resolve(base, rel);
+  if (!target.startsWith(base + path.sep) && target !== base) {
+    res.writeHead(403); res.end('forbidden'); return;
+  }
+  fs.stat(target, (error, stat) => {
+    if (error || !stat.isFile()) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('not found');
+      return;
+    }
+    const ext = path.extname(target).toLowerCase();
+    res.writeHead(200, {
+      'content-type': MIME[ext] || 'application/octet-stream',
+      'cache-control': ext === '.html' || ext === '.js' || ext === '.css' ? 'no-store' : 'public, max-age=3600',
+      ...(rel.startsWith('fonts/') ? { 'access-control-allow-origin': '*' } : {}),
+    });
+    fs.createReadStream(target).pipe(res);
+  });
+}
+
+function safeProviderSummary() {
+  try { return providerStore.activeSummary(); }
+  catch { return { ok: false }; }
+}
+
+function sanitizeSettings() {
+  const settings = store.loadSettings();
+  const github = githubAuth.resolveToken(settings);
+  return {
+    reasoningEffort: settings.reasoningEffort || 'low',
+    hasApiKey: !!(settings.apiKey || process.env.OPENCODE_API_KEY),
+    hasGithubToken: !!github.token,
+    githubTokenSource: github.source,
+    shellType: settings.shellType || shellConfig.DEFAULT_SHELL_TYPE,
+    shellPath: settings.shellPath || '',
+    resolvedShell: shellConfig.describeShell(settings),
+  };
+}
+
+function createAppServer() {
+  return http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    const pathname = decodeURIComponent(url.pathname);
+    const method = String(req.method || 'GET').toUpperCase();
+
+    if (pathname === '/api/events' && method === 'GET') {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      res.write(`data: ${JSON.stringify({ type: 'hello', ts: Date.now() })}\n\n`);
+      const unsubscribe = engine.subscribe(event => {
+        try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch (_) {}
+      });
+      const timer = setInterval(() => {
+        try { res.write(`: ping ${Date.now()}\n\n`); } catch (_) {}
+      }, 20000);
+      req.on('close', () => { clearInterval(timer); unsubscribe(); });
+      return;
+    }
+
+    if (pathname.startsWith('/api/')) {
+      try {
+        const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readBody(req) : {};
+        return await handleApi({ req, res, method, pathname, url, body });
+      } catch (error) {
+        sendError(res, error);
+        return;
+      }
+    }
+
+    if (pathname === '/provider' || pathname === '/provider/') {
+      if (method !== 'GET' && method !== 'HEAD') {
+        res.writeHead(405); res.end('method not allowed'); return;
+      }
+      try {
+        const info = await providerRuntimeService.ensureProviderRuntime();
+        res.writeHead(302, { location: `${info.baseUrl}/index.html`, 'cache-control': 'no-store' });
+        res.end();
+      } catch (error) {
+        res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end(`provider runtime unavailable: ${error?.message || error}`);
+      }
+      return;
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') {
+      res.writeHead(405); res.end('method not allowed'); return;
+    }
+    serveStatic(req, res, pathname);
+  });
+}
+
+async function handleApi({ req, res, method, pathname, url, body }) {
+  const segments = pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  // segments[0] === 'api'
+
+  if (method === 'GET' && pathname === '/api/health') {
+    return json(res, 200, { ok: true, name: 'yah', version: '0.4.0', runtime: process.versions.electron ? 'electron' : 'node' });
+  }
+
+  // Human-waiting items across every project/conversation (question, approval
+  // and tool-timeout confirmation). Used by the titlebar notification badge.
+  if (method === 'GET' && pathname === '/api/pending') {
+    const items = [];
+    for (const block of store.listBlocksWithStatus('waiting')) {
+      const pending = block.pending;
+      if (!pending || (pending.type !== 'question' && pending.type !== 'approval')) continue;
+      const conv = store.getConversation(block.conversationId);
+      const project = conv ? store.getProject(conv.projectId) : null;
+      items.push({
+        blockId: block.id,
+        conversationId: block.conversationId,
+        projectId: conv?.projectId || '',
+        projectName: project?.name || '',
+        conversationTitle: conv?.title || conv?.requirementInput || '',
+        title: block.inputMeta?.title || String(block.input || '').split(/\r?\n/)[0].slice(0, 80) || block.id,
+        type: pending.type,
+        timeout: !!pending.payload?.timeout,
+        pendingId: pending.id,
+        createdAt: Number(pending.createdAt) || Number(block.updatedAt) || 0,
+      });
+    }
+    items.sort((a, b) => a.createdAt - b.createdAt);
+    return json(res, 200, { items, count: items.length });
+  }
+
+  if (method === 'GET' && pathname === '/api/bootstrap') {
+    return json(res, 200, {
+      projects: store.listProjects(),
+      agents: agents.listAgents(),
+      skills: store.listSkills(),
+      tools: tools.catalog(),
+      provider: safeProviderSummary(),
+      settings: sanitizeSettings(),
+    });
+  }
+
+  if (segments[1] === 'agents' && segments[2] && segments[3] === 'memory') {
+    const agent = agents.getAgent(segments[2]);
+    if (!agent) throw Object.assign(new Error('agent not found'), { status: 404 });
+    if (!segments[4] && method === 'GET') {
+      return json(res, 200, { agentId: agent.id, entries: agentMemory.listEntries(agent.id) });
+    }
+    if (segments[4] === 'file' && !segments[5] && method === 'GET') {
+      return json(res, 200, { entry: agentMemory.readEntry(agent.id, url.searchParams.get('path') || '') });
+    }
+  }
+
+  if (pathname === '/api/projects' && method === 'GET') {
+    return json(res, 200, { projects: store.listProjects() });
+  }
+  if (pathname === '/api/projects' && method === 'POST') {
+    const created = store.createProject({ name: body.name, directories: body.directories });
+    const before = store.listProjects();
+    projectLayout.ensureProjectLayout(created, before);
+    const projects = store.listProjects();
+    const project = store.getProject(created.id);
+    return json(res, 201, { project, projects });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'conversations' && method === 'POST') {
+    const result = engine.createTask(segments[2], { agentId: body.agentId || 'worker' });
+    return json(res, 201, { ...result, projects: store.listProjects() });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'requirements' && !segments[4] && method === 'POST') {
+    const result = engine.createRequirement(segments[2], body.conversationId, body.input);
+    return json(res, 201, result);
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'memory' && !segments[4] && method === 'GET') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    const mem = memory.refreshProject(segments[2]) || memory.getMemory(segments[2]);
+    return json(res, 200, { memory: mem });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'memory' && segments[4] === 'rescan' && method === 'POST') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    const mem = memory.rescanProject(segments[2]) || memory.getMemory(segments[2]);
+    return json(res, 200, { memory: mem });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'long-memory') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    const projectId = project.id;
+    const entryId = segments[4] || '';
+    if (!entryId) {
+      if (method === 'GET') return json(res, 200, { entries: longMemory.listEntries(projectId) });
+      if (method === 'POST') {
+        const entry = longMemory.createEntry(projectId, body || {});
+        const entries = longMemory.listEntries(projectId);
+        engine.publish({ type: 'long-memory', projectId, entries });
+        return json(res, 201, { entry, entries });
+      }
+    } else if (!segments[5]) {
+      if (method === 'GET') {
+        const entry = longMemory.getEntry(projectId, entryId);
+        if (!entry) throw Object.assign(new Error('long-term memory entry not found'), { status: 404 });
+        return json(res, 200, { entry });
+      }
+      if (method === 'PATCH' || method === 'PUT') {
+        const entry = longMemory.updateEntry(projectId, entryId, body || {});
+        const entries = longMemory.listEntries(projectId);
+        engine.publish({ type: 'long-memory', projectId, entries });
+        return json(res, 200, { entry, entries });
+      }
+      if (method === 'DELETE') {
+        if (!longMemory.deleteEntry(projectId, entryId)) {
+          throw Object.assign(new Error('long-term memory entry not found'), { status: 404 });
+        }
+        const entries = longMemory.listEntries(projectId);
+        engine.publish({ type: 'long-memory', projectId, entries });
+        return json(res, 200, { ok: true, entries });
+      }
+    }
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'env' && !segments[4] && method === 'PUT') {
+    const project = store.updateProjectEnv(segments[2], body?.env ?? []);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    engine.publish({ type: 'projects', projects: store.listProjects() });
+    return json(res, 200, { project, projects: store.listProjects() });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'blocks' && method === 'POST') {
+    const block = engine.submitBlock({
+      projectId: segments[2],
+      input: body.input,
+      agentId: body.agentId,
+      skills: body.skills,
+      tools: body.tools,
+      forkWorktree: body.forkWorktree,
+      inputMeta: body.inputMeta || {},
+      sender: body.sender || { kind: 'user', name: '用户' },
+    });
+    const conv = store.getConversation(block.conversationId);
+    return json(res, 201, { block, conversation: conv, projects: store.listProjects() });
+  }
+  if (segments[1] === 'projects' && segments[2] && !segments[3]) {
+    if (method === 'PATCH') {
+      const projectsBefore = store.listProjects();
+      const previous = store.getProject(segments[2]);
+      const project = store.updateProject(segments[2], body || {});
+      if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+      let projects = store.listProjects();
+      if (previous) projectLayout.syncProjectLayout(previous, project, projectsBefore, projects);
+      const fresh = store.getProject(segments[2]);
+      projects = store.listProjects();
+      return json(res, 200, { project: fresh, projects });
+    }
+    if (method === 'DELETE') {
+      const project = store.getProject(segments[2]);
+      if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+      const projectsBefore = store.listProjects();
+      const summary = projectsBefore.find(item => item.id === project.id);
+      for (const root of summary?.roots || []) {
+        const conv = store.getConversation(root.id);
+        for (const block of conv?.blocks || []) {
+          if (['done', 'error', 'cancelled'].includes(block.status)) continue;
+          try { await engine.cancelBlock(block.id); } catch (_) {}
+        }
+      }
+      projectLayout.removeProjectLayout(project, projectsBefore);
+      store.deleteProject(segments[2]);
+      engine.publish({ type: 'projects', projects: store.listProjects() });
+      return json(res, 200, { ok: true, projects: store.listProjects() });
+    }
+  }
+
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'agents' && !segments[4] && method === 'POST') {
+    const result = engine.addAgentNode(segments[2], body.agentId || 'worker');
+    return json(res, 201, result);
+  }
+  if (segments[1] === 'conversations' && segments[2] && !segments[3] && method === 'GET') {
+    const conversation = store.getConversation(segments[2]);
+    if (!conversation) throw Object.assign(new Error('conversation not found'), { status: 404 });
+    return json(res, 200, { conversation });
+  }
+  if (segments[1] === 'conversations' && segments[2] && !segments[3] && method === 'PATCH') {
+    const conversation = store.updateConversationTitle(segments[2], body.title || '');
+    if (!conversation) throw Object.assign(new Error('conversation not found'), { status: 404 });
+    engine.publish({ type: 'projects', projects: store.listProjects() });
+    return json(res, 200, { conversation });
+  }
+  if (segments[1] === 'conversations' && segments[2] && !segments[3] && method === 'DELETE') {
+    const conv = store.getConversation(segments[2]);
+    if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
+    for (const block of conv.blocks) {
+      if (['done', 'error', 'cancelled'].includes(block.status)) continue;
+      try { await engine.cancelBlock(block.id); } catch (_) {}
+    }
+    store.deleteConversation(segments[2]);
+    engine.publish({ type: 'projects', projects: store.listProjects() });
+    return json(res, 200, { ok: true, projects: store.listProjects() });
+  }
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'blocks' && method === 'POST') {
+    const block = engine.submitBlock({
+      conversationId: segments[2],
+      parentBlockId: body.parentBlockId || null,
+      input: body.input,
+      agentId: body.agentId,
+      skills: body.skills,
+      tools: body.tools,
+      forkWorktree: body.forkWorktree,
+      sender: body.sender || { kind: 'user', name: '用户' },
+      inputMeta: body.inputMeta || {},
+    });
+    return json(res, 201, { block, conversation: store.getConversation(segments[2]) });
+  }
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'compacts' && !segments[4] && method === 'POST') {
+    const result = engine.createCompactBlock({
+      conversationId: segments[2],
+      parentBlockId: body.parentBlockId || null,
+      compactSkills: body.compactSkills || body.skills || body.rows,
+      sourceBlockIds: body.sourceBlockIds,
+    });
+    return json(res, 201, { ...result, projects: store.listProjects() });
+  }
+
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'merge-manager' && !segments[4] && method === 'GET') {
+    return json(res, 200, mergeManager.buildProjectSnapshot(segments[2]));
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'merge-work' && !segments[4] && method === 'POST') {
+    const job = mergeManager.enqueueMergeWork(segments[2], body || {});
+    return json(res, 201, { job: mergeManager.getJobForWindow(job.id), snapshot: mergeManager.buildProjectSnapshot(segments[2]) });
+  }
+  if (segments[1] === 'merge-jobs' && segments[2]) {
+    const jobId = segments[2];
+    if (!segments[3] && method === 'GET') {
+      const job = mergeManager.getJobForWindow(jobId);
+      if (!job) throw Object.assign(new Error('merge job not found'), { status: 404 });
+      return json(res, 200, { job });
+    }
+    if (segments[3] === 'cancel' && method === 'POST') {
+      return json(res, 200, { job: mergeManager.getJobForWindow(mergeManager.cancelJob(jobId).id) });
+    }
+    if (segments[3] === 'resolve' && method === 'POST') {
+      mergeManager.resolveConflict(jobId, { message: body?.message });
+      return json(res, 200, { job: mergeManager.getJobForWindow(jobId) });
+    }
+    if (segments[3] === 'abort' && method === 'POST') {
+      mergeManager.abortConflict(jobId);
+      return json(res, 200, { job: mergeManager.getJobForWindow(jobId) });
+    }
+  }
+  if (segments[1] === 'blocks' && segments[2]) {
+    const blockId = segments[2];
+    if (segments[3] === 'compacted' && method === 'GET') {
+      const compact = store.getBlock(blockId);
+      if (!compact) throw Object.assign(new Error('block not found'), { status: 404 });
+      if (compact.kind !== 'compact') return json(res, 200, { compact, blocks: [] });
+      const archived = store.getCompactedBlocks(compact.id);
+      const ids = new Set(archived.map(item => item.id));
+      const blocks = archived.map(item => ({
+        ...item,
+        parentBlockId: item.parentBlockId && ids.has(item.parentBlockId) ? item.parentBlockId : null,
+      }));
+      return json(res, 200, { compact, blocks });
+    }
+    if (segments[3] === 'worktree' && !segments[4] && method === 'GET') {
+      const block = store.getBlock(blockId);
+      if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+      const info = worktrees.getBlockWorktree(block);
+      if (!info?.path) throw Object.assign(new Error('worktree not found'), { status: 404 });
+      return json(res, 200, info);
+    }
+    if (segments[3] === 'merge') {
+      const action = segments[4] || '';
+      if (!segments[5] && method === 'GET' && !action) {
+        const block = store.getBlock(blockId);
+        if (!block || block.kind !== 'merge') throw Object.assign(new Error('merge block not found'), { status: 404 });
+        const job = mergeManager.activeJobForMergeBlock(blockId) || (block.inputMeta?.jobId ? mergeManager.getJobForWindow(block.inputMeta.jobId) : null);
+        return json(res, 200, { block, job, conversation: store.getConversation(block.conversationId) });
+      }
+      if (action === 'job' && method === 'GET') {
+        const job = mergeManager.activeJobForMergeBlock(blockId);
+        return json(res, 200, { job });
+      }
+      if (action === 'resolve' && method === 'POST') {
+        const block = pipeline.resolveMergeConflict(blockId, { message: body?.message });
+        return json(res, 200, { block, conversation: store.getConversation(block.conversationId), projects: store.listProjects() });
+      }
+      if (action === 'abort' && method === 'POST') {
+        const block = pipeline.abortMergeConflict(blockId);
+        return json(res, 200, { block, conversation: store.getConversation(block.conversationId), projects: store.listProjects() });
+      }
+      if (action === 'retry' && method === 'POST') {
+        const block = await pipeline.retryMergeBlock(blockId);
+        return json(res, 200, { block, conversation: store.getConversation(block.conversationId), projects: store.listProjects() });
+      }
+      if (action === 'confirm' && method === 'POST') {
+        const target = store.getBlock(blockId);
+        if (!target) throw Object.assign(new Error('block not found'), { status: 404 });
+        const taskId = target.kind === 'merge' ? String(target.inputMeta?.ownerBlockId || '') : blockId;
+        const result = pipeline.confirmExit(taskId);
+        return json(res, 200, { ...result, block: store.getBlock(blockId), conversation: store.getConversation(target.conversationId), projects: store.listProjects() });
+      }
+      if (action === 'agent-resolve' && method === 'POST') {
+        const block = store.getBlock(blockId);
+        if (!block || block.kind !== 'merge') throw Object.assign(new Error('merge block not found'), { status: 404 });
+        const result = pipeline.spawnConflictResolver(block);
+        return json(res, 200, { ...result, conversation: store.getConversation(block.conversationId) });
+      }
+      if (action === 'flow' && (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
+        const block = pipeline.setMergeFlow(blockId, body?.flow);
+        return json(res, 200, { block, conversation: store.getConversation(block.conversationId) });
+      }
+    }
+    if (!segments[3] && method === 'DELETE') {
+      const result = await engine.deleteBlock(blockId);
+      result.conversation = store.getConversation(result.conversationId);
+      result.projects = store.listProjects();
+      return json(res, 200, { ok: true, ...result });
+    }
+    if (!segments[3] && method === 'GET') {
+      const block = store.getBlockDetail(blockId);
+      if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+      const prompt = require('./engine/prompt').renderedPromptForBlock(block);
+      return json(res, 200, { block, prompt, calls: store.listCalls(blockId, { phase: 'all' }), chainStats: store.getChainStats(blockId) });
+    }
+    if (segments[3] === 'resolve' && method === 'POST') {
+      const block = await engine.resolveBlock(blockId, {
+        pendingId: body.pendingId,
+        decision: body.decision,
+        answer: body.answer,
+        auto: body.auto,
+      });
+      return json(res, 200, { block });
+    }
+    if (segments[3] === 'pause' && method === 'POST') {
+      const block = await engine.pauseBlock(blockId);
+      if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+      return json(res, 200, { block, conversation: store.getConversation(block.conversationId) });
+    }
+    if (segments[3] === 'restart' && method === 'POST') {
+      const block = await engine.restartBlock(blockId);
+      if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+      return json(res, 200, { block, conversation: store.getConversation(block.conversationId) });
+    }
+    if (segments[3] === 'stop-background' && method === 'POST') {
+      const result = require('./tools/legacy/process').stopBackgroundBlock(blockId);
+      if (!result) throw Object.assign(new Error('background task not found'), { status: 404 });
+      return json(res, 200, { ok: true, ...result, projects: store.listProjects() });
+    }
+    if (segments[3] === 'cancel' && method === 'POST') {
+      const block = await engine.cancelBlock(blockId);
+      return json(res, 200, { block, conversation: store.getConversation(block.conversationId) });
+    }
+    if (segments[3] === 'calls' && method === 'GET') {
+      const phase = url.searchParams.get('phase') || 'work';
+      return json(res, 200, { calls: store.listCalls(blockId, { phase }) });
+    }
+  }
+
+  // All skills are agent-level. GET/POST require agentId; mutations may omit
+  // it and fall back to the skill's owner, but always return that agent's list.
+  const skillScope = (url, body, skillId = '') => {
+    const rawAgentId = String(url.searchParams.get('agentId') || body?.agentId || '').trim();
+    let agentId = rawAgentId;
+    if (!agentId && skillId) agentId = store.getSkill(skillId)?.ownerAgentId || '';
+    if (!agentId) throw Object.assign(new Error('agentId is required'), { status: 400 });
+    const agent = agents.getAgent(agentId);
+    if (!agent) throw Object.assign(new Error('agent not found'), { status: 404 });
+    return { agentId: agent.id };
+  };
+  const skillsPayload = scope => ({ skills: store.listSkills(true, scope) });
+  if (pathname === '/api/skills' && method === 'GET') {
+    const scope = skillScope(url, null);
+    return json(res, 200, { agentId: scope.agentId, skills: store.listSkills(url.searchParams.get('includeDeprecated') === '1', scope) });
+  }
+  if (pathname === '/api/skills' && method === 'POST') {
+    const scope = skillScope(url, body);
+    const skill = store.createSkill({
+      id: body.id, name: body.name, description: body.description, content: body.content, note: body.note,
+      agentId: scope.agentId,
+    });
+    return json(res, 201, { skill, ...skillsPayload(scope) });
+  }
+  if (segments[1] === 'skills' && segments[2] && segments[3] === 'versions' && method === 'GET') {
+    return json(res, 200, { versions: store.listSkillVersions(segments[2]) });
+  }
+  if (segments[1] === 'skills' && segments[2] && segments[3] === 'deprecate' && method === 'POST') {
+    const scope = skillScope(url, body, segments[2]);
+    const skill = store.deprecateSkill(segments[2]);
+    if (!skill) throw Object.assign(new Error('skill not found'), { status: 404 });
+    return json(res, 200, { skill, ...skillsPayload(scope) });
+  }
+  // Atomic string-list operations: add / update / delete one item. Each
+  // operation commits one immutable skill version in its own transaction and
+  // returns only the owning agent's skill list.
+  if (segments[1] === 'skills' && segments[2] && segments[3] === 'items') {
+    const skillId = segments[2];
+    if (method === 'POST' && segments.length === 4) {
+      const scope = skillScope(url, body, skillId);
+      const skill = store.addSkillItem(skillId, { text: body.text, index: body.index, note: body.note });
+      if (!skill) throw Object.assign(new Error('skill not found'), { status: 404 });
+      return json(res, 200, { skill, ...skillsPayload(scope) });
+    }
+    if ((method === 'PATCH' || method === 'PUT') && segments.length === 5) {
+      const scope = skillScope(url, body, skillId);
+      const skill = store.updateSkillItem(skillId, segments[4], { text: body.text, note: body.note });
+      if (!skill) throw Object.assign(new Error('skill not found'), { status: 404 });
+      return json(res, 200, { skill, ...skillsPayload(scope) });
+    }
+    if (method === 'DELETE' && segments.length === 5) {
+      const scope = skillScope(url, body, skillId);
+      const skill = store.deleteSkillItem(skillId, segments[4], { note: body.note });
+      if (!skill) throw Object.assign(new Error('skill not found'), { status: 404 });
+      return json(res, 200, { skill, ...skillsPayload(scope) });
+    }
+  }
+  if (segments[1] === 'skills' && segments[2] && !segments[3]) {
+    if (method === 'GET') {
+      const skill = store.getSkill(segments[2], url.searchParams.get('version') || undefined);
+      if (!skill) throw Object.assign(new Error('skill not found'), { status: 404 });
+      return json(res, 200, { skill });
+    }
+    if (method === 'PUT' || method === 'PATCH') {
+      const scope = skillScope(url, body, segments[2]);
+      const skill = store.updateSkill(segments[2], {
+        name: body.name, description: body.description, content: body.content, note: body.note,
+      });
+      if (!skill) throw Object.assign(new Error('skill not found'), { status: 404 });
+      return json(res, 200, { skill, ...skillsPayload(scope) });
+    }
+  }
+  if (pathname === '/api/tools' && method === 'GET') {
+    const rawAgentId = String(url.searchParams.get('agentId') || '').trim();
+    if (rawAgentId) {
+      const agent = agents.getAgent(rawAgentId);
+      if (!agent) throw Object.assign(new Error('agent not found'), { status: 404 });
+      return json(res, 200, { agentId: agent.id, tools: tools.catalog(agent.tools), groups: tools.groups(agent.tools) });
+    }
+    return json(res, 200, { tools: tools.catalog(), groups: tools.groups() });
+  }
+  if (pathname === '/api/agents' && method === 'GET') {
+    return json(res, 200, { agents: agents.listAgents() });
+  }
+
+  if (pathname === '/api/provider/runtime' && method === 'GET') {
+    const info = await providerRuntimeService.ensureProviderRuntime();
+    return json(res, 200, { ok: true, url: `${info.baseUrl}/index.html` });
+  }
+  if (pathname === '/api/provider' && method === 'GET') {
+    return json(res, 200, { provider: safeProviderSummary() });
+  }
+  if (pathname === '/api/settings' && method === 'GET') {
+    return json(res, 200, { settings: sanitizeSettings(), provider: safeProviderSummary() });
+  }
+  if (pathname === '/api/settings' && method === 'PUT') {
+    const current = store.loadSettings();
+    const next = { ...current };
+    if (body.reasoningEffort !== undefined) next.reasoningEffort = String(body.reasoningEffort || 'low').slice(0, 20) || 'low';
+    if (body.apiKey !== undefined) {
+      next.apiKey = String(body.apiKey || '').trim();
+      try { providerStore.setOpencodeGoKey(next.apiKey); } catch (_) {}
+    }
+    if (body.githubToken !== undefined) next.githubToken = String(body.githubToken || '').trim();
+    if (body.shellType !== undefined) next.shellType = shellConfig.normalizeShellType(body.shellType);
+    if (body.shellPath !== undefined) next.shellPath = String(body.shellPath || '').trim();
+    store.saveSettings(next);
+    return json(res, 200, { settings: sanitizeSettings(), provider: safeProviderSummary() });
+  }
+
+  throw Object.assign(new Error(`API route not found: ${method} ${pathname}`), { status: 404 });
+}
+
+module.exports = { createAppServer };

@@ -1,0 +1,108 @@
+'use strict';
+
+const { getDb, now, newId, clip } = require('./connection');
+const { parseSkillContent } = require('./skills');
+
+const STATUSES = ['inbox', 'doing', 'review', 'done'];
+
+function cleanStatus(value, fallback = 'done') {
+  const status = String(value || '').trim();
+  return STATUSES.includes(status) ? status : fallback;
+}
+
+function conversationFromRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    title: row.title,
+    status: cleanStatus(row.status),
+    requirementInput: row.requirement_input || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function getConversationRow(id) {
+  return getDb().prepare('SELECT * FROM conversations WHERE id = ?').get(id);
+}
+
+function getConversation(id) {
+  const row = getConversationRow(id);
+  if (!row) return null;
+  const db = getDb();
+  const blocksRepo = require('./blocks');
+  const conv = conversationFromRow(row);
+  const blocks = blocksRepo.listBlocks(id);
+  const skillMap = {};
+  for (const block of blocks) {
+    for (const ref of block.skills || []) {
+      const key = `${ref.id}@${ref.version}`;
+      if (skillMap[key]) continue;
+      const version = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(ref.id, Number(ref.version) || 0);
+      if (version) {
+        skillMap[key] = { id: ref.id, version: version.version, name: version.name, description: version.description, content: parseSkillContent(version.content) };
+      }
+    }
+  }
+  const visibleIds = new Set(blocks.map(block => block.id));
+  const mergeBlocks = blocksRepo.listMergeBlocks(id)
+    .filter(block => visibleIds.has(String(block.inputMeta?.ownerBlockId || '')));
+  return { ...conv, blocks, mergeBlocks, skillVersions: skillMap };
+}
+
+function createConversation(projectId, title = '', options = {}) {
+  const db = getDb();
+  const ts = now();
+  const cid = newId('conv');
+  const status = cleanStatus(options?.status, 'done');
+  const requirementInput = String(options?.requirementInput ?? '');
+  db.prepare('INSERT INTO conversations (id, project_id, title, status, requirement_input, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+    cid, projectId, clip(title, 200), status, requirementInput, ts, ts
+  );
+  return conversationFromRow(getConversationRow(cid));
+}
+
+function updateConversationTitle(id, title) {
+  getDb().prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?').run(clip(title, 200), now(), id);
+  return conversationFromRow(getConversationRow(id));
+}
+
+function updateConversationStatus(id, status) {
+  getDb().prepare('UPDATE conversations SET status = ?, updated_at = ? WHERE id = ?').run(cleanStatus(status), now(), id);
+  return conversationFromRow(getConversationRow(id));
+}
+
+function updateConversationRequirement(id, input) {
+  getDb().prepare('UPDATE conversations SET requirement_input = ?, updated_at = ? WHERE id = ?').run(String(input ?? ''), now(), id);
+  return conversationFromRow(getConversationRow(id));
+}
+
+function listConversationRows(projectId, status = null) {
+  const db = getDb();
+  if (projectId && status) {
+    return db.prepare('SELECT * FROM conversations WHERE project_id = ? AND status = ? ORDER BY created_at ASC').all(projectId, cleanStatus(status));
+  }
+  if (projectId) {
+    return db.prepare('SELECT * FROM conversations WHERE project_id = ? ORDER BY created_at ASC').all(projectId);
+  }
+  if (status) {
+    return db.prepare('SELECT * FROM conversations WHERE status = ? ORDER BY created_at ASC').all(cleanStatus(status));
+  }
+  return db.prepare('SELECT * FROM conversations ORDER BY created_at ASC').all();
+}
+
+function listConversations(projectId, status = null) {
+  return listConversationRows(projectId, status).map(conversationFromRow);
+}
+
+function deleteConversation(id) {
+  getDb().prepare('DELETE FROM conversations WHERE id = ?').run(id);
+}
+
+module.exports = {
+  STATUSES, cleanStatus,
+  getConversationRow, getConversation, createConversation, updateConversationTitle,
+  updateConversationStatus, updateConversationRequirement,
+  listConversationRows, listConversations, deleteConversation,
+};

@@ -9,25 +9,21 @@
       "apiKeyFromRequest": true,
       "tasks": [
         "chat",
-        "manager",
-        "lead",
-        "research",
+        "assistant",
+        "architect",
+        "researcher",
         "programmer",
-        "tester",
-        "writer",
-        "reviewer"
+        "tester"
       ]
     }
   ],
   "routes": {
     "chat": "deepseek-v4.1-flash",
-    "manager": "deepseek-v4.1-flash",
-    "lead": "deepseek-v4.1-flash",
-    "research": "deepseek-v4.1-flash",
+    "assistant": "deepseek-v4.1-flash",
+    "architect": "deepseek-v4.1-flash",
+    "researcher": "deepseek-v4.1-flash",
     "programmer": "deepseek-v4.1-flash",
-    "tester": "deepseek-v4.1-flash",
-    "writer": "deepseek-v4.1-flash",
-    "reviewer": "deepseek-v4.1-flash"
+    "tester": "deepseek-v4.1-flash"
   },
   "defaultModel": "deepseek-v4.1-flash"
 }

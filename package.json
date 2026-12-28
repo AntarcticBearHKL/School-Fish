@@ -1,23 +1,19 @@
 {
   "name": "yah",
   "productName": "YAH - Yet Another Harness",
-  "version": "0.3.0",
-  "description": "YAH - Yet Another Harness, an Electron chat harness",
+  "version": "0.4.0",
+  "description": "YAH - Yet Another Harness, a modular block-based agent harness",
   "main": "src/main.js",
   "private": true,
   "license": "MIT",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "check": "node scripts/check.js",
     "server": "node server/index.js",
     "gateway:serve": "node llm-gateway/bin/yah-llm-gateway.js serve",
     "gateway:providers": "node llm-gateway/bin/yah-llm-gateway.js providers"
   },
   "devDependencies": {
     "electron": "^45.3.0"
-  },
-  "dependencies": {
-    "qrcode": "^1.5.4"
   }
 }

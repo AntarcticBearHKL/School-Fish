@@ -1,0 +1,263 @@
+'use strict';
+
+// Block submission and special prompt-only nodes (compact).
+// Every conversation starts with an Agent root block; task Blocks are children
+// of that Agent node (or children further down a chain). Submitting a Block
+// only persists it; it starts immediately when its parent dependency is ready
+// and otherwise stays queued until a terminal callback wakes it.
+const store = require('../store');
+const agents = require('../agents');
+const memory = require('../memory');
+const worktrees = require('../worktrees');
+const mergeBlocks = require('../merge-blocks');
+const events = require('./events');
+const lifecycle = require('./lifecycle');
+
+function createAgentBlock(conversationId, agentId) {
+  const agent = agents.getAgent(agentId) || agents.getAgent('worker');
+  const config = agents.resolveAgent(agent.id);
+  const ts = Date.now();
+  let worktreeMeta = {};
+  const convRow = store.getConversationRow(conversationId);
+  const project = convRow ? store.getProject(convRow.project_id) : null;
+  if (project) {
+    try {
+      worktreeMeta = worktrees.createAgentWorktree(project, store.listProjects());
+    } catch (error) {
+      console.error(`agent worktree creation failed for ${agent.id}:`, error?.message || error);
+    }
+  }
+  return store.createBlock({
+    conversationId,
+    parentBlockId: null,
+    kind: 'agent',
+    input: '',
+    skills: config.skills,
+    tools: config.tools,
+    sender: { kind: 'agent', name: agent.name },
+    inputMeta: { agentId: agent.id, agentName: agent.name, ...worktreeMeta },
+    status: 'done',
+    startedAt: ts,
+    endedAt: ts,
+  });
+}
+
+function ensureAgentBlock(conversationId, agentId) {
+  const existing = store.getAgentBlock(conversationId);
+  if (existing) return existing;
+  const created = createAgentBlock(conversationId, agentId || 'worker');
+  for (const block of store.listBlocks(conversationId)) {
+    if (block.id === created.id || block.parentBlockId) continue;
+    store.updateBlock(block.id, { parentBlockId: created.id });
+  }
+  return store.getBlock(created.id);
+}
+
+function resolveBlockConfig(input = {}, contextAgentId = 'worker') {
+  const explicitAgentId = input.agentId || input.agent || null;
+  const agent = (explicitAgentId && agents.getAgent(explicitAgentId))
+    || agents.getAgent(contextAgentId)
+    || agents.getAgent('worker');
+  const base = agents.resolveAgent(agent.id);
+  // Explicit skill lists (used by tests / low-level API) keep their old
+  // meaning only when no agent is named. Otherwise the agent's full prompt
+  // list — required prompts plus every extra prompt — is frozen into the Block.
+  const useExplicitSkills = !explicitAgentId && Array.isArray(input.skills) && input.skills.length > 0;
+  const skills = store.validateSkillRefs(useExplicitSkills ? input.skills : base.skills);
+  const tools = Array.isArray(input.tools)
+    ? input.tools.map(String)
+    : (useExplicitSkills ? [] : base.tools.map(String));
+  return { agentId: agent.id, skills, tools };
+}
+
+// Creating a task creates its conversation together with the Agent root node.
+// All later content Blocks in this conversation start from that Agent node.
+function createTask(projectId, options = {}) {
+  const project = store.getProject(String(projectId || '').trim());
+  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+  const requestedAgentId = typeof options === 'string' ? options : (options?.agentId || 'worker');
+  const agent = agents.getAgent(requestedAgentId) || agents.getAgent('worker');
+  const conv = store.createConversation(project.id, '');
+  const agentBlock = createAgentBlock(conv.id, agent.id);
+  const conversation = store.getConversation(conv.id);
+  events.publish({ type: 'projects', projects: store.listProjects() });
+  return { conversation, agentBlock };
+}
+
+// Add another Agent node to an existing conversation canvas (drag an Agent
+// from the sidebar into the current canvas). The new Agent is a top-level node
+// beside existing Agent roots; it never creates a new conversation/canvas.
+function addAgentNode(conversationId, agentId = 'worker') {
+  const convId = String(conversationId || '').trim();
+  const conv = store.getConversation(convId);
+  if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
+  const agent = agents.getAgent(agentId) || agents.getAgent('worker');
+  const block = createAgentBlock(conv.id, agent.id);
+  events.publish({ type: 'block', block });
+  events.publish({ type: 'projects', projects: store.listProjects() });
+  return { block, conversation: store.getConversation(conv.id), projects: store.listProjects() };
+}
+
+function createCompactBlock(input = {}) {
+  const conversationId = String(input.conversationId || '').trim();
+  const conv = store.getConversation(conversationId);
+  if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
+  const parentBlockId = String(input.parentBlockId || '').trim();
+  if (!parentBlockId) throw Object.assign(new Error('parentBlockId is required'), { status: 400 });
+  const parent = store.getBlock(parentBlockId);
+  if (!parent || parent.conversationId !== conversationId || parent.compactedInto) {
+    throw Object.assign(new Error('parent block not found in conversation'), { status: 400 });
+  }
+  if (parent.kind === 'agent') throw Object.assign(new Error('agent node cannot be compacted'), { status: 400 });
+  const rows = store.normalizeCompactSkills(input.compactSkills || input.skills || input.rows);
+  if (!rows.length) throw Object.assign(new Error('compact skills are required'), { status: 400 });
+  const ts = Date.now();
+  const parentMeta = parent.inputMeta || {};
+  const block = store.createBlock({
+    conversationId,
+    parentBlockId,
+    kind: 'compact',
+    input: '',
+    skills: [],
+    tools: [],
+    sender: { kind: 'system', name: '系统' },
+    compactSkills: rows,
+    inputMeta: parentMeta.worktreeId ? { worktreeId: parentMeta.worktreeId, worktreeBranch: parentMeta.worktreeBranch, ...worktrees.mergeTargetMeta(parentMeta) } : {},
+    status: 'done',
+  });
+  store.updateBlock(block.id, { status: 'done', startedAt: ts, endedAt: ts, result: '', process: [], pending: null, compactSkills: rows });
+  store.recomputeBlockStats(block.id);
+  let archivedBlockIds = [];
+  if (Array.isArray(input.sourceBlockIds) && input.sourceBlockIds.length) {
+    archivedBlockIds = store.archiveBlocksInto(block.id, input.sourceBlockIds);
+  }
+  const full = store.getBlock(block.id);
+  events.publish({ type: 'block', block: full });
+  if (archivedBlockIds.length) {
+    events.publish({ type: 'blocks.archived', blockIds: archivedBlockIds, compactId: block.id, conversationId });
+  }
+  events.publish({ type: 'projects', projects: store.listProjects() });
+  return { block: full, conversation: store.getConversation(conversationId), archivedBlockIds };
+}
+
+function submitBlock(input = {}) {
+  let conversationId = input.conversationId ? String(input.conversationId) : null;
+  let parentBlockId = input.parentBlockId ? String(input.parentBlockId) : null;
+  const inputText = String(input.input ?? '').trim();
+  if (!inputText) throw Object.assign(new Error('input is required'), { status: 400 });
+  let agentBlock = null;
+  if (!conversationId) {
+    const projectId = String(input.projectId || '').trim();
+    const project = store.getProject(projectId);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    if (parentBlockId) throw Object.assign(new Error('parentBlockId requires conversationId'), { status: 400 });
+    const created = createTask(projectId, { agentId: input.agentId || 'worker' });
+    conversationId = created.conversation.id;
+    agentBlock = created.agentBlock;
+  } else {
+    const conv = store.getConversation(conversationId);
+    if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
+    agentBlock = store.getAgentBlock(conversationId) || ensureAgentBlock(conversationId, input.agentId || 'worker');
+  }
+  if (!parentBlockId && agentBlock) parentBlockId = agentBlock.id;
+  const config = resolveBlockConfig(input, agentBlock?.inputMeta?.agentId || 'worker');
+  let parentBlock = null;
+  if (parentBlockId) {
+    parentBlock = store.getBlock(parentBlockId);
+    if (!parentBlock || parentBlock.conversationId !== conversationId) {
+      throw Object.assign(new Error('parent block not found in conversation'), { status: 400 });
+    }
+  }
+  // Worktree assignment: first child on a chain continues the parent's
+  // worktree; extra sibling branches (or explicit forkWorktree/subagent
+  // creation) fork a new branch from the parent worktree's current state.
+  let worktreeMeta = {};
+  if (parentBlock) {
+    const convRow = store.getConversationRow(conversationId);
+    const project = convRow ? store.getProject(convRow.project_id) : null;
+    if (project) {
+      let parentMeta = parentBlock.inputMeta || {};
+      if (!parentMeta.worktreeId) {
+        try {
+          worktrees.ensureProjectWorktrees(project, store.listProjects());
+          parentMeta = store.getBlock(parentBlockId)?.inputMeta || parentMeta;
+        } catch (error) {
+          console.error('worktree backfill before branch failed:', error?.message || error);
+        }
+      }
+      const siblings = store.listBlocks(conversationId)
+        .filter(block => block.parentBlockId === parentBlockId && block.kind !== 'compact' && block.kind !== 'background' && !block.inputMeta?.threadGroupId);
+      const fork = input.forkWorktree === true
+        || input.forkWorktree === 'true'
+        || input.inputMeta?.forkWorktree === true
+        || input.inputMeta?.subagent === true;
+      try {
+        worktreeMeta = worktrees.resolveChildWorktree(project, store.listProjects(), {
+          parentMeta,
+          siblingsCount: siblings.length,
+          fork,
+        });
+      } catch (error) {
+        console.error('worktree creation for branch failed:', error?.message || error);
+      }
+    }
+  }
+  const block = store.createBlock({
+    conversationId,
+    parentBlockId,
+    kind: 'task',
+    input: inputText,
+    skills: config.skills,
+    tools: config.tools,
+    sender: input.sender || { kind: 'user', name: '用户' },
+    inputMeta: {
+      ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
+      ...(input.inputMeta || {}),
+      ...worktreeMeta,
+      ...(input.forkWorktree ? { forkWorktree: true } : {}),
+    },
+  });
+  // Every Worker task automatically carries its entry / exit Merge lips.
+  mergeBlocks.ensureForTask(block);
+  events.publish({ type: 'block', block });
+  events.publish({ type: 'projects', projects: store.listProjects() });
+  lifecycle.startIfReady(block.id);
+  return block;
+}
+
+// A requirement adds a new task Block under the conversation's Agent root.
+// Multiple requirements simply run side by side as parallel branches of it.
+function createRequirement(projectId, conversationId, input) {
+  const project = store.getProject(String(projectId || '').trim());
+  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+  const convId = String(conversationId || '').trim();
+  if (!convId) throw Object.assign(new Error('conversationId is required'), { status: 400 });
+  const conv = store.getConversation(convId);
+  if (!conv || conv.projectId !== project.id) throw Object.assign(new Error('task not found in project'), { status: 404 });
+  const text = String(input ?? '').trim();
+  if (!text) throw Object.assign(new Error('input is required'), { status: 400 });
+  const agentBlock = store.getAgentBlock(convId) || ensureAgentBlock(convId, 'worker');
+  store.updateConversationRequirement(convId, text);
+  store.updateConversationStatus(convId, 'doing');
+  events.publish({ type: 'projects', projects: store.listProjects() });
+  memory.refreshProject(project.id);
+  const block = submitBlock({
+    conversationId: convId,
+    parentBlockId: agentBlock.id,
+    input: text,
+    agentId: agentBlock.inputMeta?.agentId || 'worker',
+    sender: { kind: 'user', name: '用户' },
+    inputMeta: { requirement: true },
+  });
+  return { conversation: store.getConversation(convId), block, projects: store.listProjects() };
+}
+
+module.exports = {
+  resolveBlockConfig,
+  createTask,
+  createAgentBlock,
+  addAgentNode,
+  createCompactBlock,
+  createRequirement,
+  submitBlock,
+};

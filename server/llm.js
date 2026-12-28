@@ -2,13 +2,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const store = require('../src/store');
+const store = require('./store');
 const { normalizeConfig } = require('../llm-gateway/src/config');
+const providerRuntimeService = require('./provider-runtime-service');
 
-const FLASH_MODEL_ID = 'deepseek-v4.1-flash';
-const FLASH_MODEL_NAME = 'deepseek-v4.1-flash';
-const FLASH_PROVIDER = 'opencode-go';
-const FLASH_LABEL = 'DeepSeek V4.1 Flash';
+const FLASH_MODEL_ID = 'provider-model';
+const FLASH_PROVIDER = 'provider-runtime';
 
 function configFile() {
   const override = String(process.env.YAH_LLM_CONFIG || '').trim();
@@ -16,24 +15,57 @@ function configFile() {
   return store.dataPath('llm.json');
 }
 
+function activeConfig() {
+  try {
+    return providerRuntimeService.activeConfig();
+  } catch {
+    return null;
+  }
+}
+
+function activeSelection() {
+  const cfg = activeConfig();
+  if (!cfg) return null;
+  return {
+    providerId: cfg.providerId || FLASH_PROVIDER,
+    providerName: cfg.providerName || cfg.providerId || '',
+    modelId: cfg.modelId || '',
+    modelName: cfg.modelName || cfg.modelId || '',
+    protocol: cfg.protocol || '',
+    baseURL: cfg.baseURL || '',
+    usable: cfg.usable !== false,
+  };
+}
+
+// Every model call goes through YAH's
+// Provider runtime gateway. The gateway resolves the active provider and model
+// from provider.json on every request, so all LLM traffic follows the Provider
+// panel (including key/env/template resolution and protocol translation).
 function canonicalRaw() {
   const tasks = normalizeConfig({}).tasks;
+  const info = providerRuntimeService.providerRuntimeInfo();
+  const cfg = activeConfig();
+  if (!info || !info.gatewayBaseUrl || !cfg || !cfg.modelId) {
+    return { models: [], routes: {}, defaultModel: '' };
+  }
+  const modelId = String(cfg.modelId || FLASH_MODEL_ID).trim() || FLASH_MODEL_ID;
   return {
     models: [
       {
-        id: FLASH_MODEL_ID,
-        label: FLASH_LABEL,
-        description: '所有任务统一使用的唯一模型',
-        provider: FLASH_PROVIDER,
-        model: FLASH_MODEL_NAME,
+        id: modelId,
+        label: cfg.modelName || modelId,
+        description: `${cfg.providerName || cfg.providerId || 'Provider'} · Provider runtime`,
+        provider: cfg.providerId || FLASH_PROVIDER,
+        model: modelId,
+        baseURL: info.gatewayBaseUrl,
+        protocol: 'openai-chat',
+        headers: {},
         apiKeyFromRequest: true,
         tasks,
       },
     ],
-    routes: Object.fromEntries(
-      tasks.map((task) => [task, FLASH_MODEL_ID])
-    ),
-    defaultModel: FLASH_MODEL_ID,
+    routes: Object.fromEntries(tasks.map((task) => [task, modelId])),
+    defaultModel: modelId,
   };
 }
 
@@ -67,6 +99,7 @@ function getConfig() {
 module.exports = {
   configFile,
   getConfig,
-  FLASH_MODEL_ID,
+  activeConfig,
+  activeSelection,
   FLASH_PROVIDER,
 };

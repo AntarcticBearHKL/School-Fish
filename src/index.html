@@ -1,795 +1,140 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'"
-    />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>YAH - Yet Another Harness</title>
-    <link rel="stylesheet" href="styles.css" />
-    <link rel="stylesheet" href="archive.css" />
-    <link rel="stylesheet" href="chat-window.css" />
-    <link rel="stylesheet" href="resize.css" />
-    <link rel="stylesheet" href="titlebar.css" />
-  </head>
-  <body>
-    <div id="app">
-      <header id="app-titlebar" class="app-titlebar">
-        <nav id="app-menubar" class="app-menubar" aria-label="菜单">
-          <button class="app-menu-button app-menu-icon" type="button" data-menubar="sidebar" title="侧栏" aria-label="切换侧栏">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
-          </button>
-          <button class="app-menu-button" type="button" data-menubar="agent">Agent</button>
-          <button class="app-menu-button" type="button" data-menubar="tool">工具</button>
-          <button class="app-menu-button" type="button" data-menubar="skill">技能</button>
-          <button class="app-menu-button" type="button" data-menubar="mcp">MCP</button>
-          <button class="app-menu-button" type="button" data-menubar="settings">设置</button>
-        </nav>
-        <div class="app-titlebar-controls">
-          <button id="titlebar-min" class="app-titlebar-button" type="button" aria-label="最小化">–</button>
-          <button id="titlebar-max" class="app-titlebar-button" type="button" aria-label="最大化">□</button>
-          <button id="titlebar-close" class="app-titlebar-button close" type="button" aria-label="关闭">×</button>
-        </div>
-      </header>
-      <div id="shell">
-        <main id="main">
-          <section id="messages" class="messages" aria-live="polite"></section>
-
-          <div class="edge-blur edge-blur-top" aria-hidden="true"></div>
-          <div class="edge-blur edge-blur-bottom" aria-hidden="true"></div>
-
-          <div id="composer" class="composer-overlay" role="dialog" aria-modal="true" aria-label="New message" aria-hidden="true" inert>
-            <div class="composer-stack">
-              <div id="composer-context" class="composer-context"></div>
-              <div id="composer-box" class="composer-box">
-                <div id="composer-tokens" class="composer-tokens hidden"></div>
-                <div id="composer-images" class="composer-images hidden" aria-label="Attached images"></div>
-                <textarea id="input" rows="3" spellcheck="false" aria-label="New message" placeholder="输入消息，拖入或粘贴图片…"></textarea>
-                <div id="skill-popup" class="skill-popup hidden" role="listbox" aria-label="Skills"></div>
-                <div class="composer-foot">
-                  <div class="composer-controls">
-                    <div id="agent-picker" class="agent-picker">
-                      <button
-                        id="agent-picker-button"
-                        class="agent-picker-button"
-                        type="button"
-                        aria-haspopup="listbox"
-                        aria-expanded="false"
-                        aria-controls="agent-menu"
-                        aria-label="Select agent"
-                      >
-                        <span id="agent-picker-value" class="agent-picker-value">Build</span>
-                      </button>
-                    </div>
-                    <div id="model-picker" class="model-picker model-fixed" title="所有任务固定使用 DeepSeek V4.1 Flash">
-                      <span class="model-picker-value">DeepSeek V4.1 Flash</span>
-                    </div>
-                  </div>
-                  <div id="composer-effort" class="composer-effort">
-                    <span class="effort-label">EFFORT</span>
-                    <div
-                      id="composer-effort-rail"
-                      class="effort-rail"
-                      role="slider"
-                      tabindex="0"
-                      aria-label="Reasoning effort"
-                      aria-valuemin="0"
-                      aria-valuemax="2"
-                      aria-valuenow="1"
-                      aria-valuetext="high"
-                    >
-                      <div class="effort-rail-fill" aria-hidden="true"></div>
-                    </div>
-                    <span
-                      id="composer-effort-level"
-                      class="effort-level"
-                      aria-hidden="true"
-                    >HIGH</span>
-                  </div>
-                </div>
-                <div id="composer-drop" class="composer-drop" aria-hidden="true">
-                  <div class="composer-drop-inner">
-                    <span class="composer-drop-icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <rect x="3" y="4" width="18" height="16" rx="2.5" />
-                        <circle cx="8.5" cy="9.5" r="1.5" />
-                        <path d="M21 15l-5-5L5 20" />
-                      </svg>
-                    </span>
-                    <span class="composer-drop-title">松开以添加图片</span>
-                    <span class="composer-drop-sub">PNG · JPG · WebP · GIF</span>
-                  </div>
-                </div>
-              </div>
-              <div id="composer-notice" class="composer-notice" role="status" aria-live="polite"></div>
-            </div>
-          </div>
-        </main>
-      </div>
-    </div>
-
-    <div
-      id="agent-menu"
-      class="agent-menu hidden"
-      role="listbox"
-      aria-label="Agent"
-    ></div>
-
-    <div
-      id="action-menu"
-      class="action-menu hidden"
-      role="menu"
-      aria-label="Actions"
-      aria-hidden="true"
-    ></div>
-
-    <div
-      id="question-dock"
-      class="question-dock hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Questions"
-      aria-hidden="true"
-    >
-      <div class="question-dock-head">
-        <span id="question-dock-progress" class="question-dock-progress"></span>
-        <div
-          id="question-dock-timer"
-          class="question-dock-timer hidden"
-          aria-live="off"
-        >
-          <svg
-            class="question-timer-ring"
-            viewBox="0 0 20 20"
-            aria-hidden="true"
-          >
-            <circle
-              class="question-timer-track"
-              cx="10"
-              cy="10"
-              r="8"
-              pathLength="100"
-            ></circle>
-            <circle
-              id="question-dock-timer-progress"
-              class="question-timer-progress"
-              cx="10"
-              cy="10"
-              r="8"
-              pathLength="100"
-            ></circle>
-          </svg>
-          <span id="question-dock-timer-value" class="question-timer-value"></span>
-        </div>
-      </div>
-      <div id="question-dock-body" class="question-dock-body"></div>
-      <div class="question-dock-foot">
-        <button id="question-dock-back" class="pill compact" type="button">
-          Back
-        </button>
-        <button id="question-dock-next" class="pill primary" type="button">
-          Next
-        </button>
-      </div>
-    </div>
-
-    <div
-      id="catalog"
-      class="catalog hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Tool"
-      aria-hidden="true"
-    >
-      <button
-        id="catalog-close"
-        class="pill compact catalog-close"
-        type="button"
-        aria-label="关闭"
-      >
-        ×
-      </button>
-      <div class="catalog-body">
-        <aside class="catalog-side">
-          <div id="catalog-categories" class="catalog-categories"></div>
-        </aside>
-        <section class="catalog-main">
-          <div id="catalog-list" class="catalog-list"></div>
-        </section>
-      </div>
-      <div class="edge-blur edge-blur-short edge-blur-top" aria-hidden="true"></div>
-      <div class="edge-blur edge-blur-short edge-blur-bottom" aria-hidden="true"></div>
-    </div>
-
-    <div
-      id="mcp-overlay"
-      class="mcp hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-label="MCP"
-      aria-hidden="true"
-    >
-      <button
-        id="mcp-close"
-        class="pill compact mcp-close"
-        type="button"
-        aria-label="关闭"
-      >
-        ×
-      </button>
-      <div class="mcp-body">
-        <aside class="mcp-side">
-          <div id="mcp-server-list" class="mcp-server-list"></div>
-        </aside>
-        <section class="mcp-main">
-          <div id="mcp-empty" class="mcp-empty">
-            还没有 MCP 服务器，让 Agent 帮你添加
-          </div>
-          <div id="mcp-detail" class="mcp-detail hidden">
-            <header class="mcp-head">
-              <div class="mcp-identity">
-                <div class="mcp-title-wrap">
-                  <div class="mcp-subline">
-                    <span id="mcp-title" class="mcp-name">MCP</span>
-                    <span id="mcp-status" class="mcp-status idle">未连接</span>
-                    <span id="mcp-transport" class="mcp-transport">STDIO</span>
-                  </div>
-                </div>
-              </div>
-              <div class="mcp-actions">
-                <button id="mcp-refresh" class="pill compact" type="button">
-                  刷新
-                </button>
-                <button id="mcp-reconnect" class="pill compact" type="button">
-                  重连
-                </button>
-                <button id="mcp-edit" class="pill compact" type="button">
-                  编辑
-                </button>
-                <button
-                  id="mcp-delete"
-                  class="pill compact danger"
-                  type="button"
-                >
-                  删除
-                </button>
-              </div>
-            </header>
-            <div id="mcp-error" class="mcp-error hidden"></div>
-            <nav id="mcp-tabs" class="mcp-tabs">
-              <button type="button" data-tab="overview">
-                概览<span class="mcp-tab-count"></span>
-              </button>
-              <button type="button" data-tab="tools">
-                工具<span class="mcp-tab-count"></span>
-              </button>
-              <button type="button" data-tab="resources">
-                资源<span class="mcp-tab-count"></span>
-              </button>
-              <button type="button" data-tab="prompts">
-                提示词<span class="mcp-tab-count"></span>
-              </button>
-              <button type="button" data-tab="logs">
-                日志<span class="mcp-tab-count"></span>
-              </button>
-            </nav>
-            <div id="mcp-tab-body" class="mcp-tab-body"></div>
-          </div>
-        </section>
-      </div>
-      <div class="edge-blur edge-blur-short edge-blur-top" aria-hidden="true"></div>
-      <div
-        class="edge-blur edge-blur-short edge-blur-bottom"
-        aria-hidden="true"
-      ></div>
-      <div id="mcp-toast" class="mcp-toast hidden" aria-live="polite"></div>
-    </div>
-
-    <div id="mcp-form-overlay" class="overlay hidden" aria-hidden="true">
-      <div class="overlay-panel mcp-form-panel">
-        <div class="mcp-form-scroll">
-          <div id="mcp-form-fields" class="mcp-form-fields">
-            <div class="mcp-field">
-              <span class="mcp-label">名称</span>
-              <input
-                id="mcp-form-name"
-                class="mcp-input"
-                type="text"
-                spellcheck="false"
-                placeholder="my-mcp-server"
-              />
-            </div>
-            <div class="mcp-field full">
-              <span class="mcp-label">传输方式</span>
-              <div id="mcp-form-transport" class="segmented">
-                <button
-                  class="pill compact"
-                  type="button"
-                  data-transport="stdio"
-                  aria-pressed="true"
-                >
-                  STDIO
-                </button>
-                <button
-                  class="pill compact"
-                  type="button"
-                  data-transport="http"
-                  aria-pressed="false"
-                >
-                  Streamable HTTP
-                </button>
-                <button
-                  class="pill compact"
-                  type="button"
-                  data-transport="sse"
-                  aria-pressed="false"
-                >
-                  SSE
-                </button>
-              </div>
-            </div>
-            <div id="mcp-form-stdio" class="mcp-form-group">
-              <div class="mcp-field full">
-                <span class="mcp-label">命令</span>
-                <input
-                  id="mcp-form-command"
-                  class="mcp-input"
-                  type="text"
-                  spellcheck="false"
-                  placeholder="npx"
-                />
-                <span class="mcp-field-desc">
-                  例如 npx、node
-                </span>
-              </div>
-              <div class="mcp-field full">
-                <span class="mcp-label">参数（每行一个）</span>
-                <textarea
-                  id="mcp-form-args"
-                  class="mcp-textarea"
-                  rows="4"
-                  spellcheck="false"
-                  placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;D:\Dev"
-                ></textarea>
-              </div>
-              <div class="mcp-field">
-                <span class="mcp-label">工作目录（可选）</span>
-                <input
-                  id="mcp-form-cwd"
-                  class="mcp-input"
-                  type="text"
-                  spellcheck="false"
-                  placeholder="D:\Dev\my-server"
-                />
-              </div>
-              <div class="mcp-field">
-                <span class="mcp-label">环境变量 KEY=VALUE（每行一个）</span>
-                <textarea
-                  id="mcp-form-env"
-                  class="mcp-textarea"
-                  rows="4"
-                  spellcheck="false"
-                  placeholder="API_KEY=..."
-                ></textarea>
-              </div>
-            </div>
-            <div id="mcp-form-remote" class="mcp-form-group hidden">
-              <div class="mcp-field full">
-                <span class="mcp-label">URL</span>
-                <input
-                  id="mcp-form-url"
-                  class="mcp-input"
-                  type="url"
-                  spellcheck="false"
-                  placeholder="https://example.com/mcp"
-                />
-              </div>
-              <div class="mcp-field full">
-                <span class="mcp-label">Headers KEY=VALUE（每行一个）</span>
-                <textarea
-                  id="mcp-form-headers"
-                  class="mcp-textarea"
-                  rows="4"
-                  spellcheck="false"
-                  placeholder="Authorization=Bearer ..."
-                ></textarea>
-              </div>
-            </div>
-          </div>
-          <div id="mcp-form-error" class="mcp-inline-error hidden"></div>
-        </div>
-        <div class="overlay-actions">
-          <button id="mcp-form-cancel" class="pill" type="button">
-            Cancel
-          </button>
-          <button id="mcp-form-save" class="pill primary" type="button">
-            Save
-          </button>
-        </div>
-        <div
-          class="edge-blur edge-blur-short edge-blur-top"
-          aria-hidden="true"
-        ></div>
-        <div
-          class="edge-blur edge-blur-short edge-blur-bottom"
-          aria-hidden="true"
-        ></div>
-      </div>
-    </div>
-
-    <div id="mcp-config" class="mcp-config hidden" role="dialog" aria-modal="true" aria-label="MCP" aria-hidden="true">
-      <div class="mcp-config-panel">
-        <div class="mcp-config-head">
-          <span id="mcp-config-summary" class="mcp-config-summary"></span>
-        </div>
-        <div id="mcp-config-grid" class="mcp-config-grid"></div>
-      </div>
-    </div>
-
-    <div id="web-content" class="web-content hidden" aria-hidden="true">
-      <div id="web-content-body" class="web-content-body"></div>
-      <div class="edge-blur edge-blur-top" aria-hidden="true"></div>
-      <div class="edge-blur edge-blur-bottom" aria-hidden="true"></div>
-    </div>
-
-    <button
-      id="mobile-compose"
-      class="mobile-compose"
-      type="button"
-      aria-label="New message"
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M12 5v14M5 12h14" />
-      </svg>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>YAH - Yet Another Harness</title>
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/canvas.css" />
+  <link rel="stylesheet" href="/css/modals.css" />
+</head>
+<body>
+  <div id="app">
+    <button class="win-notify-btn" id="win-notify" type="button" title="没有等待人工处理的内容" aria-label="没有等待人工处理的内容">
+      <svg class="win-notify-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 6-2.5 8.5h17C20.5 15 18 15 18 9Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>
+      <span class="win-notify-count" id="win-notify-count" hidden></span>
     </button>
-
-    <div id="rename-overlay" class="overlay hidden" aria-hidden="true">
-      <div class="overlay-panel rename-panel">
-        <input
-          id="rename-input"
-          class="text-input"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-        />
-        <div class="overlay-actions">
-          <button id="rename-cancel" class="pill" type="button">Cancel</button>
-          <button id="rename-save" class="pill primary" type="button">
-            Save
-          </button>
-        </div>
-        <div
-          class="edge-blur edge-blur-short edge-blur-top"
-          aria-hidden="true"
-        ></div>
-        <div
-          class="edge-blur edge-blur-short edge-blur-bottom"
-          aria-hidden="true"
-        ></div>
-      </div>
+    <div class="window-controls" aria-label="窗口控制">
+      <button class="win-btn" id="win-min" type="button" title="最小化" aria-label="最小化">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
+      <button class="win-btn" id="win-max" type="button" title="最大化" aria-label="最大化">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+      </button>
+      <button class="win-btn close" id="win-close" type="button" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
     </div>
 
-    <div id="confirm-overlay" class="overlay hidden" aria-hidden="true">
-      <div class="overlay-panel confirm-panel">
-        <p id="confirm-text" class="confirm-text"></p>
-        <div class="overlay-actions">
-          <button id="confirm-cancel" class="pill" type="button">
-            Cancel
+    <div class="app-body" id="app-body">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-topbar">
+          <button class="sidebar-icon-btn sidebar-toggle" id="sidebar-toggle" type="button" title="隐藏左边栏" aria-label="隐藏左边栏">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>
           </button>
-          <button id="confirm-ok" class="pill danger-solid" type="button">
-            Delete
+          <button class="sidebar-icon-btn sidebar-system-btn" id="system-menu-toggle" type="button" title="Agent / Tools / Provider / Setting" aria-label="打开系统菜单" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9"/><circle cx="15.5" cy="7" r="2.2"/><path d="M17.7 7H20"/><path d="M4 12h2.3"/><circle cx="8.5" cy="12" r="2.2"/><path d="M10.7 12H20"/><path d="M4 17h10"/><circle cx="16.5" cy="17" r="2.2"/><path d="M18.7 17H20"/></svg>
           </button>
-        </div>
-        <div
-          class="edge-blur edge-blur-short edge-blur-top"
-          aria-hidden="true"
-        ></div>
-        <div
-          class="edge-blur edge-blur-short edge-blur-bottom"
-          aria-hidden="true"
-        ></div>
-      </div>
-    </div>
-
-    <div id="skill-args-overlay" class="overlay hidden" aria-hidden="true">
-      <div class="overlay-panel skill-args-panel">
-        <p id="skill-args-desc" class="muted small"></p>
-        <div id="skill-args-fields" class="skill-args-fields"></div>
-        <div id="skill-args-error" class="skill-args-error hidden"></div>
-        <div class="overlay-actions">
-          <button id="skill-args-cancel" class="pill" type="button">
-            Cancel
-          </button>
-          <button id="skill-args-attach" class="pill primary" type="button">
-            Attach
+          <button class="sidebar-icon-btn add-project" id="add-project" type="button" title="创建项目" aria-label="创建项目">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           </button>
         </div>
-        <div
-          class="edge-blur edge-blur-short edge-blur-top"
-          aria-hidden="true"
-        ></div>
-        <div
-          class="edge-blur edge-blur-short edge-blur-bottom"
-          aria-hidden="true"
-        ></div>
-      </div>
-    </div>
-
-    <div id="project-overlay" class="overlay hidden" aria-hidden="true">
-      <div class="overlay-panel project-panel">
-        <label class="project-field">
-          <span class="project-field-label">工作区名称</span>
-          <input
-            id="project-name"
-            class="text-input"
-            type="text"
-            spellcheck="false"
-            placeholder="Workspace"
-          />
-        </label>
-        <div
-          id="project-drop"
-          class="project-drop"
-          tabindex="0"
-          aria-label="添加开发目录"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-            <path d="M12 11v5M9.5 13.5 12 11l2.5 2.5" />
-          </svg>
-        </div>
-        <div id="project-dirs" class="project-dirs"></div>
-        <div id="project-error" class="project-error hidden"></div>
-        <div class="overlay-actions">
-          <button id="project-cancel" class="pill" type="button">
-            Cancel
-          </button>
-          <button id="project-save" class="pill primary" type="button">
-            Create
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div
-      id="approval-overlay"
-      class="approval-dock hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-label="File access approval"
-      aria-hidden="true"
-    >
-      <div class="approval-dock-head">
-        <div class="approval-dock-copy">
-          <span class="approval-kicker">FILE ACCESS</span>
-          <span class="approval-text">访问项目目录之外的路径</span>
-        </div>
-        <span id="approval-tool" class="approval-tool-badge">file</span>
-      </div>
-      <div class="approval-dock-body">
-        <div id="approval-path" class="approval-path"></div>
-        <div class="approval-dirs">
-          <div class="approval-dirs-label">当前项目目录</div>
-          <div id="approval-dirs"></div>
-        </div>
-      </div>
-      <div class="approval-dock-foot">
-        <button id="approval-deny" class="pill compact" type="button">
-          拒绝
-        </button>
-        <button id="approval-allow" class="pill primary" type="button">
-          允许一次
-        </button>
-      </div>
-    </div>
-
-    <div id="goal-overlay" class="overlay hidden" aria-hidden="true">
-      <div class="overlay-panel goal-panel">
-        <label class="goal-field">
-          <span class="goal-field-label">目标</span>
-          <textarea
-            id="goal-objective"
-            class="text-input goal-objective-input"
-            rows="5"
-            spellcheck="false"
-            placeholder="描述最终状态和验证方式…"
-          ></textarea>
-        </label>
-        <label class="goal-field">
-          <span class="goal-field-label">Token 预算（可选）</span>
-          <input
-            id="goal-budget"
-            class="text-input"
-            type="number"
-            min="1000"
-            step="1000"
-            placeholder="留空不限"
-          />
-        </label>
-        <p class="goal-hint">
-          目标保存在当前对话，每轮自动检查
-        </p>
-        <div id="goal-error" class="goal-error hidden"></div>
-        <div class="overlay-actions">
-          <button id="goal-cancel" class="pill" type="button">Cancel</button>
-          <button id="goal-start" class="pill primary" type="button">
-            Start Goal
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div id="canvas" class="overlay canvas-overlay hidden" aria-hidden="true">
-      <main id="canvas-stage" class="canvas-stage">
-        <div id="canvas-grid" class="canvas-grid" aria-hidden="true"></div>
-        <div id="canvas-world" class="canvas-world">
-          <div id="canvas-zoom" class="canvas-zoom">
-            <div id="canvas-nodes" class="canvas-nodes"></div>
+        <div class="sidebar-scroll" id="sidebar-scroll">
+          <div class="sidebar-trees" id="sidebar-trees">
+            <div class="project-groups" id="project-groups"></div>
           </div>
         </div>
-        <div id="canvas-marquee" class="canvas-marquee hidden" aria-hidden="true"></div>
-        <div id="canvas-empty" class="canvas-empty">
-          还没有项目 · 点击创建
+      </aside>
+      <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整左边栏宽度"></div>
+
+      <main class="canvas-wrap" id="canvas-wrap">
+        <div class="canvas-viewport" id="viewport">
+          <div class="canvas-world" id="world">
+            <svg class="edges" id="edges" aria-hidden="true"></svg>
+            <div class="nodes" id="nodes"></div>
+          </div>
+          <div class="marquee-box" id="marquee-box" aria-hidden="true"></div>
         </div>
-        <div
-          id="canvas-zoom-indicator"
-          class="canvas-zoom-indicator"
-          aria-hidden="true"
-        >
-          100%
-        </div>
-        <div id="manager-composer" class="manager-composer hidden" aria-hidden="true">
-          <div
-            class="manager-composer-content"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="manager-composer-title"
-          >
-            <div class="manager-composer-kicker">项目经理</div>
-            <h3 id="manager-composer-title">新建项目经理</h3>
-            <div id="manager-fixed-agent" class="manager-fixed-agent">项目经理 · 管理类</div>
-            <input
-              id="manager-name"
-              class="manager-name-input"
-              type="text"
-              maxlength="80"
-              autocomplete="off"
-              aria-label="项目名称"
-              placeholder="项目名称"
-            />
-            <div id="manager-engineer-field" class="manager-engineer-field hidden">
-              <label class="manager-engineer-label" for="manager-engineer-count">
-                工程师（含架构师）
-              </label>
-              <input
-                id="manager-engineer-count"
-                class="manager-engineer-count"
-                type="number"
-                min="3"
-                max="12"
-                step="1"
-                value="3"
-                aria-label="工程师数量（含架构师）"
-              />
+
+        <section class="space-overlay" id="space-overlay" aria-hidden="true">
+          <div class="space-dock">
+            <div class="space-top">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/></svg>
+              <b id="space-project">Dev</b><span class="space-slash">/</span><span id="space-mode">新需求</span>
             </div>
-            <div
-              id="manager-drop"
-              class="manager-drop"
-              tabindex="0"
-              role="button"
-              aria-label="拖入文件夹"
-            >
-              <div id="manager-drop-empty" class="manager-drop-empty">
-                <span class="manager-drop-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24">
-                    <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-                  </svg>
-                </span>
-                <span>把文件夹拖到这里</span>
-              </div>
-              <div id="manager-drop-chips" class="manager-drop-chips"></div>
-            </div>
-            <div id="manager-composer-error" class="manager-composer-error" hidden></div>
-            <div class="manager-composer-foot">
-              <button id="manager-cancel" class="pill" type="button">取消</button>
-              <button id="manager-submit" class="pill primary" type="button">创建</button>
+            <div class="space-box">
+              <textarea class="space-input" id="space-input" rows="2" placeholder="输入新需求…" spellcheck="false" autocomplete="off"></textarea>
+              <div class="space-error" id="space-error"></div>
             </div>
           </div>
-        </div>
-      </main>
-    </div>
-
-    <div id="settings-overlay" class="overlay hidden">
-      <div class="overlay-panel settings-panel">
-        <div class="setting-col">
-          <div class="setting-row">
-            <span>OpenCode Go API key</span>
-            <span id="api-key-state" class="muted small">not set</span>
-          </div>
-          <input
-            id="api-key"
-            type="password"
-            class="text-input"
-            autocomplete="off"
-            spellcheck="false"
-          />
-        </div>
-
-        <div class="setting-col gateway-routing-col">
-          <div class="setting-row">
-            <span>模型</span>
-            <span class="muted small">DeepSeek V4.1 Flash · 所有任务统一</span>
-          </div>
-          <div class="setting-row">
-            <span>模型路由</span>
-            <span class="muted small">固定，不可修改</span>
-          </div>
-        </div>
-
-        <div class="divider"></div>
-
-        <div class="setting-col pairing-col">
-          <div class="setting-row">
-            <span>手机连接</span>
-            <span id="pairing-state" class="muted small">加载中…</span>
-          </div>
-          <div class="pairing-card">
-            <img id="pairing-qr" class="pairing-qr" alt="手机连接二维码" />
-            <div class="pairing-info">
-              <div id="pairing-address" class="pairing-address">—</div>
-              <div id="pairing-password" class="pairing-password">—</div>
-              <div class="pairing-hint">同一 Wi-Fi 下扫码连接</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="spacer"></div>
-        <div class="overlay-actions">
-          <button id="reset-settings" class="pill">Reset</button>
-          <button id="done-settings" class="pill primary">Done</button>
-        </div>
-        <div class="edge-blur edge-blur-short edge-blur-top" aria-hidden="true"></div>
-        <div class="edge-blur edge-blur-short edge-blur-bottom" aria-hidden="true"></div>
-      </div>
-    </div>
-
-    <div id="raw-overlay" class="overlay hidden">
-      <div class="overlay-panel raw-panel">
-        <span id="raw-meta" class="muted small raw-meta"></span>
-        <div id="raw-body" class="raw-body"></div>
-        <div class="edge-blur edge-blur-short edge-blur-top" aria-hidden="true"></div>
-        <div class="edge-blur edge-blur-short edge-blur-bottom" aria-hidden="true"></div>
-      </div>
-    </div>
-
-    <section id="archive-page" class="archive-page hidden" aria-hidden="true">
-      <header class="archive-head">
-        <div class="archive-head-copy">
-          <span class="archive-kicker">ARCHIVED</span>
-          <h2 id="archive-node-title">Conversation</h2>
-        </div>
-      </header>
-      <div class="archive-body">
-        <section class="archive-section">
-          <div class="archive-section-head">
-            <span>SUBAGENTS</span>
-            <span id="archive-subagent-count" class="archive-count">0</span>
-          </div>
-          <div id="archive-subagents" class="archive-list"></div>
         </section>
-      </div>
-    </section>
 
-    <script src="resize.js" defer></script>
-    <script src="tool-i18n.js" defer></script>
-    <script src="tool-groups.js" defer></script>
-    <script src="markdown.js" defer></script>
-    <script src="usage-stats.js" defer></script>
-    <script src="mountain-nav.js" defer></script>
-    <script src="renderer.js" defer></script>
-    <script src="mcp-ui.js" defer></script>
-    <script src="archive-ui.js" defer></script>
-  </body>
+        <section class="question-drawer" id="question-drawer" aria-hidden="true">
+          <div class="question-drawer-inner">
+            <div class="question-drawer-head">
+              <div class="question-drawer-text" id="question-text"></div>
+              <div class="question-drawer-progress" id="question-progress"></div>
+            </div>
+            <div class="question-options" id="question-options"></div>
+            <textarea class="question-input" id="question-answer" placeholder="输入回答…"></textarea>
+            <div class="question-error" id="question-error"></div>
+            <div class="question-drawer-foot">
+              <button class="flat-btn question-refuse" id="question-refuse" type="button">拒绝回答</button>
+              <div class="question-drawer-foot-right">
+                <div class="question-dots" id="question-dots"></div>
+                <button class="flat-btn" id="question-prev" type="button">上一题</button>
+                <button class="flat-btn primary" id="question-next" type="button">下一题</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+      <button class="sidebar-restore" id="sidebar-restore" type="button" title="显示左边栏" aria-label="显示左边栏">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>
+      </button>
+      <button class="sidebar-restore sidebar-system-float" id="system-menu-float" type="button" title="Agent / Tools / Provider / Setting" aria-label="打开系统菜单" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9"/><circle cx="15.5" cy="7" r="2.2"/><path d="M17.7 7H20"/><path d="M4 12h2.3"/><circle cx="8.5" cy="12" r="2.2"/><path d="M10.7 12H20"/><path d="M4 17h10"/><circle cx="16.5" cy="17" r="2.2"/><path d="M18.7 17H20"/></svg>
+      </button>
+    </div>
+    <div class="system-menu hidden" id="system-menu" role="menu" aria-hidden="true">
+      <button class="system-menu-item" type="button" role="menuitem" data-system-menu="agent">Agent</button>
+      <button class="system-menu-item" type="button" role="menuitem" data-system-menu="tools">Tools</button>
+      <button class="system-menu-item" type="button" role="menuitem" data-system-menu="provider">Provider</button>
+      <button class="system-menu-item" type="button" role="menuitem" data-system-menu="settings">Setting</button>
+    </div>
+
+    <div class="modal-overlay" id="modal-overlay" aria-hidden="true">
+      <section class="modal" id="modal-box" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <h3 class="modal-title" id="modal-title"></h3>
+          <button class="modal-close" id="modal-close" type="button" title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <div class="modal-tabs hidden" id="modal-tabs"></div>
+        <div class="modal-body" id="modal-body"></div>
+        <div class="modal-foot" id="modal-foot"></div>
+      </section>
+    </div>
+
+    <div class="toast-stack" id="toast-stack"></div>
+    <div class="context-menu hidden" id="context-menu" role="menu" aria-hidden="true"></div>
+  </div>
+
+  <script src="/js/dom.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/state.js"></script>
+  <script src="/js/sidebar.js"></script>
+  <script src="/js/layout.js"></script>
+  <script src="/js/worktree-colors.js"></script>
+  <script src="/js/merge-blocks-ui.js"></script>
+  <script src="/js/node-card.js"></script>
+  <script src="/js/group-ui.js"></script>
+  <script src="/js/canvas.js"></script>
+  <script src="/js/modals.js"></script>
+  <script src="/js/contextmenu.js"></script>
+  <script src="/js/question-drawer.js"></script>
+  <script src="/js/window-drag.js"></script>
+  <script src="/js/app.js"></script>
+</body>
 </html>

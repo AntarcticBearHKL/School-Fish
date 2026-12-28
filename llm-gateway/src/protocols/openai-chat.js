@@ -21,6 +21,9 @@ function contentForMessage(message) {
     if (!part || typeof part !== 'object') continue;
     if (part.type === 'text') {
       if (part.text) parts.push({ type: 'text', text: String(part.text) });
+    } else if (part.type === 'image_url') {
+      const url = String(part.image_url?.url || part.url || '');
+      if (url) parts.push({ type: 'image_url', image_url: { url } });
     } else if (part.type === 'image') {
       const url = imageUrl(part);
       if (url) parts.push({ type: 'image_url', image_url: { url } });

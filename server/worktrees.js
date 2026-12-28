@@ -1,0 +1,499 @@
+'use strict';
+
+// Git worktrees for Agent nodes / parallel branches.
+//
+// Layout under YAH's repo root (default <install>/repo, override YAH_REPO_DIR):
+//   repo/<project-folder>/<6-char-id>/
+//
+// Rules:
+//   - Every Agent node owns a worktree + branch (yah/<id>).
+//   - A task Block that is the first/only child of its parent continues the
+//     parent's worktree ("left subtree" chain stays in one working directory).
+//   - Any additional sibling branch (or an explicit forkWorktree/subagent
+//     creation) forks a new git branch from the parent worktree's current state
+//     and creates a new worktree for it.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const projectLayout = require('./project-layout');
+const store = require('./store');
+const gitOps = require('./git-ops');
+
+const INSTALL_ROOT = path.resolve(__dirname, '..');
+const DEFAULT_REPO_DIR = path.join(INSTALL_ROOT, 'repo');
+const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const ID_LENGTH = 6;
+const BRANCH_PREFIX = 'yah/';
+const MAX_ID_ATTEMPTS = 256;
+
+function repoRoot() {
+  return process.env.YAH_REPO_DIR ? path.resolve(process.env.YAH_REPO_DIR) : DEFAULT_REPO_DIR;
+}
+
+function projectRepoDir(project, projects = []) {
+  return path.join(repoRoot(), projectLayout.folderNameFor(project, projects));
+}
+
+function worktreePath(project, projects, worktreeId) {
+  return path.join(projectRepoDir(project, projects), String(worktreeId || ''));
+}
+
+function mergeTargetMeta(meta) {
+  const id = String(meta?.mergeTargetWorktreeId || '').trim();
+  if (!id) return {};
+  return {
+    mergeTargetWorktreeId: id,
+    mergeTargetBranch: String(meta?.mergeTargetBranch || '').trim() || branchNameFor(id),
+  };
+}
+
+function branchNameFor(worktreeId) {
+  return `${BRANCH_PREFIX}${worktreeId}`;
+}
+
+function gitArgs(cwd, args, options = {}) {
+  const result = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: Number(options.timeout) || 60000,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0 && !options.allowFail) {
+    throw new Error(String(result.stderr || result.stdout || `git ${args[0]} exited ${result.status}`).trim());
+  }
+  return result;
+}
+
+function hasGitDir(workspace) {
+  return !!workspace && fs.existsSync(path.join(workspace, '.git'));
+}
+
+function isValidRepo(workspace) {
+  if (!hasGitDir(workspace)) return false;
+  const result = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], {
+    cwd: workspace, encoding: 'utf8', windowsHide: true,
+  });
+  return result.status === 0 && String(result.stdout || '').trim() === 'true';
+}
+
+function hasHead(workspace) {
+  const result = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], {
+    cwd: workspace, encoding: 'utf8', windowsHide: true,
+  });
+  return result.status === 0;
+}
+
+function branchExists(workspace, branch) {
+  const result = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], {
+    cwd: workspace, encoding: 'utf8', windowsHide: true,
+  });
+  return result.status === 0;
+}
+
+function gitConfigValue(workspace, key) {
+  const result = spawnSync('git', ['config', '--get', key], {
+    cwd: workspace, encoding: 'utf8', windowsHide: true,
+  });
+  return result.status === 0 ? String(result.stdout || '').trim() : '';
+}
+
+function identityArgs(workspace) {
+  const args = [];
+  if (!gitConfigValue(workspace, 'user.name')) args.push('-c', 'user.name=YAH');
+  if (!gitConfigValue(workspace, 'user.email')) args.push('-c', 'user.email=yah@local');
+  return args;
+}
+
+function commitAll(workspace, message, options = {}) {
+  if (options.add !== false) gitArgs(workspace, ['add', '-A']);
+  const args = [...identityArgs(workspace), 'commit'];
+  if (options.allowEmpty) args.push('--allow-empty');
+  args.push('-m', String(message || 'update'));
+  return gitArgs(workspace, args);
+}
+
+// Called when a project is first created (no .git yet): git init + initial
+// commit. Existing repositories are never touched here.
+function initProjectRepository(workspace) {
+  gitArgs(workspace, ['init']);
+  commitAll(workspace, 'Initial commit', { allowEmpty: true });
+  return { workspaceDir: workspace, gitDir: path.join(workspace, '.git'), initialized: true };
+}
+
+// Make sure the project's git repository can host worktrees. Existing repos
+// with commits are left alone; an existing repo with an unborn HEAD (created
+// before initial-commit support) receives a one-time baseline commit.
+function ensureRepoReady(project) {
+  const workspace = projectLayout.workspaceDirFor(project);
+  if (!workspace) throw new Error('project directory not found');
+  const gitDir = path.join(workspace, '.git');
+  if (!fs.existsSync(gitDir)) {
+    initProjectRepository(workspace);
+    return { workspaceDir: workspace, gitDir, initialized: true, committed: true };
+  }
+  if (!isValidRepo(workspace)) throw new Error('project .git is not a valid git repository');
+  if (!hasHead(workspace)) {
+    commitAll(workspace, 'Initial commit', { allowEmpty: true });
+    return { workspaceDir: workspace, gitDir, initialized: false, committed: true };
+  }
+  return { workspaceDir: workspace, gitDir, initialized: false, committed: false };
+}
+
+function randomWorktreeId() {
+  const bytes = crypto.randomBytes(ID_LENGTH);
+  let id = '';
+  for (let i = 0; i < ID_LENGTH; i += 1) id += ID_ALPHABET[bytes[i] % ID_ALPHABET.length];
+  return id;
+}
+
+function allocateIdentity(project, projects, workspace) {
+  const folder = projectRepoDir(project, projects);
+  for (let attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt += 1) {
+    const id = randomWorktreeId();
+    const branch = branchNameFor(id);
+    const dir = path.join(folder, id);
+    if (fs.existsSync(dir)) continue;
+    if (branchExists(workspace, branch)) continue;
+    return { id, branch, dir, folder };
+  }
+  throw new Error('could not allocate a unique 6-character worktree id');
+}
+
+function metaFrom(entry) {
+  return { worktreeId: entry.worktreeId, worktreeBranch: entry.worktreeBranch };
+}
+
+function registerWorktree(project, projects, workspace, options = {}) {
+  const baseRef = String(options.baseRef || 'HEAD');
+  const ident = allocateIdentity(project, projects, workspace);
+  fs.mkdirSync(ident.folder, { recursive: true });
+  gitArgs(workspace, ['worktree', 'add', '-b', ident.branch, ident.dir, baseRef]);
+  return { worktreeId: ident.id, worktreeBranch: ident.branch, worktreePath: ident.dir };
+}
+
+function commitWorktreeSnapshot(cwd, message) {
+  if (!cwd || !fs.existsSync(cwd)) return false;
+  const status = gitArgs(cwd, ['status', '--porcelain'], { allowFail: true });
+  if (status.status !== 0 || !String(status.stdout || '').trim()) return false;
+  commitAll(cwd, message || 'YAH: snapshot before branch');
+  return true;
+}
+
+function ensureWorktreeExists(project, projects, meta) {
+  if (!meta?.worktreeId) return null;
+  const workspace = projectLayout.workspaceDirFor(project);
+  if (!workspace || !hasGitDir(workspace)) return null;
+  const id = String(meta.worktreeId);
+  const branch = String(meta.worktreeBranch || branchNameFor(id));
+  const dir = worktreePath(project, projects, id);
+  if (fs.existsSync(dir)) {
+    // Repair missing/broken branch metadata if needed.
+    if (!meta.worktreeBranch) meta.worktreeBranch = branch;
+    return dir;
+  }
+  try {
+    gitArgs(workspace, ['worktree', 'prune'], { allowFail: true });
+    fs.mkdirSync(projectRepoDir(project, projects), { recursive: true });
+    if (branchExists(workspace, branch)) {
+      gitArgs(workspace, ['worktree', 'add', dir, branch]);
+    } else {
+      gitArgs(workspace, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
+    }
+    return dir;
+  } catch (error) {
+    console.error(`worktree restore failed for ${id}:`, error?.message || error);
+    return null;
+  }
+}
+
+// The fixed mainline of a project is the branch checked out when the project
+// repository is first bound (normally master/main). It is stored on the
+// project so later checkouts of other branches in the workspace never change
+// which branch worktrees fork from and merge back into.
+function ensureProjectMainBranch(project) {
+  if (!project) return '';
+  const workspace = projectLayout.workspaceDirFor(project);
+  if (!workspace || !isValidRepo(workspace)) return '';
+  const stored = String(store.getProject(project.id)?.mainBranch || project.mainBranch || '');
+  if (stored && branchExists(workspace, stored)) return stored;
+  let branch = gitOps.currentBranch(workspace);
+  if (branch && !branchExists(workspace, branch)) branch = '';
+  if (!branch && branchExists(workspace, 'main')) branch = 'main';
+  if (!branch && branchExists(workspace, 'master')) branch = 'master';
+  if (!branch) return '';
+  try { store.updateProjectMainBranch(project.id, branch); } catch (_) {}
+  return branch;
+}
+
+function mainBranchFor(project) {
+  return ensureProjectMainBranch(project) || 'HEAD';
+}
+
+function createAgentWorktree(project, projects = []) {
+  const repo = ensureRepoReady(project);
+  const mainBranch = ensureProjectMainBranch(project);
+  const baseRef = mainBranch && branchExists(repo.workspaceDir, mainBranch) ? mainBranch : 'HEAD';
+  return metaFrom(registerWorktree(project, projects, repo.workspaceDir, { baseRef }));
+}
+
+// First child on a chain inherits the parent worktree; additional branches or
+// explicit subagents fork a new branch from the parent worktree's current state.
+function resolveChildWorktree(project, projects = [], options = {}) {
+  const parentMeta = options.parentMeta || {};
+  const parentId = parentMeta.worktreeId ? String(parentMeta.worktreeId) : '';
+  const parentBranch = parentMeta.worktreeBranch ? String(parentMeta.worktreeBranch) : (parentId ? branchNameFor(parentId) : '');
+  const fork = options.fork === true;
+  const siblingsCount = Math.max(0, Number(options.siblingsCount) || 0);
+  if (!fork && siblingsCount === 0 && parentId) {
+    return { worktreeId: parentId, worktreeBranch: parentBranch || branchNameFor(parentId) };
+  }
+  const repo = ensureRepoReady(project);
+  if (!parentId) {
+    return metaFrom(registerWorktree(project, projects, repo.workspaceDir, { baseRef: 'HEAD' }));
+  }
+  const parentDir = ensureWorktreeExists(project, projects, { worktreeId: parentId, worktreeBranch: parentBranch });
+  if (parentDir) {
+    try {
+      commitWorktreeSnapshot(parentDir, `YAH: snapshot before branch from ${parentId}`);
+    } catch (error) {
+      console.error(`worktree snapshot failed for ${parentId}:`, error?.message || error);
+    }
+  }
+  const baseRef = parentBranch && branchExists(repo.workspaceDir, parentBranch) ? parentBranch : 'HEAD';
+  return metaFrom(registerWorktree(project, projects, repo.workspaceDir, { baseRef }));
+}
+
+function worktreePathForBlock(block) {
+  const meta = block?.inputMeta || {};
+  if (!meta.worktreeId) return null;
+  const convRow = block.conversationId ? store.getConversationRow(block.conversationId) : null;
+  if (!convRow) return null;
+  const project = store.getProject(convRow.project_id);
+  if (!project) return null;
+  const dir = worktreePath(project, store.listProjects(), meta.worktreeId);
+  return fs.existsSync(dir) ? dir : null;
+}
+
+function metaIfChanged(block, nextMeta) {
+  const meta = block.inputMeta || {};
+  if (meta.worktreeId === nextMeta.worktreeId && meta.worktreeBranch === nextMeta.worktreeBranch) return false;
+  return true;
+}
+
+// Backfill every project's existing Agent/task tree so all canvas nodes have
+// worktree metadata (Agent nodes own one; branches fork from their parent).
+function ensureProjectWorktrees(project, projects = []) {
+  let changed = 0;
+  const conversations = store.listConversations(project.id);
+  for (const conv of conversations) {
+    const blocks = store.listBlocks(conv.id, { includeCompacted: true });
+    if (!blocks.length) continue;
+    const childrenByParent = new Map();
+    for (const block of blocks) {
+      if (block.kind === 'agent') continue;
+      const key = block.parentBlockId || '';
+      if (!childrenByParent.has(key)) childrenByParent.set(key, []);
+      childrenByParent.get(key).push(block);
+    }
+    const visited = new Set();
+
+    const persist = (block, nextMeta) => {
+      if (!nextMeta.worktreeId || !metaIfChanged(block, nextMeta)) return;
+      const merged = { ...(block.inputMeta || {}), worktreeId: nextMeta.worktreeId, worktreeBranch: nextMeta.worktreeBranch };
+      store.updateBlock(block.id, { inputMeta: merged });
+      block.inputMeta = merged;
+      changed += 1;
+    };
+
+    const visit = (block, parentMeta, siblingIndex) => {
+      if (!block || visited.has(block.id)) return;
+      visited.add(block.id);
+      const current = block.inputMeta || {};
+      let nextMeta = { worktreeId: current.worktreeId || '', worktreeBranch: current.worktreeBranch || '' };
+      if (block.kind === 'agent') {
+        if (nextMeta.worktreeId) {
+          const dir = ensureWorktreeExists(project, projects, nextMeta);
+          if (!dir) {
+            try { nextMeta = createAgentWorktree(project, projects); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
+          } else if (!nextMeta.worktreeBranch) {
+            nextMeta.worktreeBranch = branchNameFor(nextMeta.worktreeId);
+          }
+        } else {
+          try { nextMeta = createAgentWorktree(project, projects); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
+        }
+      } else if (block.kind === 'task') {
+        if (nextMeta.worktreeId) {
+          const dir = ensureWorktreeExists(project, projects, nextMeta);
+          if (!dir) nextMeta = { worktreeId: '', worktreeBranch: '' };
+          else if (!nextMeta.worktreeBranch) nextMeta.worktreeBranch = branchNameFor(nextMeta.worktreeId);
+        }
+        if (!nextMeta.worktreeId) {
+          try {
+            const resolved = resolveChildWorktree(project, projects, {
+              parentMeta,
+              siblingsCount: parentMeta ? siblingIndex : 0,
+              fork: !parentMeta,
+            });
+            nextMeta = { worktreeId: resolved.worktreeId, worktreeBranch: resolved.worktreeBranch };
+          } catch (error) {
+            console.error(`task worktree backfill failed:`, error?.message || error);
+          }
+        }
+      }
+      persist(block, nextMeta);
+      const effectiveParent = nextMeta.worktreeId ? nextMeta : null;
+      const kids = (childrenByParent.get(block.id) || [])
+        .filter(k => k.kind === 'task' || k.kind === 'compact')
+        .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+      let taskIndex = 0;
+      for (const kid of kids) {
+        if (kid.kind === 'compact') {
+          if (effectiveParent) {
+            const merged = { ...(kid.inputMeta || {}), worktreeId: effectiveParent.worktreeId, worktreeBranch: effectiveParent.worktreeBranch };
+            if (kid.inputMeta?.worktreeId !== effectiveParent.worktreeId) {
+              store.updateBlock(kid.id, { inputMeta: merged });
+              changed += 1;
+            }
+            visited.add(kid.id);
+          }
+          continue;
+        }
+        visit(kid, effectiveParent, taskIndex);
+        taskIndex += 1;
+      }
+    };
+
+    const topAgents = blocks.filter(b => b.kind === 'agent' && !b.parentBlockId).sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    for (const agent of topAgents) visit(agent, null, 0);
+    // Orphan task blocks (no Agent root) also get a standalone worktree.
+    for (const block of blocks.sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0))) {
+      if (block.kind === 'task' && !visited.has(block.id)) visit(block, null, 0);
+    }
+  }
+  return changed;
+}
+
+function ensureAllProjectWorktrees(projects = []) {
+  const list = Array.isArray(projects) ? projects : [];
+  let changed = 0;
+  for (const project of list) {
+    try {
+      changed += ensureProjectWorktrees(project, list);
+    } catch (error) {
+      console.error(`worktree backfill failed for project ${project?.id}:`, error?.message || error);
+    }
+  }
+  return changed;
+}
+
+function getBlockWorktree(block) {
+  if (!block) return null;
+  const convRow = store.getConversationRow(block.conversationId);
+  if (!convRow) return null;
+  const project = store.getProject(convRow.project_id);
+  if (!project) return null;
+  const projects = store.listProjects();
+  let meta = block.inputMeta || {};
+  let dir = meta.worktreeId ? worktreePath(project, projects, meta.worktreeId) : null;
+  if (meta.worktreeId && !fs.existsSync(dir)) dir = ensureWorktreeExists(project, projects, meta);
+  if (!meta.worktreeId) {
+    ensureProjectWorktrees(project, projects);
+    const fresh = store.getBlock(block.id);
+    meta = fresh?.inputMeta || {};
+    dir = meta.worktreeId ? worktreePath(project, projects, meta.worktreeId) : null;
+  }
+  if (!meta.worktreeId || !dir || !fs.existsSync(dir)) return null;
+  return {
+    worktreeId: meta.worktreeId,
+    branch: meta.worktreeBranch || branchNameFor(meta.worktreeId),
+    path: dir,
+  };
+}
+
+function removeProjectWorktrees(project, projects = []) {
+  if (!project) return false;
+  const folder = projectRepoDir(project, projects);
+  if (!fs.existsSync(folder)) return false;
+  const workspace = projectLayout.workspaceDirFor(project);
+  if (isValidRepo(workspace)) {
+    let names = [];
+    try { names = fs.readdirSync(folder, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch (_) { names = []; }
+    for (const name of names) {
+      const dir = path.join(folder, name);
+      spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      // Remove the YAH-owned branch that belonged to this worktree once it is
+      // no longer checked out anywhere (non-YAH branches are never touched).
+      if (/^[a-z0-9]{6}$/.test(name) && branchExists(workspace, branchNameFor(name))) {
+        spawnSync('git', ['branch', '-D', branchNameFor(name)], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      }
+    }
+    spawnSync('git', ['worktree', 'prune'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  }
+  try { fs.rmSync(folder, { recursive: true, force: true }); } catch (_) {}
+  return true;
+}
+
+function renameProjectWorktrees(previous, current, projectsBefore = [], projectsAfter = []) {
+  if (!previous || !current) return false;
+  const oldFolder = projectRepoDir(previous, projectsBefore);
+  const newFolder = projectRepoDir(current, projectsAfter);
+  if (oldFolder === newFolder || !fs.existsSync(oldFolder)) return false;
+  const workspace = projectLayout.workspaceDirFor(current);
+  let entries = [];
+  try { entries = fs.readdirSync(oldFolder, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch (_) { entries = []; }
+  if (!entries.length) {
+    try { fs.rmSync(oldFolder, { recursive: true, force: true }); } catch (_) {}
+    return true;
+  }
+  fs.mkdirSync(newFolder, { recursive: true });
+  const validGit = isValidRepo(workspace);
+  for (const name of entries) {
+    const from = path.join(oldFolder, name);
+    const to = path.join(newFolder, name);
+    let moved = false;
+    if (validGit) {
+      const result = spawnSync('git', ['worktree', 'move', from, to], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      moved = result.status === 0;
+      if (!moved) {
+        // Fallback for locked/cross-device folders: move the directory, then
+        // re-link git's administrative files to the new path so the folder
+        // stays a valid worktree.
+        try {
+          fs.renameSync(from, to);
+          moved = true;
+          spawnSync('git', ['worktree', 'repair', to], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+        } catch (_) { moved = false; }
+      }
+    } else {
+      try { fs.renameSync(from, to); moved = true; } catch (_) { moved = false; }
+    }
+    if (!moved) console.error(`worktree rename failed: ${from} -> ${to}`);
+  }
+  if (validGit) spawnSync('git', ['worktree', 'prune'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  try { fs.rmSync(oldFolder, { recursive: true, force: true }); } catch (_) {}
+  return true;
+}
+
+module.exports = {
+  repoRoot,
+  projectRepoDir,
+  worktreePath,
+  branchNameFor,
+  mergeTargetMeta,
+  initProjectRepository,
+  ensureRepoReady,
+  ensureProjectMainBranch,
+  mainBranchFor,
+  createAgentWorktree,
+  resolveChildWorktree,
+  ensureWorktreeExists,
+  worktreePathForBlock,
+  ensureProjectWorktrees,
+  ensureAllProjectWorktrees,
+  getBlockWorktree,
+  removeProjectWorktrees,
+  renameProjectWorktrees,
+  commitWorktreeSnapshot,
+};

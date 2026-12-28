@@ -1,0 +1,353 @@
+'use strict';
+
+// Built-in tool catalog. Overlapping names use OMO's definitions.
+
+function fn(name, description, properties = {}, required = []) {
+  return {
+    type: 'function',
+    function: {
+      name,
+      description,
+      parameters: {
+        type: 'object',
+        properties,
+        ...(required.length ? { required } : {}),
+      },
+    },
+  };
+}
+
+const str = (description) => ({ type: 'string', description });
+const num = (description) => ({ type: 'number', description });
+const bool = (description) => ({ type: 'boolean', description });
+const obj = (description) => ({ type: 'object', description });
+const arr = (description, items) => ({
+  type: 'array',
+  description,
+  ...(items ? { items } : {}),
+});
+
+const SHELL = fn(
+  'shell',
+  'Execute a shell command in the project workspace and return stdout, stderr, and exit code unchanged. On Windows commands run through the configured shell (default Git Bash; cmd.exe / PowerShell / custom can be selected in Settings). ' +
+    'Every process tree still running from a shell command is tracked per Block and automatically terminated when the Block reaches any terminal state (done, error, cancelled, paused or deleted); only background_start / background_adopt services are exempt. If a service must outlive the Block, start it with background_start. ' +
+    'When the command runs longer than timeoutMs (default 120000; 0 disables), execution pauses and asks the user whether to continue waiting instead of failing or killing the command. There is no hardcoded maximum timeout. Supports workdir and timeoutMs.',
+  {
+    command: str('Shell command string to execute'),
+    workdir: str('Working directory'),
+    timeoutMs: num('Timeout in milliseconds before asking whether to continue waiting (default 120000; 0 disables)'),
+  },
+  ['command']
+);
+
+const WEBFETCH = fn(
+  'webfetch',
+  'Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.',
+  {
+    url: str('The HTTP or HTTPS URL to fetch'),
+    format: { type: 'string', enum: ['text', 'markdown', 'html'] },
+    timeout: num('Timeout in seconds (1-120, default 30)'),
+  },
+  ['url']
+);
+
+const WEBSEARCH = fn(
+  'websearch',
+  'Search the public web with DuckDuckGo. Use for current events, facts you are unsure about, or anything beyond training data.',
+  {
+    query: str("Search query, in the user's language if appropriate"),
+    max_results: num('How many results to return (1-8)'),
+  },
+  ['query']
+);
+
+const BACKGROUND_START = fn(
+  'background_start',
+  'Start a sustained project background service (dev server, watcher, npm run dev, a server that must stay up) and return immediately with its id, note and running state. ' +
+    'This is the only tool category allowed to outlive the Block that started it: background services are exempt from terminal Block process cleanup and stay alive until background_stop or natural exit. ' +
+    'Limits: at most 8 running background services per project; use it only for genuine long-running services, never for temporary browser verification pages or one-off finite commands. ' +
+    'The command must stay in the foreground; do not pass a launcher that daemonizes and exits, or the resulting service will not be tracked. Every call requires a short note. The service is listed in the project background list; only its creator can stop it. For a service that is already running, use background_adopt.',
+  {
+    command: str('Foreground shell command to run as a persistent service'),
+    note: str('Short note describing what this background service is for'),
+    workdir: str('Working directory (defaults to the project directory)'),
+  },
+  ['command', 'note']
+);
+const BACKGROUND_LIST = fn(
+  'background_list',
+  "List the project's background services with id, running state, note, creator and command.",
+  {}
+);
+const BACKGROUND_STOP = fn(
+  'background_stop',
+  'Stop a background service by id. Only its creator can stop it.',
+  { id: str('Background service id') },
+  ['id']
+);
+const BACKGROUND_ADOPT = fn(
+  'background_adopt',
+  'Adopt an already-running process as a managed background service. Use this when a server was started outside YAH or before the current YAH session. Requires the process id and a short note. ' +
+    'Limits: at most 8 running background services per project; adopting a PID releases it (and its descendants) from Block shell-child cleanup so it is allowed to survive after the Block finishes. The process then appears in background_list and can be stopped with background_stop.',
+  {
+    pid: num('Process id to adopt'),
+    note: str('Short note describing what this service is for'),
+    port: num('Listening port for reference, optional'),
+    command: str('Command line for display/restart, optional'),
+    workdir: str('Working directory for display/restart, optional'),
+  },
+  ['pid', 'note']
+);
+
+const MOUSE = fn(
+  'mouse',
+  'Control the real Windows mouse. Coordinates are physical screen pixels. Use position to read the cursor, move to place it, click or double-click, drag from one point to another, and scroll. This operates the actual desktop, not a browser page.',
+  {
+    action: {
+      type: 'string',
+      enum: ['position', 'move', 'click', 'drag', 'scroll'],
+      description: 'What to do with the mouse',
+    },
+    x: num('Screen X for move, click or drag start'),
+    y: num('Screen Y for move, click or drag start'),
+    to_x: num('Drag end X'),
+    to_y: num('Drag end Y'),
+    button: {
+      type: 'string',
+      enum: ['left', 'right', 'middle'],
+      description: 'Click button (default left)',
+    },
+    count: num('Click count, 1-3 (default 1)'),
+    duration_ms: num('Drag duration in milliseconds (default 350)'),
+    delta: num('Wheel delta; positive scrolls up, negative down (default 120)'),
+  },
+  ['action']
+);
+const CHROME = fn(
+  'chrome',
+  'Control the shared, project-level Chrome or Edge window over the DevTools Protocol, without Playwright. ' +
+    'Use only when the task actually requires browser/page verification (for static reading use webfetch instead). ' +
+    'Limits: YAH manages ONE shared browser per project; port/profile are not configurable. ' +
+    'Each Block may keep at most 3 tabs — opening another tab automatically closes the oldest tab owned by that Block. ' +
+    'Tabs opened or used by a Block are closed automatically when the Block reaches any terminal state (done, error, cancelled, paused or deleted); the shared browser process is closed automatically once no active Block owns a tab. Never rely on Chrome or its tabs surviving the Block. ' +
+    'Use launch/open to start with the shared profile and remote debugging, then ' +
+    'tabs, activate, read, screenshot, click, type, press, eval, wait, console, network, devtools, ' +
+    'navigate, back, forward, reload, stop, close and status. ' +
+    'read extracts visible text, HTML, headings, links or form fields; click and type use real input events; ' +
+    'console and network show what the page is doing; devtools opens the DevTools frontend for the active tab. ' +
+    'close target "tab" (default) closes one tab; target "browser" closes the whole shared browser immediately. ' +
+    'Coordinates for click are CSS pixels in the page viewport. Chrome is visible by default; headless is optional.',
+  {
+    action: {
+      type: 'string',
+      enum: [
+        'launch',
+        'open',
+        'tabs',
+        'activate',
+        'read',
+        'screenshot',
+        'click',
+        'type',
+        'press',
+        'eval',
+        'wait',
+        'console',
+        'network',
+        'devtools',
+        'navigate',
+        'back',
+        'forward',
+        'reload',
+        'stop',
+        'close',
+        'status',
+      ],
+      description: 'What to do',
+    },
+    url: str('URL to open or navigate to; accepts http(s), file, localhost:port or a bare domain'),
+    tabId: str('Target tab id, id prefix, URL fragment or title fragment; defaults to the active tab'),
+    selector: str('CSS selector for read, click, type, screenshot or wait'),
+    text: str('Text to type, or text to wait for'),
+    expression: str('JavaScript expression for eval'),
+    x: num('Viewport X for click when no selector is given'),
+    y: num('Viewport Y for click when no selector is given'),
+    button: {
+      type: 'string',
+      enum: ['left', 'right', 'middle'],
+      description: 'Mouse button for click (default left)',
+    },
+    clickCount: num('Click count 1-3 (default 1)'),
+    key: str(
+      'Key for press: Enter, Tab, Escape, Backspace, Delete, arrows, PageUp, PageDown, Home, End, Space, F5, F12 or a single character'
+    ),
+    modifiers: arr('Modifier keys for press, e.g. ["ctrl","shift"]', { type: 'string' }),
+    mode: {
+      type: 'string',
+      enum: ['text', 'html', 'summary', 'links', 'forms'],
+      description: 'What read returns (default text)',
+    },
+    maxChars: num('Maximum characters returned by read or eval'),
+    format: {
+      type: 'string',
+      enum: ['png', 'jpeg'],
+      description: 'Screenshot format (default png)',
+    },
+    quality: num('JPEG quality 1-100 (default 82)'),
+    fullPage: bool('Capture the full scrollable page'),
+    path: str('Screenshot output path; defaults to the project .yah/screenshots cache'),
+    timeoutMs: num('Wait timeout for open, navigate or wait (default 10000 or 5000)'),
+    waitFor: {
+      type: 'string',
+      enum: ['selector', 'text', 'url'],
+      description: 'What wait should wait for',
+    },
+    state: {
+      type: 'string',
+      enum: ['attached', 'visible', 'hidden'],
+      description: 'Selector state for wait (default visible)',
+    },
+    level: {
+      type: 'string',
+      enum: ['all', 'error', 'warning', 'info', 'log'],
+      description: 'Console level filter',
+    },
+    limit: num('Maximum console entries or network requests (default 50, max 200)'),
+    filter: str('Only network requests whose URL contains this text'),
+    clear: bool('Clear captured console/network entries after reading, or clear the field before typing'),
+    target: {
+      type: 'string',
+      enum: ['tab', 'browser'],
+      description: 'What close should close: tab (default, one tab) or browser (whole shared browser)',
+    },
+    newWindow: bool('Open a new window instead of a new tab'),
+    devtools: bool('Open DevTools for the active tab, or auto-open them when launching'),
+    headless: bool('Launch Chrome headless (default false; visible Chrome is easier to debug)'),
+    channel: {
+      type: 'string',
+      enum: ['chrome', 'edge'],
+      description: 'Browser to launch (default chrome)',
+    },
+    width: num('Launch window width'),
+    height: num('Launch window height'),
+    waitForLoad: bool('Wait for document readyState complete after open (default true)'),
+    ignoreCache: bool('Reload with a cache bypass'),
+    awaitPromise: bool('Await promises returned by eval (default true)'),
+    waitMs: num('Milliseconds to wait after click, type or press'),
+    submit: bool('Press Enter after typing'),
+  },
+  ['action']
+);
+const QUESTION = fn(
+  'question',
+  'Ask the user one or more questions. Choose blocking for a critical question only the user can answer: it waits forever and never times out. Choose timed for a non-critical preference or detail: the timer measures user inactivity, every interaction resets it, and when it expires you must continue with your best judgment. Up to five questions; options are optional.',
+  {
+    questions: arr('Questions to ask', {
+      type: 'object',
+      properties: {
+        question: str('Complete question text'),
+        header: str('Very short label'),
+        options: arr('Available choices', {
+          type: 'object',
+          properties: {
+            label: str('Display text'),
+            description: str('Explanation of the choice'),
+          },
+          required: ['label'],
+        }),
+        multiple: bool('Allow selecting more than one choice'),
+      },
+      required: ['question', 'header'],
+    }),
+    mode: {
+      type: 'string',
+      enum: ['blocking', 'timed'],
+      description:
+        'blocking waits forever for an answer; timed proceeds after the user is inactive for timeoutSeconds',
+    },
+    timeoutSeconds: num(
+      'Timed mode inactivity timeout in seconds, 15-3600; every user interaction resets it. Ignored for blocking.'
+    ),
+  },
+  ['questions']
+);
+
+const OPENCODE = [
+  SHELL,
+  WEBFETCH,
+  WEBSEARCH,
+  MOUSE,
+  CHROME,
+  QUESTION,
+];
+
+const OMO = [
+  BACKGROUND_START,
+  BACKGROUND_LIST,
+  BACKGROUND_STOP,
+  BACKGROUND_ADOPT,
+];
+
+const KNOWLEDGE_TOOLS = [
+  fn(
+    'knowledge_get',
+    'Read project knowledge. Every entry has a one-line summary, full content, optional category, tags and format. Omit key to read every entry, or pass a key to read one entry.',
+    { key: str('Knowledge key; omit to return all entries') }
+  ),
+  fn(
+    'knowledge_update',
+    'Create or update one project knowledge entry. Write a concise one-line summary and the complete knowledge content; optionally set category, tags and format. Use a stable descriptive key. This writes project knowledge, not product code.',
+    {
+      key: str('Knowledge key, such as architecture, commands or current-status'),
+      summary: str('One-line plain-text introduction shown in the knowledge list'),
+      content: str('Full knowledge content; Markdown by default, or plain text / JSON'),
+      category: str('Optional category, such as architecture, commands, conventions or status'),
+      tags: arr('Optional search tags', { type: 'string' }),
+      format: {
+        type: 'string',
+        enum: ['markdown', 'text', 'json'],
+        description: 'How the full content should be rendered; default markdown',
+      },
+      value: str('Legacy plain text or JSON string; use summary/content for new entries'),
+      data: obj('Legacy structured JSON value; use summary/content for new entries'),
+    },
+    ['key']
+  ),
+  fn(
+    'knowledge_delete',
+    'Delete one entry from the project knowledge JSON by key.',
+    { key: str('Knowledge key to delete') },
+    ['key']
+  ),
+  fn(
+    'dispatch_tasks',
+    '将当前任务拆分为多个可并行执行的子任务并一次性批量分派。每个子任务会成为当前节点的子节点，各自获得独立 worktree/分支与进入/离开 Merge 块，并继承当前节点链上的上下文；父节点会等待全部子任务结束后收到每个子任务的状态与结果摘要，继续汇总、集成与最终验证，然后才一起合回主分支。任务数量、并发与嵌套均不设上限。子任务应尽量职责独立、避免同时修改同一文件；需要全局验收、汇总或集成的工作留给父节点自己。',
+    {
+      tasks: arr('要分派的子任务列表（至少 1 项，不设上限）。每项都是自包含的任务说明；子任务同时继承父节点链上的上下文。', {
+        type: 'object',
+        properties: {
+          title: str('子任务短标题（可选，用于子节点卡片标题）'),
+          input: str('子任务完整任务说明（目标、范围、涉及文件、验收标准与注意事项）'),
+        },
+        required: ['input'],
+      }),
+    },
+    ['tasks']
+  ),
+];
+
+function mergedDefinitions() {
+  const byName = new Map();
+  for (const definition of [
+    ...OPENCODE,
+    ...OMO,
+    ...KNOWLEDGE_TOOLS,
+  ]) {
+    byName.set(definition.function.name, definition);
+  }
+  return [...byName.values()];
+}
+
+module.exports = {
+  mergedDefinitions,
+};

@@ -8,13 +8,11 @@ const EXAMPLE_CONFIG_FILE = path.join(__dirname, '..', 'config.example.json');
 
 const TASK_NAMES = [
   'chat',
-  'manager',
-  'lead',
-  'research',
+  'assistant',
+  'architect',
+  'researcher',
   'programmer',
   'tester',
-  'writer',
-  'reviewer',
 ];
 
 function normalizeModel(raw) {

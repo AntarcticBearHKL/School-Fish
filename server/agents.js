@@ -1,44 +1,48 @@
 'use strict';
 
-const {
-  MANAGER_AGENT,
-  ROLE_SUBAGENTS,
-  DEFAULT_AGENT_ID,
-} = require('../src/agent-defaults');
+const store = require('./store');
+const { AGENTS } = require('./agent-defaults');
 
-function cloneAgent(agent) {
+// An agent's skills are the active skills owned by it (skills.owner_agent_id).
+// The agent's mandatory prompts always stay first in a stable order, followed
+// by every extra prompt added to that agent.
+function ownedSkillIds(agent) {
+  const owned = store.listSkills(false, { agentId: agent.id }).map(skill => skill.id);
+  const required = agent.requiredSkills.filter(id => owned.includes(id));
+  return [...required, ...owned.filter(id => !required.includes(id))];
+}
+
+function skillRefs(ids) {
+  return ids.map(id => {
+    const skill = store.getSkill(id);
+    if (!skill || skill.status !== 'active') return null;
+    return { id: skill.id, version: skill.latestVersion };
+  }).filter(Boolean);
+}
+
+function listAgents() {
+  return AGENTS.map(agent => ({
+    id: agent.id,
+    name: agent.name,
+    skills: ownedSkillIds(agent),
+    tools: [...agent.tools],
+  }));
+}
+
+function getAgent(agentId) {
+  if (agentId === undefined || agentId === null || agentId === '') return AGENTS[0];
+  const id = String(agentId).trim();
+  return AGENTS.find(agent => agent.id === id) || null;
+}
+
+function resolveAgent(agentId) {
+  const agent = getAgent(agentId) || AGENTS[0];
   return {
-    ...agent,
-    tools: Array.isArray(agent.tools) ? [...agent.tools] : agent.tools,
-    builtin: true,
+    agentId: agent.id,
+    name: agent.name,
+    skills: skillRefs(ownedSkillIds(agent)),
+    tools: [...agent.tools],
   };
 }
 
-function builtinAgents() {
-  return [MANAGER_AGENT, ...ROLE_SUBAGENTS].map(cloneAgent);
-}
-
-function loadAgents() {
-  return builtinAgents();
-}
-
-function getAgent(id) {
-  const key = String(id || '').trim();
-  const agents = builtinAgents();
-  if (!key) {
-    return agents.find((agent) => agent.id === DEFAULT_AGENT_ID) || agents[0];
-  }
-  return (
-    agents.find((agent) => agent.id === key) ||
-    agents.find((agent) => agent.name === key) ||
-    agents.find(
-      (agent) => agent.name.toLowerCase() === key.toLowerCase()
-    ) ||
-    null
-  );
-}
-
-module.exports = {
-  loadAgents,
-  getAgent,
-};
+module.exports = { listAgents, getAgent, resolveAgent, AGENTS };

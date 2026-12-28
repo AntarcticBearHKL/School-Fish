@@ -87,7 +87,10 @@ async function readSse(response, onEvent, { signal } = {}) {
   let buffer = '';
   const abort = () => {
     try {
-      reader.cancel();
+      // reader.cancel() returns a promise; swallow its rejection so aborting a
+      // request (which rejects pending reads with the abort reason) never
+      // surfaces as an unhandled rejection.
+      Promise.resolve(reader.cancel()).catch(() => {});
     } catch {
       /* ignore */
     }

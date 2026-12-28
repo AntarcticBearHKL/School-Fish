@@ -39,8 +39,8 @@ Usage:
 
 Options:
   --system <text>        System prompt for chat
-  --task <name>          Route by task: chat, manager, lead, research,
-                         programmer, tester, writer, reviewer
+  --task <name>          Route by task: chat, assistant, architect,
+                         researcher, programmer, tester               
   --provider <id>        Provider for unlisted/custom models
   --api-key <key>        Provider API key (or use the provider environment variable)
   --base-url <url>       Override the provider base URL

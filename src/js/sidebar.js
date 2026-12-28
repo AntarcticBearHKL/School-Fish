@@ -1,0 +1,301 @@
+'use strict';
+
+(function () {
+  const YAH = (window.YAH = window.YAH || {});
+  const { esc, ICONS } = YAH.dom;
+  const projectsEl = document.getElementById('project-groups');
+  const addProjectBtn = document.getElementById('add-project');
+  const appBody = document.getElementById('app-body');
+  const sidebarEl = document.getElementById('sidebar');
+  const resizer = document.getElementById('sidebar-resizer');
+  const sidebarToggle = document.getElementById('sidebar-toggle');
+  const sidebarRestore = document.getElementById('sidebar-restore');
+  const systemToggle = document.getElementById('system-menu-toggle');
+  const systemFloat = document.getElementById('system-menu-float');
+  const systemMenu = document.getElementById('system-menu');
+  let callbacks = {};
+
+  const SIDEBAR_MIN = 180;
+  const SIDEBAR_MAX = 440;
+  const SIDEBAR_DEFAULT = 236;
+  let sidebarWidth = SIDEBAR_DEFAULT;
+  let sidebarCollapsed = false;
+  let resizeRaf = 0;
+  let systemMenuAnchor = null;
+
+  function storedValue(key, fallback) {
+    try { return localStorage.getItem(key) ?? fallback; } catch (_) { return fallback; }
+  }
+  function storeValue(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch (_) {}
+  }
+  const collapsedProjects = new Set();
+  try {
+    const saved = JSON.parse(localStorage.getItem('yah.collapsedProjects') || '[]');
+    if (Array.isArray(saved)) saved.forEach(id => { if (typeof id === 'string') collapsedProjects.add(id); });
+  } catch (_) {}
+  function saveCollapsedProjects() {
+    storeValue('yah.collapsedProjects', JSON.stringify([...collapsedProjects]));
+  }
+  function setProjectCollapsed(projectId, collapsed) {
+    if (collapsed) collapsedProjects.add(projectId);
+    else collapsedProjects.delete(projectId);
+    saveCollapsedProjects();
+    const group = [...projectsEl.querySelectorAll('.project-group[data-project]')]
+      .find(el => el.dataset.project === projectId);
+    if (!group) return;
+    group.classList.toggle('collapsed', collapsed);
+    group.querySelector('.project-row')?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  }
+  function notifyCanvasResize() {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+  function maxSidebarWidth() {
+    return Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(window.innerWidth * 0.42)));
+  }
+  function applySidebarWidth(raw) {
+    const value = Number(raw);
+    const width = Math.max(SIDEBAR_MIN, Math.min(maxSidebarWidth(), Math.round(Number.isFinite(value) && value > 0 ? value : SIDEBAR_DEFAULT)));
+    sidebarWidth = width;
+    document.documentElement.style.setProperty('--sidebar-w', `${width}px`);
+    return width;
+  }
+  function setSidebarCollapsed(next, { persist = true, notify = true } = {}) {
+    sidebarCollapsed = !!next;
+    if (sidebarCollapsed) {
+      appBody.classList.add('sidebar-collapsed');
+    } else {
+      applySidebarWidth(sidebarWidth);
+      appBody.classList.remove('sidebar-collapsed');
+    }
+    closeSystemMenu();
+    if (sidebarRestore) {
+      sidebarRestore.setAttribute('aria-hidden', sidebarCollapsed ? 'false' : 'true');
+      sidebarRestore.tabIndex = sidebarCollapsed ? 0 : -1;
+    }
+    if (sidebarToggle) sidebarToggle.setAttribute('aria-expanded', sidebarCollapsed ? 'false' : 'true');
+    if (persist) storeValue('yah.sidebarCollapsed', sidebarCollapsed ? '1' : '0');
+    if (notify) notifyCanvasResize();
+  }
+
+  /* ---------------- system menu (Agent / Tools / Provider / Setting) ---------------- */
+  function closeSystemMenu() {
+    if (!systemMenu) return;
+    systemMenu.classList.add('hidden');
+    systemMenu.setAttribute('aria-hidden', 'true');
+    systemMenuAnchor?.setAttribute('aria-expanded', 'false');
+    systemMenuAnchor = null;
+  }
+  function openSystemMenu(anchor) {
+    if (!systemMenu || !anchor) return;
+    systemMenuAnchor = anchor;
+    systemMenu.classList.remove('hidden');
+    systemMenu.setAttribute('aria-hidden', 'false');
+    anchor.setAttribute('aria-expanded', 'true');
+    const rect = anchor.getBoundingClientRect();
+    const menuWidth = 168;
+    const menuHeight = systemMenu.offsetHeight || 184;
+    const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.left));
+    const top = Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 8);
+    systemMenu.style.left = `${Math.round(left)}px`;
+    systemMenu.style.top = `${Math.round(top)}px`;
+  }
+  function toggleSystemMenu(anchor, ev) {
+    ev?.preventDefault?.();
+    ev?.stopPropagation?.();
+    if (!systemMenu) return;
+    const isOpen = !systemMenu.classList.contains('hidden');
+    const sameAnchor = systemMenuAnchor === anchor;
+    if (isOpen && sameAnchor) { closeSystemMenu(); return; }
+    if (isOpen) closeSystemMenu();
+    openSystemMenu(anchor);
+  }
+  function wireSystemMenu() {
+    if (!systemMenu) return;
+    systemToggle?.addEventListener('click', ev => toggleSystemMenu(systemToggle, ev));
+    systemFloat?.addEventListener('click', ev => toggleSystemMenu(systemFloat, ev));
+    systemMenu.addEventListener('click', ev => {
+      const item = ev.target.closest('[data-system-menu]');
+      if (!item) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const kind = item.dataset.systemMenu;
+      closeSystemMenu();
+      if (kind === 'agent') callbacks.onOpenAgentConfig?.();
+      else if (kind === 'tools') callbacks.onOpenTools?.();
+      else if (kind === 'provider') callbacks.onOpenProvider?.();
+      else if (kind === 'settings') callbacks.onOpenSettings?.();
+    });
+    document.addEventListener('pointerdown', ev => {
+      if (systemMenu.classList.contains('hidden')) return;
+      if (systemMenu.contains(ev.target)) return;
+      if (systemToggle?.contains(ev.target) || systemFloat?.contains(ev.target)) return;
+      closeSystemMenu();
+    }, true);
+    document.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape' && !systemMenu.classList.contains('hidden')) closeSystemMenu();
+    });
+    window.addEventListener('resize', closeSystemMenu);
+    sidebarEl?.querySelector('.sidebar-scroll')?.addEventListener('scroll', closeSystemMenu, { passive: true });
+  }
+
+  function initLayout() {
+    applySidebarWidth(storedValue('yah.sidebarWidth', SIDEBAR_DEFAULT));
+    setSidebarCollapsed(storedValue('yah.sidebarCollapsed', '0') === '1', { persist: false, notify: false });
+
+    sidebarToggle?.addEventListener('click', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setSidebarCollapsed(true);
+    });
+    sidebarRestore?.addEventListener('click', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setSidebarCollapsed(false);
+    });
+
+    wireSystemMenu();
+
+    if (!resizer) return;
+    let drag = null;
+    resizer.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 || sidebarCollapsed) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      drag = {
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startWidth: sidebarEl ? sidebarEl.getBoundingClientRect().width : sidebarWidth,
+      };
+      document.body.classList.add('sidebar-resizing');
+      try { resizer.setPointerCapture(ev.pointerId); } catch (_) {}
+    });
+    resizer.addEventListener('pointermove', ev => {
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      applySidebarWidth(drag.startWidth + (ev.clientX - drag.startX));
+      notifyCanvasResize();
+    });
+    const endResize = ev => {
+      if (!drag || (ev && ev.pointerId !== drag.pointerId)) return;
+      drag = null;
+      document.body.classList.remove('sidebar-resizing');
+      try { resizer.releasePointerCapture(ev.pointerId); } catch (_) {}
+      storeValue('yah.sidebarWidth', sidebarWidth);
+      notifyCanvasResize();
+    };
+    resizer.addEventListener('pointerup', endResize);
+    resizer.addEventListener('pointercancel', endResize);
+    resizer.addEventListener('dblclick', () => {
+      applySidebarWidth(SIDEBAR_DEFAULT);
+      storeValue('yah.sidebarWidth', sidebarWidth);
+      notifyCanvasResize();
+    });
+    window.addEventListener('resize', () => {
+      if (!sidebarCollapsed) applySidebarWidth(sidebarWidth);
+    });
+  }
+
+  function configure(next) { callbacks = { ...callbacks, ...(next || {}) }; }
+
+  function render() {
+    const state = YAH.state.state;
+    const projects = state.projects || [];
+    const existingIds = new Set(projects.map(project => project.id));
+    let pruned = false;
+    for (const id of [...collapsedProjects]) {
+      if (!existingIds.has(id)) { collapsedProjects.delete(id); pruned = true; }
+    }
+    if (pruned) saveCollapsedProjects();
+    projectsEl.innerHTML = projects.length ? projects.map(project => {
+      const roots = Array.isArray(project.roots) ? project.roots : [];
+      const collapsed = collapsedProjects.has(project.id);
+      const queueCount = Number(project.mergeActive) || 0;
+      const rows = roots.map(root => {
+        const active = root.id === state.activeConversationId;
+        const title = root.title || '未命名';
+        return `<div class="root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
+          <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(title)}">${esc(title)}</button>
+          <button class="root-memory-btn" type="button" data-task-memory="${esc(project.id)}" data-tip="短期记忆" aria-label="短期记忆">${ICONS.memory}</button>
+        </div>`;
+      }).join('');
+      return `<section class="project-group${collapsed ? ' collapsed' : ''}" data-project="${esc(project.id)}">
+        <div class="project-row" data-open-project="${esc(project.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(project.directories?.join(' · ') || project.name)}">
+          <span class="project-name">${esc(project.name)}</span>
+          <div class="project-icons">
+            <button class="project-icon-btn" type="button" data-new-task="${esc(project.id)}" aria-label="新建任务" data-tip="新建任务">${ICONS.plus}</button>
+            <button class="project-icon-btn project-merge-btn" type="button" data-merge-manager="${esc(project.id)}" aria-label="MergeManager" data-tip="${esc(queueCount ? `MergeManager · ${queueCount} 个合并任务` : 'MergeManager')}" title="MergeManager · 合并队列与 Git 树">${ICONS.merge}${queueCount ? `<span class="project-merge-badge" title="${queueCount} 个合并任务进行中或等待中">${queueCount > 99 ? '99+' : queueCount}</span>` : ''}</button>
+            <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="环境变量" data-tip="环境变量">${ICONS.env}</button>
+            <button class="project-icon-btn" type="button" data-long-memory="${esc(project.id)}" aria-label="长期记忆" data-tip="长期记忆">${ICONS.memory}</button>
+          </div>
+        </div>
+        <div class="project-roots">
+          ${rows}
+        </div>
+      </section>`;
+    }).join('') : '<div class="sidebar-empty">EMPTY</div>';
+  }
+
+  projectsEl.addEventListener('contextmenu', ev => {
+    const row = ev.target.closest('.root-item[data-conversation-row]');
+    if (row) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      callbacks.onConversationContextMenu?.(row.dataset.conversationRow, ev.clientX, ev.clientY);
+      return;
+    }
+    const group = ev.target.closest('.project-group[data-project]');
+    if (!group) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    callbacks.onProjectContextMenu?.(group.dataset.project, ev.clientX, ev.clientY);
+  });
+  projectsEl.addEventListener('click', ev => {
+    const mergeManager = ev.target.closest('[data-merge-manager]');
+    if (mergeManager) {
+      ev.stopPropagation();
+      callbacks.onMergeManager?.(mergeManager.dataset.mergeManager);
+      return;
+    }
+    const newTask = ev.target.closest('[data-new-task]');
+    if (newTask) {
+      ev.stopPropagation();
+      const projectId = newTask.dataset.newTask;
+      if (collapsedProjects.has(projectId)) setProjectCollapsed(projectId, false);
+      callbacks.onNewTask?.(projectId);
+      return;
+    }
+    const env = ev.target.closest('[data-env]');
+    if (env) {
+      ev.stopPropagation();
+      callbacks.onEnv?.(env.dataset.env);
+      return;
+    }
+    const longMemory = ev.target.closest('[data-long-memory]');
+    if (longMemory) {
+      ev.stopPropagation();
+      callbacks.onLongMemory?.(longMemory.dataset.longMemory);
+      return;
+    }
+    const taskMemory = ev.target.closest('[data-task-memory]');
+    if (taskMemory) {
+      ev.stopPropagation();
+      callbacks.onTaskMemory?.(taskMemory.dataset.taskMemory);
+      return;
+    }
+    const row = ev.target.closest('[data-conversation]');
+    if (row) {
+      callbacks.onSelectConversation?.(row.dataset.conversation);
+      return;
+    }
+    const project = ev.target.closest('[data-open-project]');
+    if (project) {
+      const projectId = project.dataset.openProject;
+      setProjectCollapsed(projectId, !collapsedProjects.has(projectId));
+    }
+  });
+  addProjectBtn.addEventListener('click', () => callbacks.onNewProject?.());
+  initLayout();
+
+  YAH.sidebar = { configure, render };
+})();
