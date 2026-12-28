@@ -225,7 +225,7 @@
     const edges = (layoutData.edges || []).slice();
     // While a node is temporarily pulled out, draw its own parent/child
     // connectors even if they are internal to a collapsed stack.
-    const draggingId = nodeDrag?.moved ? nodeDrag.blockId : '';
+    const draggingId = nodeDrag?.moved && !nodeEls.get(nodeDrag.blockId)?.classList.contains('stack-expanded') ? nodeDrag.blockId : '';
     if (draggingId && byId.has(draggingId)) {
       const block = byId.get(draggingId);
       const existing = new Set(edges.map(edge => `${edge.fromBlockId}->${edge.toBlockId}`));
@@ -723,63 +723,82 @@
     return el;
   }
 
-  /* ---------------- collapsed chain circle + in-world left deck ---------------- */
-  // Folded sheets are real canvas node shells: expanding just reveals them
-  // to the left of the stack inside the canvas world, so they pan, zoom, drag
-  // and connect exactly like any other canvas node (no overlay, no clipping).
-  const DECK_LEFT_GAP = 26;
+  /* ---------------- collapsed chain circle + in-world left column ---------------- */
+  // Folded sheets are real canvas node shells: expanding reveals them as a
+  // vertical column anchored to the left edge of the canvas view, directly in
+  // the world (no overlay/background/connectors). The mouse wheel scrolls the
+  // column itself instead of zooming the canvas.
   const DECK_TOP_STEP = 106;
+  const DECK_VIEW_MARGIN = 16;
+  let collapsedDeckAnchor = null;
+  let collapsedDeckScroll = 0;
   function openCollapsedChain(unitId) {
     const next = String(unitId || '');
     if (!next) return;
     collapsedPanelUnitId = next;
+    const scale = view.scale || 1;
+    collapsedDeckAnchor = {
+      x: (DECK_VIEW_MARGIN - view.x) / scale,
+      y: (DECK_VIEW_MARGIN - view.y) / scale,
+    };
+    collapsedDeckScroll = 0;
     render({ preserveView: true });
-    revealCollapsedDeck(next);
   }
   function closeCollapsedChain() {
     if (!collapsedPanelUnitId) return;
     collapsedPanelUnitId = '';
+    collapsedDeckAnchor = null;
+    collapsedDeckScroll = 0;
     render({ preserveView: true });
   }
-  function revealCollapsedDeck(unitId) {
-    const info = layoutData?.stackInfos?.get(unitId);
-    const pos = layoutData?.positions?.get(unitId);
-    if (!info?.collapsed || !pos) return;
-    const omitted = (info.sheets || []).filter(sheet => sheet.omitted);
-    if (!omitted.length) return;
-    const last = omitted[omitted.length - 1];
-    const lastTop = last.index * DECK_TOP_STEP;
-    const lastHeight = last.height || 130;
-    const box = {
-      x: pos.x - (NODE_W + DECK_LEFT_GAP),
-      y: pos.y,
-      w: NODE_W,
-      h: lastTop + lastHeight,
-    };
-    const W = viewport.clientWidth;
-    const H = viewport.clientHeight;
-    if (!W || !H) return;
-    const left = box.x * view.scale + view.x;
-    const top = box.y * view.scale + view.y;
-    const bottom = (box.y + box.h) * view.scale + view.y;
-    let changed = false;
-    if (left < 16) { view.x += 16 - left; changed = true; }
-    if (top < 16) { view.y += 16 - top; changed = true; }
-    else if (bottom > H - 16 && box.h * view.scale <= H - 32) {
-      view.y -= bottom - (H - 16);
-      changed = true;
-    }
-    if (changed) {
-      userMovedView = true;
-      applyTransform();
+  function expandedDeckInfo() {
+    const info = collapsedPanelUnitId ? layoutData?.stackInfos?.get(collapsedPanelUnitId) : null;
+    const pos = collapsedPanelUnitId ? layoutData?.positions?.get(collapsedPanelUnitId) : null;
+    if (!info?.collapsed || !info.expanded || !pos || !collapsedDeckAnchor) return null;
+    return { info, pos };
+  }
+  function applyExpandedDeckPositions() {
+    const ctx = expandedDeckInfo();
+    if (!ctx) return;
+    for (const sheet of ctx.info.sheets || []) {
+      if (!sheet.omitted || !sheet.shell) continue;
+      sheet.shell.style.left = `${collapsedDeckAnchor.x - ctx.pos.x}px`;
+      sheet.shell.style.setProperty('--stack-y', `${collapsedDeckAnchor.y - ctx.pos.y + collapsedDeckScroll + sheet.index * DECK_TOP_STEP}px`);
     }
   }
-  // Clicking anywhere outside the expanded folded nodes (or the count circle)
-  // collapses them again.
-  document.addEventListener('pointerdown', ev => {
-    if (!collapsedPanelUnitId) return;
+  function scrollCollapsedDeck(deltaY) {
+    const ctx = expandedDeckInfo();
+    if (!ctx) return;
+    const omitted = (ctx.info.sheets || []).filter(sheet => sheet.omitted);
+    if (!omitted.length) return;
+    const last = omitted[omitted.length - 1];
+    const contentHeight = last.index * DECK_TOP_STEP + (last.height || 130);
+    const scale = view.scale || 1;
+    const margin = DECK_VIEW_MARGIN / scale;
+    const visibleTop = -view.y / scale;
+    const visibleBottom = (viewport.clientHeight - view.y) / scale;
+    const minScroll = Math.min(0, visibleBottom - margin - (collapsedDeckAnchor.y + contentHeight));
+    const maxScroll = Math.max(0, visibleTop + margin - collapsedDeckAnchor.y);
+    const next = Math.max(minScroll, Math.min(maxScroll, collapsedDeckScroll - deltaY / scale));
+    if (Math.abs(next - collapsedDeckScroll) < 0.01) return;
+    collapsedDeckScroll = next;
+    applyExpandedDeckPositions();
+  }
+  // Wheel over the expanded column scrolls the column, never zooms the canvas.
+  viewport.addEventListener('wheel', ev => {
+    if (!expandedDeckInfo()) return;
     const target = ev.target;
-    if (target?.closest?.('.stack-more, .stack-expanded')) return;
+    if (!target?.closest?.('.stack-expanded')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    scrollCollapsedDeck(ev.deltaY);
+  }, { capture: true, passive: false });
+  // Only a left-click on another place inside the canvas closes the column.
+  document.addEventListener('pointerdown', ev => {
+    if (!collapsedPanelUnitId || ev.button !== 0) return;
+    const target = ev.target;
+    if (!target?.closest?.('#viewport')) return;
+    if (target.closest('.stack-more, .stack-expanded')) return;
     closeCollapsedChain();
   }, true);
 
@@ -936,6 +955,7 @@
         wrapper.dataset.count = String(unit.blockIds.length);
         wrapper.classList.toggle('stack-open', !!(info && info.openState));
         wrapper.classList.toggle('stack-collapsed', !!(info && info.collapsed));
+        wrapper.classList.toggle('stack-deck-open', !!(info && info.expanded));
         let more = wrapper.querySelector(':scope > .stack-more');
         if (info?.collapsed) {
           if (!more) {
@@ -967,11 +987,14 @@
         for (const sheet of info?.sheets || []) {
           if (!sheet.shell) continue;
           if (sheet.omitted && info?.expanded) {
-            // Folded node expanded directly in the canvas world, stacked in
-            // its original order to the left of the chain stack.
-            sheet.shell.style.left = `${-(NODE_W + DECK_LEFT_GAP)}px`;
-            sheet.shell.style.setProperty('--stack-y', `${sheet.index * DECK_TOP_STEP}px`);
-            sheet.shell.style.zIndex = String(sheet.index + 1);
+            // Folded node expanded directly in the canvas world as a vertical
+            // column at the left edge of the current canvas view.
+            const anchor = collapsedDeckAnchor || { x: pos.x, y: pos.y };
+            sheet.shell.style.left = `${anchor.x - pos.x}px`;
+            sheet.shell.style.setProperty('--stack-y', `${anchor.y - pos.y + collapsedDeckScroll + sheet.index * DECK_TOP_STEP}px`);
+            // Keep the original order inside the column, while the expanded
+            // column as a whole sits above other canvas nodes.
+            sheet.shell.style.zIndex = String(100 + sheet.index);
             sheet.shell.classList.add('stack-expanded');
           } else {
             sheet.shell.style.left = '0px';
