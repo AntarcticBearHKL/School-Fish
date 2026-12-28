@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>折叠节点</title>
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/canvas.css" />
+  <link rel="stylesheet" href="/css/subwindow.css" />
+  <link rel="stylesheet" href="/css/folded.css" />
+</head>
+<body>
+  <div id="app" class="subwin foldedwin">
+    <div class="window-controls" aria-label="窗口控制">
+      <button class="win-btn" id="win-min" type="button" title="最小化" aria-label="最小化">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
+      <button class="win-btn" id="win-max" type="button" title="最大化" aria-label="最大化">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+      </button>
+      <button class="win-btn close" id="win-close" type="button" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="folded-canvas-wrap" id="folded-canvas-wrap">
+      <div class="canvas-viewport" id="folded-viewport">
+        <div class="canvas-world" id="folded-world">
+          <div class="nodes" id="folded-nodes"></div>
+        </div>
+      </div>
+      <div class="folded-drag" data-window-drag></div>
+      <div class="folded-empty hidden" id="folded-empty"></div>
+    </div>
+  </div>
+  <script src="/js/dom.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/worktree-colors.js"></script>
+  <script src="/js/node-card.js"></script>
+  <script src="/js/folded-window.js"></script>
+  <script src="/js/window-drag.js"></script>
+</body>
+</html>

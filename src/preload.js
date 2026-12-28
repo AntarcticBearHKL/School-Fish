@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('yah', {
   openBlockWindow: (payload) => ipcRenderer.invoke('window:open-block', payload),
   openReportWindow: (payload) => ipcRenderer.invoke('window:open-report', payload),
   openCompactWindow: (payload) => ipcRenderer.invoke('window:open-compact', payload),
+  openFoldedWindow: (payload) => ipcRenderer.invoke('window:open-folded', payload),
   openMemoryWindow: (payload) => ipcRenderer.invoke('window:open-memory', payload),
   openWorkMemoryWindow: (payload) => ipcRenderer.invoke('window:open-work-memory', payload),
   openEnvWindow: (payload) => ipcRenderer.invoke('window:open-env', payload),

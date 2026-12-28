@@ -419,6 +419,14 @@ if (gotLock) {
       const query = `blockId=${encodeURIComponent(blockId)}&conversationId=${encodeURIComponent(conversationId)}&projectId=${encodeURIComponent(projectId)}&shell=electron`;
       return openChildWindow(`compact:${blockId}`, query, { title: '压缩节点', page: 'compact.html', width: 1080, height: 720, minWidth: 760, minHeight: 520 });
     });
+    ipcMain.handle('window:open-folded', (_event, payload = {}) => {
+      const conversationId = String(payload?.conversationId || '').trim();
+      const blockIds = Array.isArray(payload?.blockIds) ? payload.blockIds.map(String).filter(Boolean) : [];
+      if (!conversationId || !blockIds.length) return { ok: false };
+      const unitId = String(payload?.unitId || '');
+      const query = `conversationId=${encodeURIComponent(conversationId)}&blockIds=${encodeURIComponent(blockIds.join(','))}&shell=electron`;
+      return openChildWindow(`folded:${conversationId}:${unitId || blockIds[0]}`, query, { title: '折叠节点', page: 'folded.html', width: 640, height: 720, minWidth: 420, minHeight: 360 });
+    });
     ipcMain.handle('window:open-memory', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();
       if (!projectId) return { ok: false };
