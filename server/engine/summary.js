@@ -12,7 +12,24 @@ const { summarySkillIdFor } = require('../agent-defaults');
 const { localTranscriptText, estimateTokens } = require('../local-transcript');
 
 const TERMINAL = new Set(['done', 'error', 'cancelled']);
+const MAX_SUMMARY_TRANSCRIPT_CHARS = 30000;
+const SUMMARY_HEAD_CHARS = 10000;
 const generations = new Map();
+
+// Very long work loops can produce a transcript far beyond the summary model's
+// context. Keep the task input + early work at the head and the latest work at
+// the tail so the summary request stays within the model window.
+function clipTranscriptForSummary(transcript) {
+  const raw = String(transcript || '');
+  if (raw.length <= MAX_SUMMARY_TRANSCRIPT_CHARS) return raw;
+  const tailChars = MAX_SUMMARY_TRANSCRIPT_CHARS - SUMMARY_HEAD_CHARS;
+  const omitted = raw.length - SUMMARY_HEAD_CHARS - tailChars;
+  return [
+    raw.slice(0, SUMMARY_HEAD_CHARS),
+    `\n\n[... ${omitted} chars of middle transcript omitted ...]\n\n`,
+    raw.slice(-tailChars),
+  ].join('');
+}
 
 function nextGeneration(blockId) {
   const next = (generations.get(blockId) || 0) + 1;
@@ -41,7 +58,7 @@ function resolveSummarySkill(block) {
 
 function buildSummaryInput(block) {
   const title = String(block?.inputMeta?.title || block?.input || '').split(/\r?\n/)[0].slice(0, 120);
-  const transcript = localTranscriptText(block);
+  const transcript = clipTranscriptForSummary(localTranscriptText(block));
   return [
     title ? `# Block：${title}` : '# Block',
     `blockId: ${block.id}`,

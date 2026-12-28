@@ -111,13 +111,24 @@ function markBlockTerminal(blockId, status, extra = {}) {
   return finalBlock;
 }
 
-// Terminate a node: cut off its output immediately (empty result and
-// transcript), skip verification/merge, and mark it completed with a
-// terminated flag so downstream nodes / queued requirements can continue.
+// Cut off only the in-flight model generation items (streaming thinking/text).
+// Completed loop rounds stay in the transcript so the user can still read the
+// analysis and the async summary job can summarize it after termination.
+function terminateProcess(process) {
+  const list = Array.isArray(process) ? process : [];
+  return list
+    .filter(item => item && item.kind && item.streaming !== true)
+    .map(item => ({ ...item }));
+}
+
+// Terminate a node: stop at the current loop (dropping the in-flight partial
+// round), mark it completed with a terminated flag, skip verification/merge,
+// and let the usual async summary job summarize the preserved transcript.
 function markBlockTerminated(blockId, extra = {}) {
   const before = store.getBlock(blockId);
   if (!before) return null;
   if (before.kind === 'merge' || before.kind === 'background') return before;
+  const preservedProcess = terminateProcess(extra.process !== undefined ? extra.process : before.process);
   const meta = { ...(before.inputMeta || {}) };
   delete meta.pauseRequestedAt;
   delete meta.pausedAt;
@@ -148,10 +159,9 @@ function markBlockTerminated(blockId, extra = {}) {
   return markBlockTerminal(blockId, 'done', {
     error: null,
     result: '',
-    process: [],
+    process: preservedProcess,
     inputMeta: meta,
     endedAt: extra.endedAt || Date.now(),
-    skipSummary: true,
   });
 }
 
@@ -607,7 +617,7 @@ async function handleExecutionError(blockId, runtime, signal, error) {
       });
     }
   } catch (_) {}
-  if (terminated) return markBlockTerminated(blockId);
+  if (terminated) return markBlockTerminated(blockId, { process: runtime?.process });
   // If a streaming thinking item was left open, close it.
   if (runtime?.process) {
     for (const item of runtime.process) {
