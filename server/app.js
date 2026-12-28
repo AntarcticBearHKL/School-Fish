@@ -444,7 +444,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'merge-work' && !segments[4] && method === 'POST') {
     const job = mergeManager.enqueueMergeWork(segments[2], body || {});
-    return json(res, 201, { job: mergeManager.getJobForWindow(job.id), snapshot: mergeManager.buildProjectSnapshot(segments[2]) });
+    return json(res, 201, { job: mergeManager.getJobForWindow(job.id), snapshot: mergeManager.buildProjectSnapshot(segments[2], { fresh: true }) });
   }
   if (segments[1] === 'merge-jobs' && segments[2]) {
     const jobId = segments[2];

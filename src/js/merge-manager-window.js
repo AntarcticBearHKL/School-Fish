@@ -44,7 +44,25 @@
   let selectedCommit = null;
   let refreshTimer = 0;
   let refreshing = false;
+  let refreshQueued = false;
   let verifyOpen = false;
+  let lastGraphKey = '';
+  const SNAPSHOT_CACHE_KEY = projectId ? `yah.mergeManager.snapshot.${projectId}` : '';
+
+  function readSnapshotCache() {
+    if (!SNAPSHOT_CACHE_KEY) return null;
+    try {
+      const raw = localStorage.getItem(SNAPSHOT_CACHE_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      return data && data.project ? data : null;
+    } catch (_) { return null; }
+  }
+
+  function saveSnapshotCache(data) {
+    if (!SNAPSHOT_CACHE_KEY || !data) return;
+    try { localStorage.setItem(SNAPSHOT_CACHE_KEY, JSON.stringify(data)); } catch (_) {}
+  }
 
   async function fontsReady() {
     if (!document.fonts) return;
@@ -290,11 +308,13 @@
     const branches = Array.isArray(graph?.branches) ? graph.branches : [];
     const byHash = new Map(commits.map(commit => [commit.hash, commit]));
     const pos = new Map();
-    const colGap = 86;
-    const laneGap = 66;
+    // Standard Git tree orientation: time flows downward (newest at top),
+    // branch lanes run vertically side-by-side from left to right.
+    const laneGap = 72;
+    const rowGap = 46;
     commits.forEach((commit, index) => {
-      const x = (commits.length - 1 - index) * colGap + 64;
-      const y = (Number(commit.lane) || 0) * laneGap + 96;
+      const x = (Number(commit.lane) || 0) * laneGap + 84;
+      const y = index * rowGap + 54;
       pos.set(commit.hash, { x, y });
     });
     const elements = [];
@@ -314,20 +334,19 @@
         elements.push({ data: { id: `e:${commit.hash}:${parent}`, source: commit.hash, target: parent }, classes: 'edge' });
       }
     });
-    // Ref labels are laid out as readable pills to the right of their tip
-    // commit, not stacked on top of each other. Labels sharing one tip (e.g.
-    // fresh worktrees all still at main HEAD) flow left-to-right in a row and
-    // wrap to new rows when long; placement avoids covering any commit dot.
+    // Ref labels live in a clean column to the right of all lanes, aligned to
+    // their tip's row and stacked downward when several branches share a tip.
     const LABEL_H = 22;
-    const LABEL_GAP = 8;
-    const ROW_STEP = LABEL_H + 8;
-    const MAX_ROW_W = 560;
+    const LABEL_GAP = 6;
+    const ROW_STEP = LABEL_H + LABEL_GAP;
     const labelWidth = name => Math.max(54, Math.ceil(String(name || '').length * 6.1 + 24));
     const occupied = commits.map(commit => {
       const p = pos.get(commit.hash);
       return { x1: p.x - 14, y1: p.y - 14, x2: p.x + 14, y2: p.y + 16 };
     });
     const collides = rect => occupied.some(o => rect.x1 < o.x2 && rect.x2 > o.x1 && rect.y1 < o.y2 && rect.y2 > o.y1);
+    const maxCommitX = commits.reduce((max, commit) => Math.max(max, pos.get(commit.hash)?.x || 0), 0);
+    const labelStartX = maxCommitX + 46;
     const byTip = new Map();
     for (const branch of branches) {
       const tip = pos.get(branch.tip);
@@ -335,21 +354,15 @@
       if (!byTip.has(branch.tip)) byTip.set(branch.tip, { tip, list: [] });
       byTip.get(branch.tip).list.push(branch);
     }
-    const groups = [...byTip.values()].sort((a, b) => a.tip.x - b.tip.x || a.tip.y - b.tip.y);
+    const groups = [...byTip.values()].sort((a, b) => a.tip.y - b.tip.y || a.tip.x - b.tip.x);
     for (const { tip, list } of groups) {
       // Main branch label goes first in its group.
       list.sort((a, b) => (a.kind === 'main' ? -1 : 0) - (b.kind === 'main' ? -1 : 0));
-      const startX = tip.x + 26;
-      let cursorX = startX;
-      let rowY = tip.y - LABEL_H / 2;
+      let nextY = tip.y - LABEL_H / 2;
       for (const branch of list) {
         const w = labelWidth(branch.name);
-        if (cursorX > startX && cursorX + w > startX + MAX_ROW_W) {
-          cursorX = startX;
-          rowY += ROW_STEP;
-        }
-        let x = cursorX;
-        let y = rowY;
+        const x = labelStartX;
+        let y = nextY;
         let rect = { x1: x - 2, y1: y - 2, x2: x + w + 2, y2: y + LABEL_H + 2 };
         let guard = 0;
         while (collides(rect) && guard < 120) {
@@ -369,7 +382,7 @@
           position: { x: x + w / 2, y: y + LABEL_H / 2 },
           classes: `ref-label ${branch.kind === 'main' ? 'ref-main' : 'ref-wt'}`,
         });
-        cursorX = x + w + LABEL_GAP;
+        nextY = y + ROW_STEP;
       }
     }
     return elements;
@@ -435,13 +448,28 @@
     return cyLoading;
   }
 
+  function graphSignature(graph) {
+    const commits = Array.isArray(graph?.commits) ? graph.commits : [];
+    const branches = Array.isArray(graph?.branches) ? graph.branches : [];
+    return JSON.stringify({
+      c: commits.map(c => [c.hash, c.short, c.lane, c.isMerge, c.subject, c.author, c.time, c.parents, c.refs]),
+      b: branches.map(b => [b.branch, b.kind, b.tip, b.worktreeId, b.uniqueCommits]),
+    });
+  }
+
   async function renderGraph() {
     const graph = snapshot?.graph || { commits: [], branches: [] };
     const commits = Array.isArray(graph.commits) ? graph.commits : [];
     graphEmptyEl.classList.toggle('show', !commits.length);
     if (!commits.length) {
+      lastGraphKey = '';
       if (!cy) graphEl.innerHTML = '';
       if (cy) { cy.elements().remove(); applyBranchHighlight(); }
+      return;
+    }
+    const nextGraphKey = graphSignature(graph);
+    if (window.cytoscape && cy && nextGraphKey === lastGraphKey) {
+      applyBranchHighlight();
       return;
     }
     if (!window.cytoscape) {
@@ -455,6 +483,7 @@
       return renderGraph();
     }
     const elements = graphElements(graph);
+    lastGraphKey = nextGraphKey;
     if (!cy) {
       graphEl.innerHTML = '';
       cy = window.cytoscape({
@@ -529,19 +558,25 @@
   }
 
   async function refresh(showError = false) {
-    if (!projectId || refreshing) return;
+    if (!projectId) return;
+    if (refreshing) { refreshQueued = true; return; }
     refreshing = true;
     try {
       const data = await api.getMergeManager(projectId);
+      saveSnapshotCache(data);
       if (!mergeWorkPop.classList.contains('hidden')) buildMergeWorkPopover(data.mergeWork);
       renderAll(data);
     } catch (error) {
-      if (showError) {
+      if (showError && !snapshot) {
         graphEmptyEl.textContent = error?.message || '加载失败';
         graphEmptyEl.classList.add('show');
       }
     } finally {
       refreshing = false;
+      if (refreshQueued) {
+        refreshQueued = false;
+        setTimeout(() => refresh(), 0);
+      }
     }
   }
   function scheduleRefresh() {
@@ -710,12 +745,18 @@
       window.yah?.contentReady?.();
       return;
     }
-    renderSkeleton();
+    const cached = readSnapshotCache();
+    if (cached) {
+      renderAll(cached);
+      window.yah?.contentReady?.();
+    } else {
+      renderSkeleton();
+    }
     await refresh(true);
-    window.yah?.contentReady?.();
+    if (!cached) window.yah?.contentReady?.();
     api.subscribeEvents(event => {
       if (!event) return;
-      if (['merge-queue', 'block', 'blocks.deleted', 'projects', 'blocks.cancelled'].includes(event.type)) scheduleRefresh();
+      if (['merge-queue', 'merge-snapshot', 'block', 'blocks.deleted', 'blocks.archived', 'projects', 'blocks.cancelled'].includes(event.type)) scheduleRefresh();
     });
     setInterval(scheduleRefresh, 15000);
   }

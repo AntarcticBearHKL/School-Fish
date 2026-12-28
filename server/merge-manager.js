@@ -758,11 +758,98 @@ function recover() {
     }
   }
   for (const projectId of projectIds) schedulePump(projectId);
+  initSnapshotCacheEvents();
 }
 
 /* ---------------- MergeManager window snapshot ---------------- */
 
-function buildProjectSnapshot(projectId) {
+// Snapshot cache: MergeManager window polls and receives many block events
+// while parallel tasks run. Building a snapshot runs git commands and scans
+// blocks, so always serve the cached snapshot immediately and rebuild in the
+// background after invalidation. A warm cache makes window open instant.
+const snapshotCache = new Map(); // projectId -> { snapshot, builtAt, stale }
+const snapshotTimers = new Map(); // projectId -> timeout
+const SNAPSHOT_MAX_AGE_MS = 15000;
+let snapshotEventsReady = false;
+
+function markSnapshotStale(projectId) {
+  const id = String(projectId || '').trim();
+  if (!id) return;
+  const entry = snapshotCache.get(id);
+  if (entry) entry.stale = true;
+}
+
+function projectIdForConversation(conversationId) {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return '';
+  try { return store.getConversationRow(cid)?.project_id || ''; } catch (_) { return ''; }
+}
+
+function initSnapshotCacheEvents() {
+  if (snapshotEventsReady) return;
+  snapshotEventsReady = true;
+  events.subscribe(event => {
+    if (!event) return;
+    if (event.type === 'merge-queue' && event.projectId) {
+      markSnapshotStale(event.projectId);
+    } else if (event.type === 'block' && event.block) {
+      markSnapshotStale(projectIdForConversation(event.block.conversationId));
+    } else if ((event.type === 'blocks.deleted' || event.type === 'blocks.archived') && event.conversationId) {
+      markSnapshotStale(projectIdForConversation(event.conversationId));
+    } else if (event.type === 'projects') {
+      for (const key of snapshotCache.keys()) markSnapshotStale(key);
+    }
+  });
+  // Warm cache shortly after startup so the first MergeManager open is instant.
+  for (const project of store.listProjects()) {
+    const timer = setTimeout(() => {
+      try {
+        if (!snapshotCache.has(project.id)) {
+          const snapshot = buildProjectSnapshotUncached(project.id);
+          snapshotCache.set(project.id, { snapshot, builtAt: Date.now(), stale: false });
+        }
+      } catch (_) { /* ignore warmup failure */ }
+    }, 1200);
+    if (timer.unref) timer.unref();
+  }
+}
+
+function scheduleSnapshotRebuild(projectId) {
+  const id = String(projectId || '').trim();
+  if (!id || snapshotTimers.has(id)) return;
+  const timer = setTimeout(() => {
+    snapshotTimers.delete(id);
+    const entry = snapshotCache.get(id);
+    if (!entry || (!entry.stale && Date.now() - entry.builtAt < SNAPSHOT_MAX_AGE_MS)) return;
+    try {
+      const snapshot = buildProjectSnapshotUncached(id);
+      snapshotCache.set(id, { snapshot, builtAt: Date.now(), stale: false });
+      events.publish({ type: 'merge-snapshot', projectId: id });
+    } catch (error) {
+      entry.stale = true;
+      console.error(`merge snapshot rebuild failed for ${id}:`, error?.message || error);
+    }
+  }, 220);
+  if (timer.unref) timer.unref();
+  snapshotTimers.set(id, timer);
+}
+
+function buildProjectSnapshot(projectId, options = {}) {
+  const id = String(projectId || '').trim();
+  const cached = snapshotCache.get(id);
+  if (cached && options.fresh !== true) {
+    if (cached.stale || Date.now() - cached.builtAt > SNAPSHOT_MAX_AGE_MS) {
+      cached.stale = true;
+      scheduleSnapshotRebuild(id);
+    }
+    return cached.snapshot;
+  }
+  const snapshot = buildProjectSnapshotUncached(id);
+  snapshotCache.set(id, { snapshot, builtAt: Date.now(), stale: false });
+  return snapshot;
+}
+
+function buildProjectSnapshotUncached(projectId) {
   const project = store.getProject(projectId);
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const projects = store.listProjects();
@@ -772,13 +859,29 @@ function buildProjectSnapshot(projectId) {
   const conversations = store.listConversations(projectId);
   const wtMap = new Map();
   let leftmost = null;
+  const db = getDb();
+  const selectBlocks = db.prepare(
+    "SELECT id, parent_block_id, kind, status, input, input_meta FROM blocks WHERE conversation_id = ? AND kind != 'merge' AND (compacted_into IS NULL OR compacted_into = '') ORDER BY seq ASC"
+  );
   for (const conv of conversations) {
-    const full = store.getConversation(conv.id);
-    if (!full) continue;
-    const byId = new Map(full.blocks.map(block => [block.id, block]));
-    for (const block of full.blocks) {
+    const rows = selectBlocks.all(conv.id);
+    const blocks = rows.map(row => {
+      let meta = {};
+      try { meta = JSON.parse(row.input_meta || '{}') || {}; } catch (_) { meta = {}; }
+      return {
+        id: row.id,
+        parentBlockId: row.parent_block_id || null,
+        kind: row.kind,
+        status: row.status,
+        input: row.input || '',
+        inputMeta: meta,
+      };
+    });
+    if (!blocks.length) continue;
+    const byId = new Map(blocks.map(block => [block.id, block]));
+    for (const block of blocks) {
       const meta = block.inputMeta || {};
-      if (!meta.worktreeId) continue;
+      if (!meta.worktreeId || meta.worktreeCleaned === true) continue;
       const wtId = String(meta.worktreeId);
       if (!wtMap.has(wtId)) {
         wtMap.set(wtId, {
@@ -800,10 +903,10 @@ function buildProjectSnapshot(projectId) {
       }
     }
     if (!leftmost) {
-      const top = full.blocks.find(block => !block.parentBlockId || byId.get(block.parentBlockId)?.kind === 'agent' || block.kind === 'agent');
-      const candidate = full.blocks.find(block => block.inputMeta?.worktreeId);
-      const rootAgent = full.blocks.find(block => block.kind === 'agent' && block.inputMeta?.worktreeId);
-      const chosen = (top && top.inputMeta?.worktreeId ? top : null) || rootAgent || candidate;
+      const top = blocks.find(block => !block.parentBlockId || byId.get(block.parentBlockId)?.kind === 'agent' || block.kind === 'agent');
+      const candidate = blocks.find(block => block.inputMeta?.worktreeId && block.inputMeta?.worktreeCleaned !== true);
+      const rootAgent = blocks.find(block => block.kind === 'agent' && block.inputMeta?.worktreeId && block.inputMeta?.worktreeCleaned !== true);
+      const chosen = (top && top.inputMeta?.worktreeId && top.inputMeta?.worktreeCleaned !== true ? top : null) || rootAgent || candidate;
       if (chosen) leftmost = { worktreeId: chosen.inputMeta.worktreeId, branch: chosen.inputMeta.worktreeBranch || worktrees.branchNameFor(chosen.inputMeta.worktreeId), conversationId: conv.id };
     }
   }
@@ -882,7 +985,7 @@ function buildProjectSnapshot(projectId) {
 function enqueueMergeWork(projectId, input = {}) {
   const project = store.getProject(projectId);
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-  const snapshot = buildProjectSnapshot(projectId);
+  const snapshot = buildProjectSnapshot(projectId, { fresh: true });
   const targetId = String(input.targetWorktreeId || snapshot.mergeWork?.targetWorktreeId || '').trim();
   const target = snapshot.worktrees.find(wt => !wt.isMain && wt.worktreeId === targetId);
   if (!target) throw Object.assign(new Error('target worktree not found'), { status: 400 });
