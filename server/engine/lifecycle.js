@@ -30,6 +30,89 @@ function parentReady(block) {
   return !!parent && parent.status === 'done';
 }
 
+// A queued requirement is a task appended to a chain. It waits until every
+// block belonging to the previous requirement's dynamically expanded workflow
+// (Orchestrator -> parallel group -> result -> next dispatch -> ...) is done.
+// Future queued requirements attached below that workflow are skipped.
+function requirementWorkflowDone(conversationId, rootId) {
+  const root = String(rootId || '').trim();
+  if (!root) return true;
+  const blocks = store.listBlocks(conversationId);
+  const byId = new Map(blocks.map(block => [block.id, block]));
+  if (!byId.has(root)) return true;
+  const children = new Map();
+  for (const block of blocks) {
+    if (!block.parentBlockId || !byId.has(block.parentBlockId)) continue;
+    if (!children.has(block.parentBlockId)) children.set(block.parentBlockId, []);
+    children.get(block.parentBlockId).push(block);
+  }
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length) {
+    const id = stack.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = byId.get(id);
+    if (!node) continue;
+    if (id !== root && String(node.inputMeta?.queueAfterRequirementId || '').trim()) continue;
+    if ((node.kind === 'task' || node.kind === 'group') && node.status !== 'done') return false;
+    for (const child of children.get(id) || []) stack.push(child.id);
+  }
+  return true;
+}
+
+function requirementTerminalLeafId(conversationId, rootId) {
+  const blocks = store.listBlocks(conversationId);
+  const byId = new Map(blocks.map(block => [block.id, block]));
+  if (!byId.has(rootId)) return '';
+  const children = new Map();
+  for (const block of blocks) {
+    if (!block.parentBlockId || !byId.has(block.parentBlockId)) continue;
+    if (!children.has(block.parentBlockId)) children.set(block.parentBlockId, []);
+    children.get(block.parentBlockId).push(block);
+  }
+  let current = byId.get(rootId);
+  const seen = new Set();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    const next = (children.get(current.id) || [])
+      .filter(block => (block.kind === 'task' || block.kind === 'group')
+        && !block.inputMeta?.threadGroupId
+        && !String(block.inputMeta?.queueAfterRequirementId || '').trim())
+      .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    if (!next.length) break;
+    current = next[next.length - 1];
+  }
+  return current?.id || rootId;
+}
+
+function queuedRequirementReady(block) {
+  const previousId = String(block?.inputMeta?.queueAfterRequirementId || '').trim();
+  if (!previousId) return true;
+  return requirementWorkflowDone(block.conversationId, previousId);
+}
+
+function relocateQueuedRequirement(block) {
+  const previousId = String(block?.inputMeta?.queueAfterRequirementId || '').trim();
+  if (!previousId) return;
+  const leafId = requirementTerminalLeafId(block.conversationId, previousId);
+  if (!leafId || leafId === block.parentBlockId) return;
+  const leaf = store.getBlock(leafId);
+  if (!leaf || leaf.status !== 'done') return;
+  const updated = store.updateBlock(block.id, { parentBlockId: leafId });
+  if (updated) events.publish({ type: 'block', block: updated });
+}
+
+function wakeQueuedRequirements(conversationId) {
+  if (!booted || !conversationId) return;
+  const blocks = store.listBlocks(conversationId);
+  for (const block of blocks) {
+    if (block.kind !== 'task' || block.status !== 'queued') continue;
+    if (!String(block.inputMeta?.queueAfterRequirementId || '').trim()) continue;
+    startIfReady(block.id);
+  }
+}
+
 function dependenciesReady(block) {
   // Subtasks inside a parallel group node start immediately, independent of
   // the group's own status (the group mirrors its children and is not a model
@@ -38,7 +121,9 @@ function dependenciesReady(block) {
   // An explicit restart ignores the parent-done dependency (the user chose
   // to restart this node even if its parent failed, was paused or cancelled).
   if (block?.inputMeta?.restartPending) return true;
-  return parentReady(block);
+  if (!parentReady(block)) return false;
+  if (!queuedRequirementReady(block)) return false;
+  return true;
 }
 
 /**
@@ -71,6 +156,7 @@ function notifyTerminal(block) {
   if (!block || !TERMINAL.has(block.status)) return;
   updateConversationLifecycle(block.conversationId);
   wakeDependents(block);
+  if (block.status === 'done') wakeQueuedRequirements(block.conversationId);
 }
 
 function wakeDependents(block) {
@@ -87,6 +173,7 @@ function startIfReady(blockId) {
   const block = store.getBlock(blockId);
   if (!block || block.status !== 'queued' || block.kind !== 'task') return null;
   if (!dependenciesReady(block)) return null;
+  if (String(block.inputMeta?.queueAfterRequirementId || '').trim()) relocateQueuedRequirement(block);
   return start(block.id);
 }
 

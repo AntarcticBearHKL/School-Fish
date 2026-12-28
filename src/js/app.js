@@ -92,6 +92,7 @@
         agentId: 'orch',
         agentName: 'Orchestrator',
         virtual: true,
+        requirement: true,
         title: YAH.nodeCard.firstLine(text, 32) || 'Orchestrator',
       },
     };
@@ -614,8 +615,8 @@
     spaceParentId = parent?.id || null;
     spaceSavedView = YAH.canvas.getView();
     spaceProject.textContent = project?.name || 'Dev';
-    if (spaceMode) spaceMode.textContent = chainAfter ? '链式任务' : '新需求';
-    spaceInput.placeholder = chainAfter ? '输入要接在该节点后的新任务…' : '输入新需求…';
+    if (spaceMode) spaceMode.textContent = chainAfter ? '队列需求' : '新需求';
+    spaceInput.placeholder = chainAfter ? '输入要加入链尾队列的新需求…' : '输入新需求…';
     spaceError.textContent = '';
     spaceOverlay.classList.add('open');
     spaceOverlay.setAttribute('aria-hidden', 'false');
@@ -671,7 +672,7 @@
     try {
       let res;
       if (parentId) {
-        res = await api.createChildBlock(activeConv.id, { parentBlockId: parentId, input: text });
+        res = await api.createChildBlock(activeConv.id, { parentBlockId: parentId, input: text, inputMeta: { requirement: true } });
       } else {
         res = await api.createRequirement(projectId, activeConv.id, text);
       }

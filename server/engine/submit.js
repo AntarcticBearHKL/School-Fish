@@ -210,6 +210,43 @@ function submitBlock(input = {}) {
     }
   }
   const blockAgent = agents.getAgent(config.agentId) || null;
+  const extraMeta = input.inputMeta && typeof input.inputMeta === 'object' ? input.inputMeta : {};
+  let queueAfterRequirementId = '';
+  if (extraMeta.requirement === true && parentBlock) {
+    // Find the requirement root this submission belongs to, then append to
+    // the end of that chain's requirement queue (so adding a 3rd while the
+    // 2nd is still queued waits for the 2nd, not just the 1st).
+    const ancestorChain = store.getChain(parentBlock.id);
+    let baseRequirement = null;
+    for (let i = ancestorChain.length - 1; i >= 0; i -= 1) {
+      if (ancestorChain[i].inputMeta?.requirement === true) {
+        baseRequirement = ancestorChain[i];
+        break;
+      }
+    }
+    if (baseRequirement) {
+      const allBlocks = store.listBlocks(parentBlock.conversationId);
+      const queueAfter = new Map();
+      for (const item of allBlocks) {
+        if (item.kind !== 'task' || item.inputMeta?.requirement !== true) continue;
+        const prev = String(item.inputMeta?.queueAfterRequirementId || '').trim();
+        if (!prev) continue;
+        if (!queueAfter.has(prev)) queueAfter.set(prev, []);
+        queueAfter.get(prev).push(item);
+      }
+      let tail = baseRequirement;
+      const seen = new Set([tail.id]);
+      while (tail) {
+        const next = (queueAfter.get(tail.id) || [])
+          .filter(item => !seen.has(item.id))
+          .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+        if (!next.length) break;
+        tail = next[next.length - 1];
+        seen.add(tail.id);
+      }
+      queueAfterRequirementId = tail.id;
+    }
+  }
   const block = store.createBlock({
     conversationId,
     parentBlockId,
@@ -223,7 +260,8 @@ function submitBlock(input = {}) {
       agentId: config.agentId,
       agentName: blockAgent?.name || config.agentId,
       ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
-      ...(input.inputMeta || {}),
+      ...extraMeta,
+      ...(queueAfterRequirementId ? { queueAfterRequirementId } : {}),
       ...worktreeMeta,
       ...(input.forkWorktree ? { forkWorktree: true } : {}),
     },
