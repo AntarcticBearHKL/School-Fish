@@ -737,7 +737,11 @@
         enterGroupView(blockId);
         return;
       }
-      openReportFor(blockId);
+      // Finished task with a final report opens the report; running or
+      // unfinished nodes open their live detail window instead.
+      const finished = block.kind === 'task' && block.status === 'done' && !!String(block.result || '').trim();
+      if (finished && openReportFor(blockId)) return;
+      callbacks.onOpen?.(blockId);
     });
     el.addEventListener('contextmenu', ev => {
       ev.preventDefault();
