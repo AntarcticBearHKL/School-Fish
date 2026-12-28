@@ -255,7 +255,21 @@
       const style = color ? ` style="--edge-color:${color}"` : '';
       return `<path class="edge-path ${edge.type || 'main'}${isActive ? ' active' : ''}" d="${d}"${style} />`;
     };
-    edgesEl.innerHTML = inactive.map(edge => renderEdge(edge, false)).join('') + active.map(edge => renderEdge(edge, true)).join('');
+    // Collapsed long chain: the count circle is the visible top of the stack,
+    // so it needs its own vertical connector down to the first visible sheet.
+    const stackLinks = [];
+    for (const [unitId, info] of layoutData.stackInfos || []) {
+      if (!info?.collapsed) continue;
+      const wrapper = unitEls.get(unitId);
+      const firstVisible = (info.sheets || []).find(sheet => !sheet.omitted);
+      if (!wrapper || !firstVisible) continue;
+      const circle = elementWorldBox(wrapper.querySelector(':scope > .stack-more'));
+      const sheet = nodeBox(firstVisible.blockId) || elementWorldBox(firstVisible.shell);
+      if (!circle || !sheet || sheet.y - circle.bottom < 1) continue;
+      const isActive = chainIds.has(firstVisible.blockId);
+      stackLinks.push(`<path class="edge-path main stack-link${isActive ? ' active' : ''}" d="M ${circle.cx} ${Math.round(circle.bottom)} L ${sheet.cx || circle.cx} ${Math.round(sheet.y)}" />`);
+    }
+    edgesEl.innerHTML = inactive.map(edge => renderEdge(edge, false)).join('') + active.map(edge => renderEdge(edge, true)).join('') + stackLinks.join('');
   }
 
   /* ---------------- temporary node drag (springs back on release) ---------------- */
@@ -1009,6 +1023,10 @@
       drawEdges();
       if (!userMovedView && !preserveView) fitView();
       else applyTransform();
+      // Draw once more on the next frame after the view transform / layout
+      // has settled, so the stack's circle-to-sheet connector is always drawn
+      // even on the first paint.
+      scheduleDrawEdges();
     });
   }
 
