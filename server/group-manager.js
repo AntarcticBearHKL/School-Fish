@@ -357,6 +357,54 @@ function dispatchTasks(parentBlockId, args = {}) {
   };
 }
 
+// Once every parallel branch has merged back into the orchestrator branch,
+// delete the merged subtask worktree folders/branches. A nested thread's
+// worktree is only released when its whole branch (including nested next
+// node) is done; the orchestrator's own worktree is never touched here.
+function cleanupMergedChildWorktrees(group, children) {
+  if (!group || !Array.isArray(children) || !children.length) return [];
+  const meta = group.inputMeta || {};
+  const gm = groupMetaOf(group);
+  const parent = gm.orchestratorBlockId ? store.getBlock(gm.orchestratorBlockId) : null;
+  const groupWorktreeId = String(meta.worktreeId || parent?.inputMeta?.worktreeId || '').trim();
+  if (!groupWorktreeId) return [];
+  const convRow = store.getConversationRow(group.conversationId);
+  const project = convRow ? store.getProject(convRow.project_id) : null;
+  if (!project) return [];
+  const projects = store.listProjects();
+  const blocks = store.listBlocks(group.conversationId, { includeCompacted: true });
+  const mergeBlocks = store.listMergeBlocks(group.conversationId);
+  const removed = [];
+  for (const child of children) {
+    if (!child || branchState(child) !== 'done') continue;
+    const cm = child.inputMeta || {};
+    const wtId = String(cm.worktreeId || '').trim();
+    if (!wtId || wtId === groupWorktreeId || cm.worktreeCleaned === true) continue;
+    const activeRefs = [...blocks, ...mergeBlocks].filter(block => {
+      if (!block || block.id === child.id || block.inputMeta?.worktreeCleaned === true) return false;
+      if (['done', 'error', 'cancelled'].includes(block.status)) return false;
+      const bm = block.inputMeta || {};
+      return [bm.worktreeId, bm.mergeTargetWorktreeId, bm.targetWorktreeId].some(value => String(value || '').trim() === wtId);
+    });
+    if (activeRefs.length) continue;
+    let ok = false;
+    try {
+      ok = worktrees.removeWorktreeById(project, projects, wtId, cm.worktreeBranch || '');
+    } catch (error) {
+      console.error(`parallel worktree cleanup failed for ${wtId}:`, error?.message || error);
+    }
+    if (!ok) continue;
+    for (const block of [...blocks, ...mergeBlocks]) {
+      const bm = block.inputMeta || {};
+      if (String(bm.worktreeId || '').trim() !== wtId || bm.worktreeCleaned === true) continue;
+      const updated = store.updateBlock(block.id, { inputMeta: { ...bm, worktreeCleaned: true } });
+      if (updated) publishBlock(updated);
+    }
+    removed.push(wtId);
+  }
+  return removed;
+}
+
 /* ---------------- group status / completion ---------------- */
 
 function scheduleGroupSync(groupId) {
@@ -449,6 +497,7 @@ async function completeGroup(groupId) {
     if (gm.nextBlockId && store.getBlock(gm.nextBlockId)) return null;
     const children = groupChildren(group);
     if (!children.length || children.some(child => branchState(child) !== 'done')) return null;
+    cleanupMergedChildWorktrees(group, children);
 
     const ts = Date.now();
     const inputs = buildGroupInputs(group, children);
@@ -549,6 +598,13 @@ function recover() {
   for (const group of groups) {
     try { ensureOrchestratorDone(group); } catch (error) { console.error('orchestrator recovery failed:', error); }
     try { syncGroup(group.id); } catch (error) { console.error('parallel group recovery failed:', error); }
+    try {
+      const fresh = store.getBlock(group.id);
+      const children = groupChildren(fresh);
+      if (children.length && children.every(child => branchState(child) === 'done')) {
+        cleanupMergedChildWorktrees(fresh, children);
+      }
+    } catch (error) { console.error('parallel worktree cleanup recovery failed:', error); }
   }
 }
 

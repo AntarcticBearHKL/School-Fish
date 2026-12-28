@@ -182,7 +182,7 @@ function commitWorktreeSnapshot(cwd, message) {
 }
 
 function ensureWorktreeExists(project, projects, meta) {
-  if (!meta?.worktreeId) return null;
+  if (!meta?.worktreeId || meta.worktreeCleaned === true) return null;
   const workspace = projectLayout.workspaceDirFor(project);
   if (!workspace || !hasGitDir(workspace)) return null;
   const id = String(meta.worktreeId);
@@ -346,6 +346,9 @@ function ensureProjectWorktrees(project, projects = []) {
       if (!block || visited.has(block.id)) return;
       visited.add(block.id);
       const current = block.inputMeta || {};
+      // Merged parallel worktrees are deleted on purpose; never recreate them
+      // on restart/backfill.
+      if (current.worktreeCleaned === true) return;
       let nextMeta = { worktreeId: current.worktreeId || '', worktreeBranch: current.worktreeBranch || '' };
       if (block.kind === 'agent') {
         if (nextMeta.worktreeId) {
@@ -431,6 +434,7 @@ function getBlockWorktree(block) {
   if (!project) return null;
   const projects = store.listProjects();
   let meta = block.inputMeta || {};
+  if (meta.worktreeCleaned === true) return null;
   let dir = meta.worktreeId ? worktreePath(project, projects, meta.worktreeId) : null;
   if (meta.worktreeId && !fs.existsSync(dir)) dir = ensureWorktreeExists(project, projects, meta);
   if (!meta.worktreeId) {
@@ -492,39 +496,53 @@ function conversationWorktreeEntries(conversationId, project, projects = store.l
   return [...entries.values()];
 }
 
+function removeWorktreeEntry(project, projects, entry) {
+  if (!project || !entry?.worktreeId) return false;
+  const folder = projectRepoDir(project, projects);
+  const workspace = projectLayout.workspaceDirFor(project);
+  const validGit = isValidRepo(workspace);
+  const dir = entry.path || path.join(folder, entry.worktreeId);
+  if (validGit && fs.existsSync(dir)) {
+    spawnSync('git', ['worktree', 'remove', '--force', '--force', dir], {
+      cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000,
+    });
+  }
+  if (fs.existsSync(dir)) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  }
+  if (!fs.existsSync(dir) && validGit) {
+    spawnSync('git', ['worktree', 'prune'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    const branch = String(entry.branch || branchNameFor(entry.worktreeId));
+    if (branch.startsWith(BRANCH_PREFIX) && branchExists(workspace, branch)) {
+      spawnSync('git', ['branch', '-D', branch], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    }
+  }
+  try { fs.rmdirSync(folder); } catch (_) {}
+  return !fs.existsSync(dir);
+}
+
+// Delete one merged worktree directory and its YAH-owned branch. Used when a
+// parallel subtask has already merged back into its parent/orchestrator branch.
+function removeWorktreeById(project, projects, worktreeId, branch = '') {
+  const id = String(worktreeId || '').trim();
+  if (!project || !id) return false;
+  return removeWorktreeEntry(project, projects, {
+    worktreeId: id,
+    branch: String(branch || branchNameFor(id)),
+    path: worktreePath(project, projects, id),
+  });
+}
+
 // Delete every worktree directory and YAH-owned branch owned by one canvas.
 // Called when the canvas/conversation itself is deleted so its files do not
 // remain orphaned under repo/<project>/.
 function removeConversationWorktrees(conversationId, project, projects = store.listProjects()) {
   const entries = conversationWorktreeEntries(conversationId, project, projects);
   if (!entries.length) return { removed: [] };
-  const folder = projectRepoDir(project, projects);
-  const workspace = projectLayout.workspaceDirFor(project);
-  const validGit = isValidRepo(workspace);
   const removed = [];
   for (const entry of entries) {
-    const dir = entry.path || path.join(folder, entry.worktreeId);
-    if (validGit && fs.existsSync(dir)) {
-      spawnSync('git', ['worktree', 'remove', '--force', '--force', dir], {
-        cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000,
-      });
-    }
-    if (fs.existsSync(dir)) {
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
-    }
-    if (validGit && !fs.existsSync(dir)) {
-      spawnSync('git', ['worktree', 'prune'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
-      const branch = String(entry.branch || branchNameFor(entry.worktreeId));
-      if (branch.startsWith(BRANCH_PREFIX) && branchExists(workspace, branch)) {
-        spawnSync('git', ['branch', '-D', branch], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
-      }
-    }
-    if (!fs.existsSync(dir)) removed.push(entry);
+    if (removeWorktreeEntry(project, projects, entry)) removed.push(entry);
   }
-  if (validGit) {
-    spawnSync('git', ['worktree', 'prune'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
-  }
-  try { fs.rmdirSync(folder); } catch (_) {}
   return { removed: removed.map(entry => entry.worktreeId) };
 }
 
@@ -611,6 +629,7 @@ module.exports = {
   ensureAllProjectWorktrees,
   getBlockWorktree,
   conversationWorktreeEntries,
+  removeWorktreeById,
   removeConversationWorktrees,
   removeProjectWorktrees,
   renameProjectWorktrees,

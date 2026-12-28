@@ -149,7 +149,7 @@
       const expand = `<button class="node-toolbar-btn node-toolbar-expand" type="button" data-expand-group="${esc(block.id || '')}" title="${esc(tip)}" aria-label="${esc(tip)}">${EXPAND_ICON}<span>${esc(label)}</span></button>`;
       return `<div class="node-toolbar">${progressButton(block)}${expand}</div>`;
     }
-    const folder = block?.inputMeta?.worktreeId
+    const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
       ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="打开 worktree 文件夹" aria-label="打开 worktree 文件夹">${FOLDER_ICON}<span>文件夹</span></button>`
       : '';
     const report = block?.kind === 'task' && String(block?.result || '').trim()
