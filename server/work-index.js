@@ -318,6 +318,8 @@ function search(query, options = {}) {
   const scored = [];
   for (const row of rows) {
     if (!includeArchived && row.archived_at) continue;
+    // Never return the searching Block itself as a search candidate.
+    if (sourceBlockId && String(row.block_id) === sourceBlockId) continue;
     const hay = `${row.title || ''}\n${row.summary || ''}\n${row.result_excerpt || ''}`;
     let vectorScore = 0;
     if (qVec) {
