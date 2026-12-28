@@ -7,6 +7,7 @@
 // of the task tree / lifecycle and are not exposed in conversation.blocks.
 const store = require('./store');
 const events = require('./engine/events');
+const worktrees = require('./worktrees');
 
 const MAX_LOG = 80;
 
@@ -33,6 +34,12 @@ function targetMetaForTask(task) {
   const meta = task?.inputMeta || {};
   const conv = task?.conversationId ? store.getConversationRow(task.conversationId) : null;
   const project = conv ? store.getProject(conv.project_id) : null;
+  // Canvas worktree is the merge target for every task in the canvas; the
+  // project's publish/main branch is only touched by explicit publishing.
+  const canvas = project ? worktrees.canvasWorktreeForBlock(task, project, store.listProjects()) : null;
+  if (canvas) {
+    return { targetWorktreeId: canvas.worktreeId, targetBranch: canvas.branch, targetIsMain: false };
+  }
   const targetWorktreeId = String(meta.mergeTargetWorktreeId || '').trim();
   const targetBranch = String(meta.mergeTargetBranch || '').trim() || String(project?.mainBranch || '').trim() || 'main';
   return { targetWorktreeId, targetBranch, targetIsMain: !targetWorktreeId };
