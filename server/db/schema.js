@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 23;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -739,6 +739,24 @@ function ensureSchema() {
         )`);
         db.exec('CREATE INDEX IF NOT EXISTS idx_work_refs_target ON work_references(target_block_id, created_at DESC)');
         db.exec('CREATE INDEX IF NOT EXISTS idx_work_refs_source ON work_references(source_block_id)');
+      }
+      if (version > 0 && version < 23) {
+        // v23: remove the redundant path-placeholder sentence from the
+        // built-in env prompt, only when it is still the unmodified default.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const envDef = require('../agent-defaults').WORKER_REQUIRED_SKILLS.find(skill => skill.id === 'agent.worker.env');
+        const oldLine = '说明：所有相对路径均相对于当前工作目录解析；需要绝对路径时直接使用上述项目目录/工作目录，不要猜测。其他 {{KEY}} 占位符由项目环境变量填充。';
+        const oldSeed = [...(envDef?.content || []), oldLine];
+        const skillRow = db.prepare("SELECT latest_version FROM skills WHERE id = 'agent.worker.env'").get();
+        if (envDef && skillRow) {
+          const versionRow = db.prepare("SELECT * FROM skill_versions WHERE skill_id = 'agent.worker.env' AND version = ?").get(skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldSeed)) {
+            const serialized = serializeSkillItems(envDef.content);
+            db.prepare("UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = 'agent.worker.env' AND version = ?")
+              .run(serialized, hashSkillItems(envDef.content), skillRow.latest_version);
+          }
+        }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');
