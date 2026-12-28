@@ -855,6 +855,14 @@
     document.getElementById('win-max').addEventListener('click', () => window.yah?.maximize?.());
     document.getElementById('win-close').addEventListener('click', () => window.yah?.close?.());
     document.getElementById('win-notify')?.addEventListener('click', () => { goToPendingItem(); });
+    const syncWindowMaximized = () => {
+      if (!window.yah?.isMaximized) return;
+      Promise.resolve(window.yah.isMaximized()).then(maximized => {
+        document.body.classList.toggle('window-maximized', !!maximized);
+      }).catch(() => {});
+    };
+    syncWindowMaximized();
+    window.yah?.onWindowActivity?.(syncWindowMaximized);
   }
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {

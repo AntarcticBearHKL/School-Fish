@@ -44,6 +44,22 @@ body {
   user-select: none;
 }
 body.electron { background: transparent; padding: 0; }
+/* Frameless Electron window: inset the app surface to leave room for a soft
+   desktop drop shadow drawn inside the transparent BrowserWindow bounds. */
+body.electron #app {
+  margin: 28px;
+  width: calc(100% - 56px);
+  height: calc(100% - 56px);
+  border-radius: 16px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.28), 0 3px 10px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+body.electron.window-maximized #app {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
 body.window-dragging, body.window-dragging * { cursor: default !important; user-select: none !important; }
 button { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 input, textarea, select { font: inherit; color: inherit; }
