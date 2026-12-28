@@ -338,6 +338,8 @@ body.node-dragging-active, body.node-dragging-active * { user-select: none !impo
 .collapsed-chain-card + .collapsed-chain-card { margin-top: -74px; }
 .collapsed-chain-card > .node { position: relative; left: auto; top: auto; width: 100%; box-sizing: border-box; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04); transition: border-color 120ms ease; }
 .collapsed-chain-card:hover > .node { border-color: var(--accent); }
+.collapsed-chain-card.deck-card-dragging { z-index: var(--card-z, 1); cursor: grabbing; }
+.collapsed-chain-card.deck-card-dragging > .node { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(185, 111, 61, 0.16), 0 7px 20px rgba(15, 23, 42, 0.10); }
 .collapsed-chain-card:focus-visible > .node { outline: 2px solid #4f86c6; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .chain-stack > .node-shell.chain-sheet { transition: none; }

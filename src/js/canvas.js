@@ -29,6 +29,7 @@
   collapsedPanelEl.setAttribute('role', 'complementary');
   collapsedPanelEl.setAttribute('aria-label', '折叠的链节点');
   let collapsedPanelUnitId = '';
+  let deckDrag = null;
   if (canvasWrap) {
     canvasWrap.appendChild(floatingToolbarEl);
     canvasWrap.appendChild(backgroundDockEl);
@@ -776,10 +777,16 @@
     const selectCard = id => { if (id) callbacks.onSelect?.(id, { additive: false }); };
     collapsedPanelEl.querySelectorAll('[data-collapsed-block]').forEach(cardEl => {
       const id = cardEl.dataset.collapsedBlock || '';
-      cardEl.addEventListener('pointerdown', ev => ev.stopPropagation());
+      cardEl.addEventListener('pointerdown', ev => {
+        ev.stopPropagation();
+        if (ev.button !== 0) return;
+        if (deckDrag) endDeckDrag();
+        deckDrag = { cardEl, blockId: id, pointerId: ev.pointerId, sx: ev.clientX, sy: ev.clientY, moved: false };
+      });
       cardEl.addEventListener('click', ev => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (performance.now() < suppressClickUntil) return;
         selectCard(id);
       });
       cardEl.addEventListener('dblclick', ev => {
@@ -802,6 +809,32 @@
     });
     if (deckEl) deckEl.scrollTop = prevScroll;
   }
+  function endDeckDrag() {
+    if (!deckDrag) return;
+    const drag = deckDrag;
+    deckDrag = null;
+    if (!drag.moved) return;
+    drag.cardEl.style.transform = '';
+    drag.cardEl.classList.remove('deck-card-dragging');
+    document.body.classList.remove('node-dragging-active');
+    suppressClickUntil = performance.now() + 140;
+  }
+  window.addEventListener('pointermove', ev => {
+    if (!deckDrag || ev.pointerId !== deckDrag.pointerId) return;
+    const dx = ev.clientX - deckDrag.sx;
+    const dy = ev.clientY - deckDrag.sy;
+    if (!deckDrag.moved) {
+      if (Math.hypot(dx, dy) < 4) return;
+      deckDrag.moved = true;
+      deckDrag.cardEl.classList.add('deck-card-dragging');
+      document.body.classList.add('node-dragging-active');
+    }
+    ev.preventDefault();
+    deckDrag.cardEl.style.transform = `translate(${dx}px, ${dy}px)`;
+  }, { passive: false });
+  window.addEventListener('pointerup', endDeckDrag);
+  window.addEventListener('pointercancel', endDeckDrag);
+  window.addEventListener('blur', endDeckDrag);
   collapsedPanelEl.addEventListener('pointerdown', ev => ev.stopPropagation());
   collapsedPanelEl.addEventListener('mousedown', ev => ev.stopPropagation());
   collapsedPanelEl.addEventListener('wheel', ev => ev.stopPropagation(), { passive: true });
