@@ -236,16 +236,6 @@
     window.open(`/window.html?${q}`, '_blank', 'popup=yes,width=940,height=660');
   }
 
-  function openFoldedWindow(payload) {
-    if (!payload?.conversationId || !Array.isArray(payload.blockIds) || !payload.blockIds.length) return;
-    if (window.yah?.openFoldedWindow) {
-      window.yah.openFoldedWindow(payload).catch(() => {});
-      return;
-    }
-    const q = `conversationId=${encodeURIComponent(payload.conversationId)}&blockIds=${encodeURIComponent(payload.blockIds.join(','))}`;
-    window.open(`/folded.html?${q}`, '_blank', 'popup=yes,width=640,height=720');
-  }
-
   async function openWorktreeFolder(blockId) {
     if (!blockId) return;
     if (window.yah?.openWorktreeFolder) {
@@ -822,7 +812,6 @@
     onSelect: (id, opts) => selectBlock(id, opts),
     onContextMenu: (id, x, y) => openNodeContextMenu(id, x, y),
     onOpen: id => openBlockWindow(id),
-    onOpenFolded: payload => openFoldedWindow(payload),
     onOpenReport: id => openReportWindow(id),
     onOpenWorktree: id => openWorktreeFolder(id),
     onBlockControl: (id, action) => controlBlock(id, action),

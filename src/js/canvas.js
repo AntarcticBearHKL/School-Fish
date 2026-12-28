@@ -46,6 +46,9 @@
   let suppressClickUntil = 0;
   let edgeDrawFrame = 0;
   let lastConversationId = '';
+  // Folded-nodes drill-down: when set, the canvas renders only these Block ids
+  // in place of the normal conversation content; right-click returns back.
+  let drill = null;
   const stackOpenIds = new Set();
   // Vertical offset between sheets in a stack: each covered sheet shows its
   // full status strip and title, so every node peeks out clearly.
@@ -720,21 +723,48 @@
     return el;
   }
 
-  /* ---------------- collapsed chain circle -> separate folded-nodes window ---------------- */
-  // Clicking the count circle opens a dedicated canvas window containing only
-  // the folded (omitted) nodes, stacked normally. The main canvas keeps its
-  // compact stack unchanged.
-  function openFoldedNodes(unitId) {
+  /* ---------------- collapsed chain circle -> in-place folded layer ---------------- */
+  // Clicking the count circle replaces the current canvas content with only
+  // the folded (omitted) nodes, using the same canvas rendering, selection,
+  // toolbar and interactions. Right-click anywhere returns to the previous
+  // layer.
+  function enterFoldedView(unitId) {
     const info = layoutData?.stackInfos?.get(unitId);
     if (!info?.collapsed) return;
     const blockIds = (info.sheets || []).filter(sheet => sheet.omitted).map(sheet => sheet.blockId).filter(Boolean);
-    if (!blockIds.length) return;
-    callbacks.onOpenFolded?.({
-      conversationId: YAH.state.state.conversation?.id || '',
-      unitId,
+    const conversationId = YAH.state.state.conversation?.id || '';
+    if (!blockIds.length || !conversationId) return;
+    if (drill) return;
+    drill = {
       blockIds,
-    });
+      conversationId,
+      prevView: { ...view },
+      prevMoved: userMovedView,
+    };
+    userMovedView = false;
+    if (callbacks.onClearSelection) callbacks.onClearSelection();
+    else render();
   }
+  function exitFoldedView() {
+    if (!drill) return;
+    const prev = drill;
+    drill = null;
+    view = { ...prev.prevView };
+    userMovedView = prev.prevMoved;
+    if (callbacks.onClearSelection) callbacks.onClearSelection();
+    else render();
+  }
+  canvasWrap?.addEventListener('contextmenu', ev => {
+    if (!drill) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    exitFoldedView();
+  }, true);
+  window.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape' || !drill) return;
+    ev.preventDefault();
+    exitFoldedView();
+  });
 
   function render(options = {}) {
     const preserveView = options?.preserveView === true;
@@ -743,10 +773,18 @@
     const allBlocks = conv?.blocks || [];
     // Parallel thread blocks live inside their group node's expanded grid.
     const isThread = block => !!(YAH.groupUi && YAH.groupUi.isThreadBlock(block));
+    if (drill && drill.conversationId !== (conv?.id || '')) drill = null;
     // Running background services live in a fixed bottom-left floating dock,
     // never in the canvas tree, chain stacks, selection chain, or edge layer.
-    const backgroundBlocks = allBlocks.filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running');
-    const blocks = allBlocks.filter(block => !isThread(block) && block.kind !== 'background' && !block.archivedAt);
+    const baseBlocks = allBlocks.filter(block => !isThread(block) && block.kind !== 'background' && !block.archivedAt);
+    let drillIds = drill ? new Set(drill.blockIds) : null;
+    let blocks = drillIds ? baseBlocks.filter(block => drillIds.has(block.id)) : baseBlocks;
+    if (drill && !blocks.length) {
+      drill = null;
+      drillIds = null;
+      blocks = baseBlocks;
+    }
+    const backgroundBlocks = drillIds ? [] : allBlocks.filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running');
     const mergeBlocks = conv?.mergeBlocks || [];
     const convChanged = (conv?.id || '') !== lastConversationId;
     if (convChanged) {
@@ -829,8 +867,9 @@
       if (unit.type !== 'stack') continue;
       const members = unit.blockIds.map(id => byId.get(id)).filter(Boolean);
       // Long chains keep only the latest two sheets visible; every earlier
-      // sheet is represented by one count circle above them.
-      const collapsed = members.length > 2;
+      // sheet is represented by one count circle above them. In the folded
+      // drill-down layer all sheets are shown fanned out without collapsing.
+      const collapsed = !drill && members.length > 2;
       const visibleStart = collapsed ? members.length - 2 : 0;
       const omittedCount = visibleStart;
       let reservedHeight = 0;
@@ -901,7 +940,7 @@
               ev.preventDefault();
               ev.stopPropagation();
               const unitId = more.dataset.unitId || '';
-              openFoldedNodes(unitId);
+              enterFoldedView(unitId);
             });
             wrapper.appendChild(more);
           }
