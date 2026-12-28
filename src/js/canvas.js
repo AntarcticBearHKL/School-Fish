@@ -115,22 +115,13 @@
     const mergeById = new Map((state.conversation?.mergeBlocks || []).map(block => [block.id, block]));
     const ids = new Set();
     for (const selected of selectedIds()) {
-      // Selecting an entry/exit Merge lip highlights its owner task chain.
+      // Selecting an entry/exit Merge lip still targets its owner task, but
+      // selection only highlights the selected node(s) themselves — never the
+      // whole ancestor chain.
       const merge = mergeById.get(selected);
-      const startId = merge ? String(merge.inputMeta?.ownerBlockId || '') : selected;
-      const startBlock = byId.get(startId);
-      // Background process nodes are not ordinary chain nodes: selecting one
-      // does not highlight the parent chain.
-      if (!startBlock || startBlock.kind === 'background') continue;
-      // Only the chain up to the selected node itself: every ancestor from
-      // the root down to the selected node. Descendants below it stay normal.
-      let current = startBlock;
-      const seen = new Set();
-      while (current && !seen.has(current.id)) {
-        seen.add(current.id);
-        ids.add(current.id);
-        current = current.parentBlockId ? byId.get(current.parentBlockId) : null;
-      }
+      const targetId = merge ? String(merge.inputMeta?.ownerBlockId || '') : selected;
+      const block = byId.get(targetId);
+      if (block && block.kind !== 'background') ids.add(block.id);
     }
     return ids;
   }
