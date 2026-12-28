@@ -132,9 +132,9 @@ const registry = {
     const allowed = new Set((Array.isArray(names) ? names : []).map(String));
     return [...allowed].map(name => definitionsByName.get(name)).filter(Boolean);
   },
-  requiresApproval(tool, args) {
+  requiresApproval(tool, args, context = null) {
     if (typeof tool?.requiresApproval === 'function') {
-      try { return !!tool.requiresApproval(args); } catch (_) { return false; }
+      try { return !!tool.requiresApproval(args, context); } catch (_) { return false; }
     }
     return tool?.requiresApproval === true;
   },

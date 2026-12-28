@@ -9,6 +9,7 @@ const store = require('../store');
 const shellConfig = require('../shell-config');
 const githubAuth = require('../github-token');
 const { MAX_OUTPUT, text, workspace, resolvePath, assertInside, truncate } = require('./common');
+const { needsApproval } = require('./shell-approval');
 const processGuard = require('./process-guard');
 
 function writeTempScript(extension, body, bom = false) {
@@ -77,9 +78,16 @@ const shell = {
     required: ['command'],
   },
   parallelSafe: false,
-  requiresApproval(args) {
+  requiresApproval(args, ctx = null) {
     const cmd = text(args.command);
-    return /(\brm\s+-rf\b|\bdel\s+\/|\bformat\s+[a-z]:|\bshutdown\b|\breboot\b|remove-item\b.*-recurse|\bgit\s+push\b|\bgit\s+reset\s+--hard\b|\bgit\s+clean\s+-[a-z]*f)/i.test(cmd);
+    let cwd = '';
+    try {
+      cwd = args.cwd ? resolvePath(ctx, args.cwd) : workspace(ctx);
+    } catch (_) { cwd = ''; }
+    const roots = Array.isArray(ctx?.workspaceDirs)
+      ? ctx.workspaceDirs.map(dir => String(dir || '').trim()).filter(Boolean)
+      : (cwd ? [cwd] : []);
+    return needsApproval(cmd, { workspaceDirs: roots, cwd: cwd || undefined });
   },
   timeoutMs: 0,
   timeoutFor(args = {}) {

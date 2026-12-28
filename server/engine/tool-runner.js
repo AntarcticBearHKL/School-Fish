@@ -234,7 +234,7 @@ function validateCall(block, call) {
   if (Array.isArray(block.tools) && block.tools.length === 0) {
     return { outcome: failedItem(call, 'not_allowed', `tool "${call.name}" is not in this block's whitelist`), args: parsed.value, definition };
   }
-  return { definition, args: parsed.value };
+  return { definition, args: parsed.value, approvalContext: contextForBlock(block, null) };
 }
 
 function makeApprovalPending(call, args) {
@@ -301,7 +301,7 @@ async function runToolRound({ blockId, runtime, onProgress, signal = null }) {
   const checks = remaining.map(call => ({ call, check: validateCall(block, call) }));
   const isBlocking = ({ check }) => {
     if (check.outcome) return false;
-    return check.definition.control === 'question' || tools.requiresApproval(check.definition, check.args);
+    return check.definition.control === 'question' || tools.requiresApproval(check.definition, check.args, check.approvalContext);
   };
 
   if (checks.some(isBlocking)) {
@@ -316,7 +316,7 @@ async function runToolRound({ blockId, runtime, onProgress, signal = null }) {
       if (definition.control === 'question') {
         return { status: 'waiting', pending: makeQuestionPending(call, args) };
       }
-      if (tools.requiresApproval(definition, args)) {
+      if (tools.requiresApproval(definition, args, check.approvalContext)) {
         return { status: 'waiting', pending: makeApprovalPending(call, args) };
       }
       const outcome = await executeToolDefinition(block, definition, args, signal, {
