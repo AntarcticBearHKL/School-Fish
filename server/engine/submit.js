@@ -162,7 +162,7 @@ function submitBlock(input = {}) {
   } else {
     const conv = store.getConversation(conversationId);
     if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
-    agentBlock = store.getAgentBlock(conversationId) || ensureAgentBlock(conversationId, input.agentId || 'worker');
+    agentBlock = store.getAgentBlock(conversationId) || ensureAgentBlock(conversationId, input.agentId || 'orch');
   }
   if (!parentBlockId && agentBlock) parentBlockId = agentBlock.id;
   // Every new requirement starts with an 编排者 (orch) node; Worker nodes are
@@ -209,6 +209,7 @@ function submitBlock(input = {}) {
       }
     }
   }
+  const blockAgent = agents.getAgent(config.agentId) || null;
   const block = store.createBlock({
     conversationId,
     parentBlockId,
@@ -220,6 +221,7 @@ function submitBlock(input = {}) {
     sender: input.sender || { kind: 'user', name: '用户' },
     inputMeta: {
       agentId: config.agentId,
+      agentName: blockAgent?.name || config.agentId,
       ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
       ...(input.inputMeta || {}),
       ...worktreeMeta,
@@ -245,7 +247,7 @@ function createRequirement(projectId, conversationId, input) {
   if (!conv || conv.projectId !== project.id) throw Object.assign(new Error('task not found in project'), { status: 404 });
   const text = String(input ?? '').trim();
   if (!text) throw Object.assign(new Error('input is required'), { status: 400 });
-  const agentBlock = store.getAgentBlock(convId) || ensureAgentBlock(convId, 'worker');
+  const agentBlock = store.getAgentBlock(convId) || ensureAgentBlock(convId, 'orch');
   store.updateConversationRequirement(convId, text);
   store.updateConversationStatus(convId, 'doing');
   events.publish({ type: 'projects', projects: store.listProjects() });

@@ -467,7 +467,7 @@
   function virtualParts(block) {
     const { esc } = YAH.dom;
     const text = String(block?.input || '').trim();
-    const agentName = String(block?.inputMeta?.agentName || '编排者');
+    const agentName = String(block?.inputMeta?.agentName || 'Orchestrator');
     return {
       status: `<div class="node-status status-queued" title="待发布" role="img" aria-label="待发布">${STATUS_ICONS.queued}<span class="node-status-text">待发布</span></div>`,
       toolbar: '',

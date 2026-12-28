@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 28;
+const SCHEMA_VERSION = 29;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -880,6 +880,69 @@ function ensureSchema() {
               skillId,
               skillRow.latest_version
             );
+        }
+      }
+      if (version > 0 && version < 29) {
+        // v29: Orchestrator agent uses the English name Orchestrator; its
+        // prompt starts with dispatch_tasks as the first action. Existing
+        // canvas roots that host Orchestrator tasks become Orchestrator too.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const { ORCH_REQUIRED_SKILLS, ORCH_TOOLS } = require('../agent-defaults');
+        const orchDef = ORCH_REQUIRED_SKILLS.find(skill => skill.id === 'agent.orch');
+        const oldOrchSeed = [
+          '你是叫作编排者的Agent',
+          '## 执行约定',
+          '- 所有新需求先由你处理。你不允许解决任何问题，只负责分析需求、拆分任务、发布并行任务和汇报结果。',
+          '- 每次必须调用 `dispatch_tasks` 发布至少一个执行任务；即使是简单任务也要发布一个执行节点，不能由你自己完成。',
+          '- 拆分任务时尽可能最大化并行。',
+          '- 收到并行结果后负责汇总并向用户汇报；发现缺失或失败可以继续调用 `dispatch_tasks` 分派后续任务。',
+          '## 输出格式',
+          '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
+          '- 不要输出纯文本流水账或空泛客套。',
+        ];
+        const skillRow = db.prepare("SELECT latest_version FROM skills WHERE id = 'agent.orch'").get();
+        if (orchDef && skillRow) {
+          const versionRow = db.prepare("SELECT * FROM skill_versions WHERE skill_id = 'agent.orch' AND version = ?").get(skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldOrchSeed)) {
+            db.prepare('UPDATE skill_versions SET description = ?, content = ?, content_hash = ? WHERE skill_id = ? AND version = ?')
+              .run(orchDef.description || '', serializeSkillItems(orchDef.content), hashSkillItems(orchDef.content), 'agent.orch', skillRow.latest_version);
+          }
+        }
+        const orchSkillRefs = [];
+        for (const def of ORCH_REQUIRED_SKILLS) {
+          const row = db.prepare('SELECT latest_version FROM skills WHERE id = ?').get(def.id);
+          if (row) orchSkillRefs.push({ id: def.id, version: row.latest_version });
+        }
+        const blockRows = db.prepare('SELECT id, conversation_id, kind, parent_block_id, input_meta FROM blocks').all();
+        const convHasOrchTask = new Set();
+        const parsedRows = blockRows.map(row => {
+          let meta = {};
+          try { meta = JSON.parse(row.input_meta || '{}') || {}; } catch (_) { meta = {}; }
+          if (row.kind === 'task' && meta.agentId === 'orch') convHasOrchTask.add(row.conversation_id);
+          return { ...row, meta };
+        });
+        for (const row of parsedRows) {
+          const meta = { ...row.meta };
+          let changed = false;
+          if (meta.agentId === 'orch' && meta.agentName !== 'Orchestrator') {
+            meta.agentName = 'Orchestrator';
+            changed = true;
+          }
+          const isCanvasRoot = row.kind === 'agent' && !row.parent_block_id;
+          if (isCanvasRoot && convHasOrchTask.has(row.conversation_id) && (meta.agentId === 'worker' || !meta.agentId)) {
+            meta.agentId = 'orch';
+            meta.agentName = 'Orchestrator';
+            changed = true;
+            db.prepare('UPDATE blocks SET skills = ?, tools = ? WHERE id = ?').run(
+              JSON.stringify(orchSkillRefs),
+              JSON.stringify(ORCH_TOOLS),
+              row.id
+            );
+          }
+          if (changed) {
+            db.prepare('UPDATE blocks SET input_meta = ? WHERE id = ?').run(JSON.stringify(meta), row.id);
+          }
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

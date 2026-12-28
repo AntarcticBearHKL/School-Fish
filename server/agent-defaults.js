@@ -56,8 +56,9 @@ const WORKER_AGENT_PROMPT_APPEND = [
 
 const ORCH_AGENT_PROMPT_APPEND = [
   '## 执行约定',
-  '- 所有新需求先由你处理。你不允许解决任何问题，只负责分析需求、拆分任务、发布并行任务和汇报结果。',
-  '- 每次必须调用 `dispatch_tasks` 发布至少一个执行任务；即使是简单任务也要发布一个执行节点，不能由你自己完成。',
+  '- 你是 Orchestrator：所有新需求都先由你处理。你不允许亲自解决任何问题，只负责分析需求、拆分任务、发布并行任务和汇报结果。',
+  '- 你的第一个动作必须是调用 `dispatch_tasks` 发布至少一个执行任务；在调用 `dispatch_tasks` 之前，不得调用任何其他工具，也不要自己读文件、搜索或运行命令来调查，需要了解现状时全部交给子任务。',
+  '- 即使是简单任务也要发布一个执行节点，不能由你自己完成。',
   '- 拆分任务时尽可能最大化并行。',
   '- 收到并行结果后负责汇总并向用户汇报；发现缺失或失败可以继续调用 `dispatch_tasks` 分派后续任务。',
   '## 输出格式',
@@ -119,9 +120,9 @@ const ORCH_REQUIRED_SKILLS = [
   {
     id: 'agent.orch',
     name: 'Agent提示词',
-    description: '编排者的职责、执行约定与输出格式',
+    description: 'Orchestrator 的职责、执行约定与输出格式',
     content: [
-      '你是叫作编排者的Agent',
+      '你是叫作Orchestrator的Agent',
       ...ORCH_AGENT_PROMPT_APPEND,
     ],
   },
@@ -137,7 +138,7 @@ const AGENTS = [
   },
   {
     id: 'orch',
-    name: '编排者',
+    name: 'Orchestrator',
     requiredSkills: ORCH_REQUIRED_SKILL_IDS,
     tools: ORCH_TOOLS,
   },

@@ -84,9 +84,9 @@
       sender: { kind: 'user', name: '用户' },
       inputMeta: {
         agentId: 'orch',
-        agentName: '编排者',
+        agentName: 'Orchestrator',
         virtual: true,
-        title: YAH.nodeCard.firstLine(text, 32) || '编排者',
+        title: YAH.nodeCard.firstLine(text, 32) || 'Orchestrator',
       },
     };
     virtualDraftId = id;
@@ -99,7 +99,7 @@
     const block = YAH.state.blockById(virtualDraftId);
     if (!block) return;
     block.input = String(text || '');
-    block.inputMeta = { ...(block.inputMeta || {}), title: YAH.nodeCard.firstLine(text, 32) || '编排者' };
+    block.inputMeta = { ...(block.inputMeta || {}), title: YAH.nodeCard.firstLine(text, 32) || 'Orchestrator' };
     YAH.canvas.render();
   }
 
