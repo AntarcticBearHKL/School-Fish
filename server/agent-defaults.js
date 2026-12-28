@@ -7,9 +7,10 @@
 const WORKER_TOOLS = [
   'shell', 'webfetch', 'web_search', 'websearch', 'question', 'chrome', 'mouse',
   'background_start', 'background_list', 'background_stop', 'background_adopt',
-  'knowledge_get', 'knowledge_update', 'knowledge_delete', 'dispatch_tasks',
+  'knowledge_get', 'knowledge_update', 'knowledge_delete',
   'work_search', 'work_get',
 ];
+const ORCH_TOOLS = [...WORKER_TOOLS, 'dispatch_tasks'];
 
 // Per-Agent fixed summary Skill. It is seeded as a required Skill owned by the
 // Agent and cannot be deleted; the async Block summary round uses the Skill of
@@ -22,17 +23,25 @@ function isSummarySkillId(id) {
   return /\.work-summary$/.test(String(id || ''));
 }
 
-const SUMMARY_SKILL = {
-  id: summarySkillIdFor('worker'),
-  name: '工作摘要',
-  description: 'Block 完成后异步生成一段工作摘要，供链上下文和 Block 检索使用',
-  content: [
-    '你是 YAH 的 Block 工作摘要器。根据这个 Block 的任务输入、完整工作过程和最终结果，写一段供后续节点检索和继续工作使用的摘要。',
-    '只输出一段高信息密度的话，不要标题、列表、代码块围栏或额外解释。长度由你根据任务复杂度自行决定，但不要堆砌过程细节。',
-    '必须保留仍然有用的信息：这个 Block 的目标；实际完成了什么（改动、提交、分支与合回状态、验证结果）；关键决策及原因；相关文件路径、符号名、命令、错误原文、URL、ID 等精确标识；未解决的问题、风险和下一步。',
-    '不要写与后续无关的客套话和重复背景，不要复述系统/Agent 提示词、环境说明或工具定义，不要猜测对话中没有依据的内容。',
-  ],
-};
+const SUMMARY_CONTENT = [
+  '你是 YAH 的 Block 工作摘要器。根据这个 Block 的任务输入、完整工作过程和最终结果，写一段供后续节点检索和继续工作使用的摘要。',
+  '只输出一段高信息密度的话，不要标题、列表、代码块围栏或额外解释。长度由你根据任务复杂度自行决定，但不要堆砌过程细节。',
+  '必须保留仍然有用的信息：这个 Block 的目标；实际完成了什么（改动、提交、分支与合回状态、验证结果）；关键决策及原因；相关文件路径、符号名、命令、错误原文、URL、ID 等精确标识；未解决的问题、风险和下一步。',
+  '不要写与后续无关的客套话和重复背景，不要复述系统/Agent 提示词、环境说明或工具定义，不要猜测对话中没有依据的内容。',
+];
+
+function summarySkillFor(agentId = 'worker') {
+  return {
+    id: summarySkillIdFor(agentId),
+    agentId,
+    name: '工作摘要',
+    description: 'Block 完成后异步生成一段工作摘要，供链上下文和 Block 检索使用',
+    content: SUMMARY_CONTENT,
+  };
+}
+
+const SUMMARY_SKILL = summarySkillFor('worker');
+const SUMMARY_SKILLS = [summarySkillFor('worker'), summarySkillFor('orch')];
 
 // Execution rules and output format used to be injected invisibly by the
 // engine. They now live in the Worker agent prompt so the user can read and
@@ -40,11 +49,32 @@ const SUMMARY_SKILL = {
 const WORKER_AGENT_PROMPT_APPEND = [
   '## 执行约定',
   '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
-  '- 任何任务都需要优先考虑能不能尽可能细分任务成为彼此不影响的不同工作；思考到任何时候在任何可能下都应该把想要做的任务并行的分发下去工作，确保这样能够更加节省时间。',
-  '- 共享前置改动必须由更早的普通节点完成并提交；若当前节点既要准备共享代码又要分派，应只完成其中一件事，把另一半留给后续节点或子任务。',
   '## 输出格式',
   '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
   '- 不要输出纯文本流水账或空泛客套。',
+];
+
+const ORCH_AGENT_PROMPT_APPEND = [
+  '## 执行约定',
+  '- 所有新需求先由你处理。你不允许解决任何问题，只负责分析需求、拆分任务、发布并行任务和汇报结果。',
+  '- 每次必须调用 `dispatch_tasks` 发布至少一个执行任务；即使是简单任务也要发布一个执行节点，不能由你自己完成。',
+  '- 拆分任务时尽可能最大化并行。',
+  '- 收到并行结果后负责汇总并向用户汇报；发现缺失或失败可以继续调用 `dispatch_tasks` 分派后续任务。',
+  '## 输出格式',
+  '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
+  '- 不要输出纯文本流水账或空泛客套。',
+];
+
+const SYSTEM_SKILL_CONTENT = [
+  '你是 YAH 的通用 Harness。',
+  '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
+];
+const ENV_SKILL_CONTENT = [
+  '## 环境信息',
+  '- 项目：{{project_name}}',
+  '- 项目目录：{{project_dirs}}',
+  '- 当前工作目录（工具默认工作目录）：{{workspace}}',
+  '- 平台：{{platform}}',
 ];
 
 const WORKER_REQUIRED_SKILLS = [
@@ -52,22 +82,13 @@ const WORKER_REQUIRED_SKILLS = [
     id: 'agent.worker.system',
     name: '系统提示词',
     description: '所有 Block 默认遵循的系统级执行约定',
-    content: [
-      '你是 YAH 的通用 Harness。',
-      '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
-    ],
+    content: SYSTEM_SKILL_CONTENT,
   },
   {
     id: 'agent.worker.env',
     name: '环境提示词',
     description: '项目名称、目录、工作目录与平台等环境信息，占位符由项目环境变量填充',
-    content: [
-      '## 环境信息',
-      '- 项目：{{project_name}}',
-      '- 项目目录：{{project_dirs}}',
-      '- 当前工作目录（工具默认工作目录）：{{workspace}}',
-      '- 平台：{{platform}}',
-    ],
+    content: ENV_SKILL_CONTENT,
   },
   {
     id: 'agent.worker',
@@ -82,6 +103,31 @@ const WORKER_REQUIRED_SKILLS = [
 
 const WORKER_REQUIRED_SKILL_IDS = WORKER_REQUIRED_SKILLS.map(skill => skill.id);
 
+const ORCH_REQUIRED_SKILLS = [
+  {
+    id: 'agent.orch.system',
+    name: '系统提示词',
+    description: '所有 Block 默认遵循的系统级执行约定',
+    content: SYSTEM_SKILL_CONTENT,
+  },
+  {
+    id: 'agent.orch.env',
+    name: '环境提示词',
+    description: '项目名称、目录、工作目录与平台等环境信息，占位符由项目环境变量填充',
+    content: ENV_SKILL_CONTENT,
+  },
+  {
+    id: 'agent.orch',
+    name: 'Agent提示词',
+    description: '编排者的职责、执行约定与输出格式',
+    content: [
+      '你是叫作编排者的Agent',
+      ...ORCH_AGENT_PROMPT_APPEND,
+    ],
+  },
+];
+const ORCH_REQUIRED_SKILL_IDS = ORCH_REQUIRED_SKILLS.map(skill => skill.id);
+
 const AGENTS = [
   {
     id: 'worker',
@@ -89,15 +135,26 @@ const AGENTS = [
     requiredSkills: WORKER_REQUIRED_SKILL_IDS,
     tools: WORKER_TOOLS,
   },
+  {
+    id: 'orch',
+    name: '编排者',
+    requiredSkills: ORCH_REQUIRED_SKILL_IDS,
+    tools: ORCH_TOOLS,
+  },
 ];
 
 module.exports = {
   AGENTS,
   WORKER_TOOLS,
+  ORCH_TOOLS,
   WORKER_REQUIRED_SKILLS,
   WORKER_REQUIRED_SKILL_IDS,
+  ORCH_REQUIRED_SKILLS,
+  ORCH_REQUIRED_SKILL_IDS,
   WORKER_AGENT_PROMPT_APPEND,
+  ORCH_AGENT_PROMPT_APPEND,
   SUMMARY_SKILL,
+  SUMMARY_SKILLS,
   summarySkillIdFor,
   isSummarySkillId,
 };

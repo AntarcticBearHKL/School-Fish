@@ -160,7 +160,9 @@ function submitBlock(input = {}) {
     agentBlock = store.getAgentBlock(conversationId) || ensureAgentBlock(conversationId, input.agentId || 'worker');
   }
   if (!parentBlockId && agentBlock) parentBlockId = agentBlock.id;
-  const config = resolveBlockConfig(input, agentBlock?.inputMeta?.agentId || 'worker');
+  // Every new requirement starts with an 编排者 (orch) node; Worker nodes are
+  // only created internally by dispatch_tasks.
+  const config = resolveBlockConfig({ ...input, agentId: input.agentId || 'orch' }, agentBlock?.inputMeta?.agentId || 'worker');
   let parentBlock = null;
   if (parentBlockId) {
     parentBlock = store.getBlock(parentBlockId);
@@ -247,7 +249,7 @@ function createRequirement(projectId, conversationId, input) {
     conversationId: convId,
     parentBlockId: agentBlock.id,
     input: text,
-    agentId: agentBlock.inputMeta?.agentId || 'worker',
+    agentId: 'orch',
     sender: { kind: 'user', name: '用户' },
     inputMeta: { requirement: true },
   });

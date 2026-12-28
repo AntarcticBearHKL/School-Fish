@@ -6,6 +6,8 @@ const store = require('../store');
 const worktrees = require('../worktrees');
 const { localTranscriptMessages } = require('../local-transcript');
 const workIndex = require('../work-index');
+const agentsRegistry = require('../agents');
+const { AGENTS } = require('../agent-defaults');
 
 function skillDocsFromRefs(refs) {
   const docs = [];
@@ -16,22 +18,43 @@ function skillDocsFromRefs(refs) {
   return docs;
 }
 
-// UI prompt tabs for a Block's own detail view. The Agent root owns the fixed
-// system / env / agent prompts; task nodes do NOT copy or display them again.
+function docsForAgent(agentId) {
+  try {
+    const resolved = agentsRegistry.resolveAgent(agentId || 'worker');
+    return skillDocsFromRefs(resolved.skills);
+  } catch (_) {
+    return [];
+  }
+}
+
+// UI prompt tabs for a Block's own detail view. The canvas Agent root shows
+// every Agent prompt set once (编排者 + Worker); task/group nodes do NOT copy
+// or display fixed prompts again.
 function promptDocumentsForBlock(block) {
   if (!block || block.kind === 'compact' || block.kind === 'merge' || block.kind === 'background') return [];
+  if (block.kind === 'agent') {
+    const docs = [];
+    const seen = new Set();
+    for (const agent of AGENTS) {
+      for (const doc of docsForAgent(agent.id)) {
+        if (seen.has(doc.id)) continue;
+        seen.add(doc.id);
+        docs.push({ ...doc, name: `${agent.name} · ${doc.name}` });
+      }
+    }
+    return docs;
+  }
   return skillDocsFromRefs(block.skills);
 }
 
-// Effective system prompt docs sent to the LLM for a Block: always resolved
-// once from the chain's Agent root (plus compressed Skill rows in the chain).
+// Effective system prompt docs sent to the LLM for a Block: resolved once
+// from the block's own Agent definition (编排者 / Worker), plus compact rows.
 function systemPromptDocsForBlock(block) {
   if (!block) return [];
   const chain = block.id ? store.getChain(block.id) : [block];
-  const root = block.kind === 'agent'
-    ? block
-    : (chain.find(item => item.kind === 'agent') || block);
-  const docs = skillDocsFromRefs(root?.skills);
+  const root = chain.find(item => item.kind === 'agent') || null;
+  const agentId = String(block.inputMeta?.agentId || root?.inputMeta?.agentId || 'worker');
+  const docs = docsForAgent(agentId);
   if (block.kind !== 'agent') {
     // Prompt-only compression nodes contribute their compact Skill rows in
     // chain order (each row is the compressed content of one compacted subchain).

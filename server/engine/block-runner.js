@@ -246,6 +246,20 @@ async function runWorkLoop(blockId, runtime, signal, saver) {
     if (!result.toolCalls.length) {
       const finalResult = String(result.content || '').trim();
       if (!finalResult) throw new Error('model returned an empty final reply');
+      const current = store.getBlock(blockId);
+      const needsDispatch = current?.kind === 'task'
+        && current.inputMeta?.agentId === 'orch'
+        && !current.inputMeta?.dispatchGroupId
+        && !current.inputMeta?.groupResultOf;
+      if (needsDispatch && Number(runtime.orchNudgeCount || 0) < 2) {
+        runtime.orchNudgeCount = Number(runtime.orchNudgeCount || 0) + 1;
+        const feedback = '系统反馈：所有新需求必须由编排者先分析拆分并调用 dispatch_tasks 发布至少一个执行任务，不能直接结束。请立即调用 dispatch_tasks。';
+        runtime.process.push({ kind: 'feedback', round, text: feedback, at: Date.now() });
+        runtime.working.push({ role: 'assistant', content: finalResult });
+        runtime.working.push({ role: 'user', content: feedback });
+        saver.flush(true);
+        continue;
+      }
       saver.flush(false);
       return { status: 'result', result: finalResult };
     }

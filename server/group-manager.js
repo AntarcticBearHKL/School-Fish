@@ -14,6 +14,7 @@ const events = require('./engine/events');
 const worktrees = require('./worktrees');
 const mergeBlocks = require('./merge-blocks');
 const gitOps = require('./git-ops');
+const agents = require('./agents');
 
 const pendingSync = new Set();
 const completing = new Set();
@@ -302,12 +303,18 @@ function dispatchTasks(parentBlockId, args = {}) {
       kind: 'task',
       input: item.input,
       skills: [],
-      tools: Array.isArray(parent.tools) ? parent.tools : [],
+      // Dispatched tasks are always executed by Worker nodes (dispatch_tasks
+      // is not part of Worker tools).
+      tools: agents.resolveAgent('worker').tools,
       sender: { kind: 'agent', name: '并行子任务' },
       status: 'queued',
       inputMeta: {
         title: item.title,
-        ...agentFields,
+        // Dispatched execution nodes are always Worker Agents; the group keeps
+        // the orchestrator's agentId so the auto-created result node reports
+        // back as 编排者.
+        agentId: 'worker',
+        agentName: 'Worker',
         worktreeId: planned[i].worktreeId,
         worktreeBranch: planned[i].worktreeBranch,
         threadGroupId: groupBlock.id,

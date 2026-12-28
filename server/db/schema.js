@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 26;
+const SCHEMA_VERSION = 27;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -815,6 +815,44 @@ function ensureSchema() {
         // longer carry copied prompt skill refs.
         db.exec("UPDATE blocks SET skills = '[]' WHERE kind IN ('task', 'group') AND skills IS NOT NULL AND skills != '[]'");
       }
+      if (version > 0 && version < 27) {
+        // v27: add the 编排者 (orch) Agent + its required Skills/summary Skill;
+        // simplify Worker prompt; remove dispatch_tasks from non-orch tools.
+        seedBuiltinSkills(db, now());
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const workerDef = require('../agent-defaults').WORKER_REQUIRED_SKILLS.find(skill => skill.id === 'agent.worker');
+        const oldWorkerSeed = [
+          '你是叫作Worker的Agent',
+          '## 执行约定',
+          '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
+          '- 任何任务都需要优先考虑能不能尽可能细分任务成为彼此不影响的不同工作；思考到任何时候在任何可能下都应该把想要做的任务并行的分发下去工作，确保这样能够更加节省时间。',
+          '- 共享前置改动必须由更早的普通节点完成并提交；若当前节点既要准备共享代码又要分派，应只完成其中一件事，把另一半留给后续节点或子任务。',
+          '## 输出格式',
+          '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
+          '- 不要输出纯文本流水账或空泛客套。',
+        ];
+        const skillRow = db.prepare("SELECT latest_version FROM skills WHERE id = 'agent.worker'").get();
+        if (workerDef && skillRow) {
+          const versionRow = db.prepare("SELECT * FROM skill_versions WHERE skill_id = 'agent.worker' AND version = ?").get(skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldWorkerSeed)) {
+            const serialized = serializeSkillItems(workerDef.content);
+            db.prepare("UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = 'agent.worker' AND version = ?")
+              .run(serialized, hashSkillItems(workerDef.content), skillRow.latest_version);
+          }
+        }
+        const rows = db.prepare("SELECT id, kind, tools, input_meta FROM blocks WHERE kind IN ('task', 'group', 'agent')").all();
+        for (const row of rows) {
+          let tools = [];
+          try { tools = JSON.parse(row.tools || '[]'); } catch (_) { tools = []; }
+          if (!Array.isArray(tools) || !tools.includes('dispatch_tasks')) continue;
+          let meta = {};
+          try { meta = JSON.parse(row.input_meta || '{}'); } catch (_) {}
+          if (String(meta.agentId || '') === 'orch') continue;
+          const next = tools.filter(name => name !== 'dispatch_tasks');
+          db.prepare('UPDATE blocks SET tools = ? WHERE id = ?').run(JSON.stringify(next), row.id);
+        }
+      }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');
     } catch (error) {
@@ -824,20 +862,29 @@ function ensureSchema() {
   }
 }
 
-function seedDefaults() {
-  const db = getDb();
-  const ts = now();
+function seedBuiltinSkills(db, ts) {
   const { serializeSkillItems, hashSkillItems } = require('./skills');
-  const { WORKER_REQUIRED_SKILLS, SUMMARY_SKILL } = require('../agent-defaults');
-  for (const skill of [...WORKER_REQUIRED_SKILLS, SUMMARY_SKILL]) {
+  const { WORKER_REQUIRED_SKILLS, ORCH_REQUIRED_SKILLS, SUMMARY_SKILLS } = require('../agent-defaults');
+  const entries = [
+    ...WORKER_REQUIRED_SKILLS.map(skill => ({ skill, owner: 'worker' })),
+    ...ORCH_REQUIRED_SKILLS.map(skill => ({ skill, owner: 'orch' })),
+    ...SUMMARY_SKILLS.map(skill => ({ skill, owner: skill.agentId || 'worker' })),
+  ];
+  for (const { skill, owner } of entries) {
     const exists = db.prepare('SELECT id FROM skills WHERE id = ?').get(skill.id);
     if (exists) continue;
     const items = Array.isArray(skill.content) ? skill.content : [String(skill.content || '')];
-    db.prepare("INSERT INTO skills (id, latest_version, status, owner_agent_id, is_required, created_at, updated_at) VALUES (?, 1, 'active', 'worker', 1, ?, ?)").run(skill.id, ts, ts);
+    db.prepare('INSERT INTO skills (id, latest_version, status, owner_agent_id, is_required, created_at, updated_at) VALUES (?, 1, \'active\', ?, 1, ?, ?)').run(skill.id, owner, ts, ts);
     db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, 1, ?, ?, ?, ?, ?, ?)').run(
       skill.id, skill.name, skill.description || '', serializeSkillItems(items), hashSkillItems(items), ts, 'built-in seed'
     );
   }
+}
+
+function seedDefaults() {
+  const db = getDb();
+  const ts = now();
+  seedBuiltinSkills(db, ts);
   // The default "Dev" project is created only once for a brand-new database.
   // Deleting every project later must stay deleted across restarts.
   const seeded = db.prepare("SELECT value FROM meta WHERE key = 'projects_seeded'").get();
