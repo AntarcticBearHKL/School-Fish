@@ -731,33 +731,58 @@
       return;
     }
     const { esc } = YAH.dom;
-    const omitted = (info.sheets || []).filter(sheet => sheet.omitted);
-    const rows = omitted.map((sheet, index) => {
+    const allBlocks = YAH.state.state.conversation?.blocks || [];
+    const prevDeck = collapsedPanelEl.querySelector('.collapsed-chain-deck');
+    const prevScroll = prevDeck ? prevDeck.scrollTop : 0;
+    // Show the whole chain as a deck of real node cards on the left: every
+    // node (oldest -> newest) is rendered with the same card markup as the
+    // canvas, overlapping like the stack so each title/status stays visible.
+    const sheets = info.sheets || [];
+    const cards = sheets.map((sheet, index) => {
       const block = sheet.block || {};
+      const role = roleOf(block, allBlocks);
+      const state = block.status || 'queued';
+      const paused = state !== 'done' && !!block.inputMeta?.pausedAt;
       const title = block.inputMeta?.title || YAH.nodeCard.firstLine(block.input, 40) || block.id;
-      const status = YAH.dom.statusLabel(block.status, block);
-      const branch = block.inputMeta?.worktreeBranch || '';
-      return `<button class="collapsed-chain-row" type="button" data-open-collapsed="${esc(block.id)}" title="${esc(title)}">
-        <span class="collapsed-chain-index">${index + 1}</span>
-        <span class="collapsed-chain-text">
-          <span class="collapsed-chain-title">${esc(title)}</span>
-          <span class="collapsed-chain-meta">${esc(status)}${branch ? ` · ${esc(branch)}` : ''}</span>
-        </span>
-      </button>`;
+      return `<div class="collapsed-chain-card" role="button" tabindex="0" data-collapsed-block="${esc(block.id)}" title="${esc(title)} · 单击选中，双击打开详情" style="--card-z:${index + 1}">
+        <div class="node status-${esc(state)}${paused ? ' paused' : ''} role-${esc(role)}">${YAH.nodeCard.markup(block, role, allBlocks)}</div>
+      </div>`;
     }).join('');
-    collapsedPanelEl.innerHTML = `<div class="collapsed-chain-head"><span>折叠的链节点 · ${omitted.length} 个</span><button class="collapsed-chain-close" type="button" title="关闭" aria-label="关闭">×</button></div><div class="collapsed-chain-list">${rows}</div>`;
+    collapsedPanelEl.innerHTML = `<div class="collapsed-chain-head"><span>完整链条 · ${sheets.length} 个节点</span><button class="collapsed-chain-close" type="button" title="关闭" aria-label="关闭">×</button></div><div class="collapsed-chain-deck">${cards}</div>`;
     collapsedPanelEl.classList.add('active');
+    const deckEl = collapsedPanelEl.querySelector('.collapsed-chain-deck');
     collapsedPanelEl.querySelector('.collapsed-chain-close')?.addEventListener('click', ev => {
       ev.stopPropagation();
       closeCollapsedChain();
     });
-    collapsedPanelEl.querySelectorAll('[data-open-collapsed]').forEach(btn => {
-      btn.addEventListener('click', ev => {
+    const selectCard = id => { if (id) callbacks.onSelect?.(id, { additive: false }); };
+    collapsedPanelEl.querySelectorAll('[data-collapsed-block]').forEach(cardEl => {
+      const id = cardEl.dataset.collapsedBlock || '';
+      cardEl.addEventListener('pointerdown', ev => ev.stopPropagation());
+      cardEl.addEventListener('click', ev => {
+        ev.preventDefault();
         ev.stopPropagation();
-        const id = btn.dataset.openCollapsed || '';
+        selectCard(id);
+      });
+      cardEl.addEventListener('dblclick', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        selectCard(id);
         if (id) callbacks.onOpen?.(id);
       });
+      cardEl.addEventListener('keydown', ev => {
+        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        selectCard(id);
+      });
+      cardEl.addEventListener('contextmenu', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        callbacks.onContextMenu?.(id, ev.clientX, ev.clientY);
+      });
     });
+    if (deckEl) deckEl.scrollTop = prevScroll;
   }
   collapsedPanelEl.addEventListener('pointerdown', ev => ev.stopPropagation());
   collapsedPanelEl.addEventListener('mousedown', ev => ev.stopPropagation());
