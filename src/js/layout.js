@@ -95,8 +95,10 @@
 
   /* ---------------- stacked chain units ---------------- */
 
-  function stackable(block) {
-    return !!block;
+  // Cards are no longer stacked/collapsed: every node stays a standalone unit
+  // laid out vertically with a small gap so the whole card is visible.
+  function stackable() {
+    return false;
   }
 
   // Group the canvas tree into layout units: every maximal serial run
