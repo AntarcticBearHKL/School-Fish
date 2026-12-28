@@ -180,7 +180,11 @@
         cursor += colSpacing;
       } else {
         const xs = kids.map(placeX);
-        center = (xs[0] + xs[xs.length - 1]) / 2;
+        // The first child is the main continuation and stays in the same
+        // vertical queue/column as its parent; extra children (side branches
+        // and late follow-ups) are placed to the right instead of pulling the
+        // parent / parallel chain left by half a column.
+        center = xs[0];
       }
       cx.set(id, center);
       return center;
