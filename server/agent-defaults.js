@@ -5,7 +5,7 @@
 // these three prompts are mandatory for every agent and can never be removed.
 
 const WORKER_TOOLS = [
-  'shell', 'delete_paths', 'webfetch', 'web_search', 'websearch', 'question', 'chrome', 'mouse',
+  'shell', 'read', 'edit', 'write', 'delete_paths', 'webfetch', 'web_search', 'websearch', 'question', 'chrome', 'mouse',
   'background_start', 'background_list', 'background_stop', 'background_adopt',
   'knowledge_get', 'knowledge_update', 'knowledge_delete',
   'work_search', 'work_get',
@@ -52,10 +52,18 @@ const PARALLEL_TOOL_PROMPT = [
   '- 彼此独立的只读、搜索、抓取或分析类调用，应尽量放在同一次回复中批量发起；有先后依赖或可能互相影响的操作保持顺序。',
 ];
 
+const FILE_TOOL_PROMPT = [
+  '## 文件操作',
+  '- 使用 `read` 查看文件内容，不要用 cat 或 sed 代替。',
+  '- 修改现有文件优先使用 `edit` 做精确文本替换，同一文件的多个修改尽量合并在一次 `edit` 调用中；每个 `oldText` 必须唯一且互不重叠。',
+  '- 只有新建文件或明确整文件重写时才使用 `write`。',
+];
+
 const WORKER_AGENT_PROMPT_APPEND = [
   '## 执行约定',
   '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
   ...PARALLEL_TOOL_PROMPT,
+  ...FILE_TOOL_PROMPT,
   '## 输出格式',
   '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
   '- 不要输出纯文本流水账或空泛客套。',
@@ -68,6 +76,7 @@ const ORCH_AGENT_PROMPT_APPEND = [
   '- 拆分任务时尽可能最大化并行。',
   '- 收到并行结果后负责汇总并向用户汇报；发现缺失或失败可以继续调用 `dispatch_tasks` 分派后续任务。',
   ...PARALLEL_TOOL_PROMPT,
+  ...FILE_TOOL_PROMPT,
   '## 输出格式',
   '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
   '- 不要输出纯文本流水账或空泛客套。',

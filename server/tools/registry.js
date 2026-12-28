@@ -1,6 +1,9 @@
 'use strict';
 
 const { shell } = require('./shell');
+const { readTool } = require('./read');
+const { editTool } = require('./edit');
+const { writeTool } = require('./write');
 const { deletePathsTool } = require('./delete');
 const web = require('./web');
 const { question } = require('./question');
@@ -75,6 +78,9 @@ handlers.shell = {
     return shell.execute(next, ctx);
   },
 };
+handlers.read = readTool();
+handlers.edit = editTool();
+handlers.write = writeTool();
 handlers.delete_paths = deletePathsTool();
 handlers.webfetch = web.webfetch;
 handlers.web_search = web.web_search;

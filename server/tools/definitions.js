@@ -49,6 +49,44 @@ const DELETE_PATHS = fn(
   ['paths']
 );
 
+const READ = fn(
+  'read',
+  'Read the contents of a file. Supports text files. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.',
+  {
+    path: str('Path to the file to read (relative or absolute)'),
+    offset: num('Line number to start reading from (1-indexed)'),
+    limit: num('Maximum number of lines to read'),
+  },
+  ['path']
+);
+
+const EDIT = fn(
+  'edit',
+  'Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.',
+  {
+    path: str('Path to the file to edit (relative or absolute)'),
+    edits: arr('One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead.', {
+      type: 'object',
+      properties: {
+        oldText: str('Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call.'),
+        newText: str('Replacement text for this targeted edit.'),
+      },
+      required: ['oldText', 'newText'],
+    }),
+  },
+  ['path', 'edits']
+);
+
+const WRITE = fn(
+  'write',
+  'Write content to a file. Creates the file if it doesn\'t exist, overwrites if it does. Automatically creates parent directories.',
+  {
+    path: str('Path to the file to write (relative or absolute)'),
+    content: str('Content to write to the file'),
+  },
+  ['path', 'content']
+);
+
 const WEBFETCH = fn(
   'webfetch',
   'Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.',
@@ -283,6 +321,9 @@ const QUESTION = fn(
 
 const OPENCODE = [
   SHELL,
+  READ,
+  EDIT,
+  WRITE,
   DELETE_PATHS,
   WEBFETCH,
   WEBSEARCH,
