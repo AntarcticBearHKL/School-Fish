@@ -56,9 +56,8 @@ const WORKER_REQUIRED_SKILLS = [
     name: '系统提示词',
     description: '所有 Block 默认遵循的系统级执行约定',
     content: [
-      '你是 YAH 中的执行 Agent。',
+      '你是 YAH 的通用 Harness。',
       '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
-      '需要时使用提供的工具，不要假装工具已经执行。',
     ],
   },
   {

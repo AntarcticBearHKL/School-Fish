@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 23;
+const SCHEMA_VERSION = 24;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -755,6 +755,27 @@ function ensureSchema() {
             const serialized = serializeSkillItems(envDef.content);
             db.prepare("UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = 'agent.worker.env' AND version = ?")
               .run(serialized, hashSkillItems(envDef.content), skillRow.latest_version);
+          }
+        }
+      }
+      if (version > 0 && version < 24) {
+        // v24: simplify the built-in system prompt (only the unmodified default
+        // is upgraded; custom user edits stay untouched).
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const sysDef = require('../agent-defaults').WORKER_REQUIRED_SKILLS.find(skill => skill.id === 'agent.worker.system');
+        const oldSeed = [
+          '你是 YAH 中的执行 Agent。',
+          '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
+          '需要时使用提供的工具，不要假装工具已经执行。',
+        ];
+        const skillRow = db.prepare("SELECT latest_version FROM skills WHERE id = 'agent.worker.system'").get();
+        if (sysDef && skillRow) {
+          const versionRow = db.prepare("SELECT * FROM skill_versions WHERE skill_id = 'agent.worker.system' AND version = ?").get(skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldSeed)) {
+            const serialized = serializeSkillItems(sysDef.content);
+            db.prepare("UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = 'agent.worker.system' AND version = ?")
+              .run(serialized, hashSkillItems(sysDef.content), skillRow.latest_version);
           }
         }
       }
