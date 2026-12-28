@@ -46,9 +46,14 @@
   let suppressClickUntil = 0;
   let edgeDrawFrame = 0;
   let lastConversationId = '';
-  // Folded-nodes drill-down: when set, the canvas renders only these Block ids
-  // in place of the normal conversation content; right-click returns back.
-  let drill = null;
+  // In-place canvas drill-down layers (folded nodes / parallel group threads):
+  // each layer replaces the canvas content with its Block ids; right-click
+  // pops back to the previous layer.
+  let drillLayers = [];
+  let drillRootView = null;
+  function activeDrill() {
+    return drillLayers[drillLayers.length - 1] || null;
+  }
   const stackOpenIds = new Set();
   // Vertical offset between sheets in a stack: each covered sheet shows its
   // full status strip and title, so every node peeks out clearly.
@@ -518,7 +523,7 @@
     ev.preventDefault();
     const ownerId = floatingToolbarEl.dataset.blockId || '';
     if (btn.dataset.stopBackground) callbacks.onStopBackground?.(btn.dataset.stopBackground);
-    else if (btn.dataset.expandGroup) YAH.groupUi?.toggle(btn.dataset.expandGroup);
+    else if (btn.dataset.expandGroup) enterGroupView(btn.dataset.expandGroup);
     else if (btn.dataset.blockControl) callbacks.onBlockControl(ownerId, btn.dataset.blockControl);
     else if (btn.dataset.openWorktree) callbacks.onOpenWorktree(btn.dataset.openWorktree || ownerId);
     else if (btn.dataset.openReport) callbacks.onOpenReport(btn.dataset.openReport || ownerId);
@@ -668,8 +673,7 @@
       if (groupToggle && el.contains(groupToggle)) {
         ev.preventDefault();
         clearAuxSelection();
-        YAH.groupUi?.toggle(blockId);
-        callbacks.onSelect(blockId, { additive: false });
+        enterGroupView(blockId);
         return;
       }
       const worktreeBtn = ev.target.closest?.('[data-open-worktree]');
@@ -709,8 +713,7 @@
       if (!block) return;
       if (block.kind === 'group') {
         clearAuxSelection();
-        callbacks.onSelect(blockId, { additive: false });
-        YAH.groupUi?.open?.(blockId);
+        enterGroupView(blockId);
         return;
       }
       openReportFor(blockId);
@@ -728,42 +731,64 @@
   // the folded (omitted) nodes, using the same canvas rendering, selection,
   // toolbar and interactions. Right-click anywhere returns to the previous
   // layer.
+  function enterDrillView(blockIds, conversationId) {
+    if (!Array.isArray(blockIds) || !blockIds.length || !conversationId) return;
+    if (!drillLayers.length) {
+      drillRootView = { view: { ...view }, moved: userMovedView };
+    } else {
+      const current = activeDrill();
+      current.view = { ...view };
+      current.moved = userMovedView;
+    }
+    drillLayers.push({ blockIds: blockIds.slice(), conversationId, view: null, moved: false });
+    userMovedView = false;
+    if (callbacks.onClearSelection) callbacks.onClearSelection();
+    else render();
+  }
   function enterFoldedView(unitId) {
     const info = layoutData?.stackInfos?.get(unitId);
     if (!info?.collapsed) return;
     const blockIds = (info.sheets || []).filter(sheet => sheet.omitted).map(sheet => sheet.blockId).filter(Boolean);
     const conversationId = YAH.state.state.conversation?.id || '';
-    if (!blockIds.length || !conversationId) return;
-    if (drill) return;
-    drill = {
-      blockIds,
-      conversationId,
-      prevView: { ...view },
-      prevMoved: userMovedView,
-    };
-    userMovedView = false;
-    if (callbacks.onClearSelection) callbacks.onClearSelection();
-    else render();
+    enterDrillView(blockIds, conversationId);
   }
-  function exitFoldedView() {
-    if (!drill) return;
-    const prev = drill;
-    drill = null;
-    view = { ...prev.prevView };
-    userMovedView = prev.prevMoved;
+  // Parallel group node: double-click (or its expand toolbar button) enters
+  // the same in-place canvas layer with all its parallel thread tasks. Works
+  // from the main canvas and from an already-open drill-down layer.
+  function enterGroupView(groupId) {
+    const conv = YAH.state.state.conversation;
+    if (!conv || !groupId) return;
+    const threads = (conv.blocks || [])
+      .filter(block => block && block.kind === 'task' && String(block.inputMeta?.threadGroupId || '') === String(groupId))
+      .sort((a, b) => (Number(a.inputMeta?.threadIndex) || 0) - (Number(b.inputMeta?.threadIndex) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    if (!threads.length) return;
+    enterDrillView(threads.map(thread => thread.id), conv.id);
+  }
+  function exitDrillView() {
+    if (!drillLayers.length) return;
+    drillLayers.pop();
+    if (drillLayers.length) {
+      const layer = activeDrill();
+      if (layer.view) view = { ...layer.view };
+      userMovedView = !!layer.moved;
+    } else if (drillRootView) {
+      view = { ...drillRootView.view };
+      userMovedView = !!drillRootView.moved;
+      drillRootView = null;
+    }
     if (callbacks.onClearSelection) callbacks.onClearSelection();
     else render();
   }
   canvasWrap?.addEventListener('contextmenu', ev => {
-    if (!drill) return;
+    if (!activeDrill()) return;
     ev.preventDefault();
     ev.stopPropagation();
-    exitFoldedView();
+    exitDrillView();
   }, true);
   window.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape' || !drill) return;
+    if (ev.key !== 'Escape' || !activeDrill()) return;
     ev.preventDefault();
-    exitFoldedView();
+    exitDrillView();
   });
 
   function render(options = {}) {
@@ -773,16 +798,27 @@
     const allBlocks = conv?.blocks || [];
     // Parallel thread blocks live inside their group node's expanded grid.
     const isThread = block => !!(YAH.groupUi && YAH.groupUi.isThreadBlock(block));
-    if (drill && drill.conversationId !== (conv?.id || '')) drill = null;
+    let drill = activeDrill();
+    if (drill && drill.conversationId !== (conv?.id || '')) {
+      drillLayers = [];
+      drillRootView = null;
+      drill = null;
+    }
     // Running background services live in a fixed bottom-left floating dock,
     // never in the canvas tree, chain stacks, selection chain, or edge layer.
     const baseBlocks = allBlocks.filter(block => !isThread(block) && block.kind !== 'background' && !block.archivedAt);
     let drillIds = drill ? new Set(drill.blockIds) : null;
-    let blocks = drillIds ? baseBlocks.filter(block => drillIds.has(block.id)) : baseBlocks;
-    if (drill && !blocks.length) {
-      drill = null;
-      drillIds = null;
-      blocks = baseBlocks;
+    let blocks = drillIds
+      ? allBlocks.filter(block => drillIds.has(block.id) && block.kind !== 'background' && !block.archivedAt)
+      : baseBlocks;
+    while (drill && !blocks.length) {
+      drillLayers.pop();
+      drill = activeDrill();
+      drillIds = drill ? new Set(drill.blockIds) : null;
+      blocks = drillIds
+        ? allBlocks.filter(block => drillIds.has(block.id) && block.kind !== 'background' && !block.archivedAt)
+        : baseBlocks;
+      if (!drill) drillRootView = null;
     }
     const backgroundBlocks = drillIds ? [] : allBlocks.filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running');
     const mergeBlocks = conv?.mergeBlocks || [];
