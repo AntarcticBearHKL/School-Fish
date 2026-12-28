@@ -885,8 +885,9 @@
       const inChain = chainIds.has(block.id);
       const paused = block.status !== 'done' && !!block.inputMeta?.pausedAt;
       const optimistic = block.inputMeta?.optimistic === true;
+      const virtual = block.inputMeta?.virtual === true;
       const groupOpen = block.kind === 'group' && !!YAH.groupUi?.isExpanded?.(block.id);
-      const cardClass = `node status-${block.status}${paused ? ' paused' : ''} role-${role}${groupOpen ? ' group-expanded' : ''}${optimistic ? ' optimistic' : ''}${isSelected ? ' selected' : ''}${inChain && !isSelected ? ' chain' : ''}${flashIds.has(block.id) ? ' flash' : ''}`;
+      const cardClass = `node status-${block.status}${paused ? ' paused' : ''} role-${role}${groupOpen ? ' group-expanded' : ''}${optimistic ? ' optimistic' : ''}${virtual ? ' virtual' : ''}${isSelected ? ' selected' : ''}${inChain && !isSelected ? ' chain' : ''}${flashIds.has(block.id) ? ' flash' : ''}`;
       if (card.className !== cardClass) card.className = cardClass;
       const shellClass = `node-shell status-${block.status}${paused ? ' paused' : ''} role-${role}${inStack ? ' chain-sheet' : ''}${isSelected ? ' sel' : ''}${inChain ? ' chain' : ''}${flashIds.has(block.id) ? ' flash' : ''}`;
       if (el.className !== shellClass) el.className = shellClass;

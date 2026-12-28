@@ -464,6 +464,20 @@
     };
   }
 
+  function virtualParts(block) {
+    const { esc } = YAH.dom;
+    const text = String(block?.input || '').trim();
+    const agentName = String(block?.inputMeta?.agentName || '编排者');
+    return {
+      status: `<div class="node-status status-queued" title="待发布" role="img" aria-label="待发布">${STATUS_ICONS.queued}<span class="node-status-text">待发布</span></div>`,
+      toolbar: '',
+      title: `<div class="node-title">${esc(agentName)}</div>`,
+      body: `<div class="node-body"><div class="node-sub virtual-preview">${esc(text || '输入需求后按 Enter 发布')}</div></div>`,
+      merge: '',
+      foot: '',
+    };
+  }
+
   function optimisticParts() {
     const line = (width, extra = '') => `<span class="skeleton-line${extra ? ` ${extra}` : ''}" style="width:${width}"></span>`;
     return {
@@ -500,6 +514,7 @@
   }
 
   function parts(block, role, allBlocks) {
+    if (block?.inputMeta?.virtual) return virtualParts(block);
     if (block?.inputMeta?.optimistic) return optimisticParts();
     const resolvedRole = role || roleOf(block);
     if (resolvedRole === 'agent' || block.kind === 'agent') return agentParts(block, allBlocks);

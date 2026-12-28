@@ -70,15 +70,20 @@ function resolveBlockConfig(input = {}, contextAgentId = 'worker') {
   return { agentId: agent.id, skills, tools };
 }
 
-// Creating a task creates its conversation together with the Agent root node.
-// All later content Blocks in this conversation start from that Agent node.
+// Creating a canvas creates an empty conversation: no Agent root, node or
+// worktree exists until the first requirement is actually published. When an
+// explicit agentId is passed (for example dropping an Agent onto an empty
+// canvas), that Agent root is created immediately.
 function createTask(projectId, options = {}) {
   const project = store.getProject(String(projectId || '').trim());
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-  const requestedAgentId = typeof options === 'string' ? options : (options?.agentId || 'worker');
-  const agent = agents.getAgent(requestedAgentId) || agents.getAgent('worker');
+  const requestedAgentId = typeof options === 'string' ? options : (options?.agentId || '');
   const conv = store.createConversation(project.id, '');
-  const agentBlock = createAgentBlock(conv.id, agent.id);
+  let agentBlock = null;
+  if (requestedAgentId) {
+    const agent = agents.getAgent(requestedAgentId) || agents.getAgent('worker');
+    agentBlock = createAgentBlock(conv.id, agent.id);
+  }
   const conversation = store.getConversation(conv.id);
   events.publish({ type: 'projects', projects: store.listProjects() });
   return { conversation, agentBlock };
@@ -151,7 +156,7 @@ function submitBlock(input = {}) {
     const project = store.getProject(projectId);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
     if (parentBlockId) throw Object.assign(new Error('parentBlockId requires conversationId'), { status: 400 });
-    const created = createTask(projectId, { agentId: input.agentId || 'worker' });
+    const created = createTask(projectId, { agentId: 'worker' });
     conversationId = created.conversation.id;
     agentBlock = created.agentBlock;
   } else {

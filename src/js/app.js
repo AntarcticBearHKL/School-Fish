@@ -19,6 +19,7 @@
   let spaceProjectId = null;
   let spaceParentId = null;
   let spaceSavedView = null;
+  let virtualDraftId = null;
   let optimisticSeq = 0;
   let pendingItems = [];
   let pendingRefreshTimer = 0;
@@ -52,6 +53,65 @@
       if (!conv || !Array.isArray(conv.blocks)) continue;
       const index = conv.blocks.findIndex(block => block.id === id);
       if (index >= 0) conv.blocks.splice(index, 1);
+    }
+  }
+
+  // Local-only preview of the orch node being composed in the Space dock.
+  // It is never persisted; the real Agent root, node and worktree are created
+  // only when the requirement is actually published.
+  function createVirtualDraft(parentBlockId, text = '') {
+    if (!S.conversation) return null;
+    if (virtualDraftId) removeVirtualDraft();
+    optimisticSeq += 1;
+    const id = `virtual_${Date.now().toString(36)}_${optimisticSeq}`;
+    const conv = S.conversation;
+    const seq = Math.max(
+      0,
+      ...(conv.blocks || []).map(block => Number(block.seq) || 0),
+      ...(conv.mergeBlocks || []).map(block => Number(block.seq) || 0),
+    ) + 1;
+    const block = {
+      id,
+      conversationId: conv.id,
+      parentBlockId: parentBlockId || null,
+      kind: 'task',
+      seq,
+      input: String(text || ''),
+      result: '',
+      status: 'queued',
+      skills: [],
+      tools: [],
+      sender: { kind: 'user', name: '用户' },
+      inputMeta: {
+        agentId: 'orch',
+        agentName: '编排者',
+        virtual: true,
+        title: YAH.nodeCard.firstLine(text, 32) || '编排者',
+      },
+    };
+    virtualDraftId = id;
+    YAH.state.upsertBlock(block);
+    return block;
+  }
+
+  function updateVirtualDraft(text) {
+    if (!virtualDraftId) return;
+    const block = YAH.state.blockById(virtualDraftId);
+    if (!block) return;
+    block.input = String(text || '');
+    block.inputMeta = { ...(block.inputMeta || {}), title: YAH.nodeCard.firstLine(text, 32) || '编排者' };
+    YAH.canvas.render();
+  }
+
+  function removeVirtualDraft() {
+    const id = virtualDraftId;
+    virtualDraftId = null;
+    if (!id) return;
+    removeOptimisticBlock(id);
+    const state = YAH.state.state;
+    const selected = Array.isArray(state.selectedBlockIds) ? state.selectedBlockIds.filter(item => item !== id) : [];
+    if (state.selectedBlockId === id || selected.length !== (state.selectedBlockIds || []).length) {
+      YAH.state.setSelection(selected, selected[selected.length - 1] || null);
     }
   }
 
@@ -333,7 +393,7 @@
   }
 
   /* ---------- manual tasks + Space dock: chain task after selected node ---------- */
-  async function createTask(projectId, agentId = 'worker', agentName = '') {
+  async function createTask(projectId, agentId = '', agentName = '') {
     const pid = projectId || currentProjectId();
     if (!pid) { toast('请先创建或选择一个项目'); return; }
     if (spaceOverlay.classList.contains('open')) closeSpace();
@@ -407,7 +467,8 @@
           && block.kind !== 'merge'
           && block.kind !== 'background'
           && !block.inputMeta?.threadGroupId
-          && block.inputMeta?.optimistic !== true)
+          && block.inputMeta?.optimistic !== true
+          && block.inputMeta?.virtual !== true)
         .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
       if (!children.length) break;
       current = children[0];
@@ -463,12 +524,17 @@
     spaceOverlay.classList.add('open');
     spaceOverlay.setAttribute('aria-hidden', 'false');
     document.body.classList.add('space-open');
-    if (parent?.id) YAH.canvas.focusBlock(parent.id, { scale: 1.15 });
+    createVirtualDraft(parent?.id || null, spaceInput.value || '');
+    YAH.canvas.render();
+    if (virtualDraftId) YAH.canvas.focusBlock(virtualDraftId, { scale: 1.15 });
+    else if (parent?.id) YAH.canvas.focusBlock(parent.id, { scale: 1.15 });
     autoGrowSpace();
     requestAnimationFrame(() => spaceInput.focus());
   }
 
   function closeSpace() {
+    const hadVirtual = !!virtualDraftId;
+    removeVirtualDraft();
     spaceOverlay.classList.remove('open');
     spaceOverlay.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('space-open');
@@ -476,6 +542,7 @@
     spaceParentId = null;
     spaceInput.value = '';
     autoGrowSpace();
+    if (hadVirtual) YAH.canvas.render();
     if (spaceSavedView) {
       const saved = spaceSavedView;
       spaceSavedView = null;
@@ -492,7 +559,7 @@
     const projectId = activeConv.projectId || spaceProjectId || currentProjectId();
     const parentId = spaceParentId;
     const parentBlock = parentId ? YAH.state.blockById(parentId) : null;
-    const firstRequirement = !(activeConv.blocks || []).some(block => block.kind === 'task');
+    const firstRequirement = !(activeConv.blocks || []).some(block => block.kind === 'task' && !block.inputMeta?.virtual);
     const agentRoot = (activeConv.blocks || []).find(block => block.kind === 'agent') || null;
     const optimistic = createOptimisticBlock(activeConv, parentId || agentRoot?.id || null, text);
     spaceSubmitting = true;
@@ -677,7 +744,7 @@
         // Drop the matching skeleton placeholder as soon as the real block
         // arrives over SSE (may beat the POST response).
         const temp = (S.conversation.blocks || []).find(item => item.inputMeta?.optimistic
-          && item.parentBlockId === block.parentBlockId
+          && (item.parentBlockId === block.parentBlockId || !item.parentBlockId)
           && String(item.input || '') === String(block.input || ''));
         if (temp) removeOptimisticBlock(temp.id);
         const existed = !!YAH.state.blockById(block.id);
@@ -831,6 +898,7 @@
 
   spaceInput.addEventListener('input', () => {
     autoGrowSpace();
+    updateVirtualDraft(spaceInput.value);
     if (spaceError.textContent) spaceError.textContent = '';
   });
   spaceOverlay.addEventListener('click', ev => {
