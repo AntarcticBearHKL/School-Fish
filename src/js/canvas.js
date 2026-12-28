@@ -24,16 +24,12 @@
   let backgroundDockSelected = new Set();
   let backgroundDrag = null;
   let auxSelectedId = '';
-  const collapsedPanelEl = document.createElement('div');
-  collapsedPanelEl.className = 'collapsed-chain-panel';
-  collapsedPanelEl.setAttribute('role', 'complementary');
-  collapsedPanelEl.setAttribute('aria-label', '折叠的链节点');
+  // Unit id whose folded (omitted) sheets are currently expanded as real
+  // in-world canvas nodes to the left of the stack. Empty = all folded.
   let collapsedPanelUnitId = '';
-  let deckDrag = null;
   if (canvasWrap) {
     canvasWrap.appendChild(floatingToolbarEl);
     canvasWrap.appendChild(backgroundDockEl);
-    canvasWrap.appendChild(collapsedPanelEl);
   }
 
   const NODE_W = YAH.layout.NODE_W;
@@ -727,122 +723,63 @@
     return el;
   }
 
-  /* ---------------- collapsed chain circle + left linear panel ---------------- */
+  /* ---------------- collapsed chain circle + in-world left deck ---------------- */
+  // Folded sheets are real canvas node shells: expanding just reveals them
+  // to the left of the stack inside the canvas world, so they pan, zoom, drag
+  // and connect exactly like any other canvas node (no overlay, no clipping).
+  const DECK_LEFT_GAP = 26;
+  const DECK_TOP_STEP = 106;
   function openCollapsedChain(unitId) {
-    collapsedPanelUnitId = String(unitId || '');
-    renderCollapsedChainPanel();
+    const next = String(unitId || '');
+    if (!next) return;
+    collapsedPanelUnitId = next;
+    render({ preserveView: true });
+    revealCollapsedDeck(next);
   }
   function closeCollapsedChain() {
+    if (!collapsedPanelUnitId) return;
     collapsedPanelUnitId = '';
-    collapsedPanelEl.classList.remove('active');
-    collapsedPanelEl.innerHTML = '';
+    render({ preserveView: true });
   }
-  function renderCollapsedChainPanel() {
-    const info = collapsedPanelUnitId ? layoutData?.stackInfos?.get(collapsedPanelUnitId) : null;
-    if (!info || !info.collapsed) {
-      if (collapsedPanelUnitId) collapsedPanelUnitId = '';
-      collapsedPanelEl.classList.remove('active');
-      collapsedPanelEl.innerHTML = '';
-      return;
+  function revealCollapsedDeck(unitId) {
+    const info = layoutData?.stackInfos?.get(unitId);
+    const pos = layoutData?.positions?.get(unitId);
+    if (!info?.collapsed || !pos) return;
+    const omitted = (info.sheets || []).filter(sheet => sheet.omitted);
+    if (!omitted.length) return;
+    const last = omitted[omitted.length - 1];
+    const lastTop = last.index * DECK_TOP_STEP;
+    const lastHeight = last.height || 130;
+    const box = {
+      x: pos.x - (NODE_W + DECK_LEFT_GAP),
+      y: pos.y,
+      w: NODE_W,
+      h: lastTop + lastHeight,
+    };
+    const W = viewport.clientWidth;
+    const H = viewport.clientHeight;
+    if (!W || !H) return;
+    const left = box.x * view.scale + view.x;
+    const top = box.y * view.scale + view.y;
+    const bottom = (box.y + box.h) * view.scale + view.y;
+    let changed = false;
+    if (left < 16) { view.x += 16 - left; changed = true; }
+    if (top < 16) { view.y += 16 - top; changed = true; }
+    else if (bottom > H - 16 && box.h * view.scale <= H - 32) {
+      view.y -= bottom - (H - 16);
+      changed = true;
     }
-    const { esc } = YAH.dom;
-    const allBlocks = YAH.state.state.conversation?.blocks || [];
-    const prevDeck = collapsedPanelEl.querySelector('.collapsed-chain-deck');
-    const prevScroll = prevDeck ? prevDeck.scrollTop : 0;
-    // Only the hidden/collapsed nodes are shown in the left deck, using the
-    // same card markup as the canvas and the original stacking order.
-    const sheets = (info.sheets || []).filter(sheet => sheet.omitted);
-    const cards = sheets.map(sheet => {
-      const block = sheet.block || {};
-      const zIndex = Number.isFinite(sheet.index) ? sheet.index + 1 : 1;
-      let role = block.kind || 'task';
-      let state = block.status || 'queued';
-      let paused = state !== 'done' && !!block.inputMeta?.pausedAt;
-      let title = block.inputMeta?.title || YAH.nodeCard.firstLine(block.input, 40) || block.id;
-      let inner;
-      try {
-        role = roleOf(block, allBlocks);
-        inner = YAH.nodeCard.markup(block, role, allBlocks);
-      } catch (error) {
-        // A single malformed Block must never prevent the deck from opening.
-        inner = `<div class="node-status status-${esc(state)}"><span class="node-status-text">${esc(YAH.dom.statusLabel(state, block))}</span></div><div class="node-title">${esc(title)}</div>`;
-      }
-      return `<div class="collapsed-chain-card" role="button" tabindex="0" data-collapsed-block="${esc(block.id)}" title="${esc(title)} · 单击选中，双击打开详情" style="--card-z:${zIndex}">
-        <div class="node status-${esc(state)}${paused ? ' paused' : ''} role-${esc(role)}">${inner}</div>
-      </div>`;
-    }).join('');
-    collapsedPanelEl.innerHTML = `<div class="collapsed-chain-deck">${cards}</div>`;
-    collapsedPanelEl.classList.add('active');
-    const deckEl = collapsedPanelEl.querySelector('.collapsed-chain-deck');
-    const selectCard = id => { if (id) callbacks.onSelect?.(id, { additive: false }); };
-    collapsedPanelEl.querySelectorAll('[data-collapsed-block]').forEach(cardEl => {
-      const id = cardEl.dataset.collapsedBlock || '';
-      cardEl.addEventListener('pointerdown', ev => {
-        ev.stopPropagation();
-        if (ev.button !== 0) return;
-        if (deckDrag) endDeckDrag();
-        deckDrag = { cardEl, blockId: id, pointerId: ev.pointerId, sx: ev.clientX, sy: ev.clientY, moved: false };
-      });
-      cardEl.addEventListener('click', ev => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        if (performance.now() < suppressClickUntil) return;
-        selectCard(id);
-      });
-      cardEl.addEventListener('dblclick', ev => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        selectCard(id);
-        if (id) callbacks.onOpen?.(id);
-      });
-      cardEl.addEventListener('keydown', ev => {
-        if (ev.key !== 'Enter' && ev.key !== ' ') return;
-        ev.preventDefault();
-        ev.stopPropagation();
-        selectCard(id);
-      });
-      cardEl.addEventListener('contextmenu', ev => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        callbacks.onContextMenu?.(id, ev.clientX, ev.clientY);
-      });
-    });
-    if (deckEl) deckEl.scrollTop = prevScroll;
-  }
-  function endDeckDrag() {
-    if (!deckDrag) return;
-    const drag = deckDrag;
-    deckDrag = null;
-    if (!drag.moved) return;
-    drag.cardEl.style.transform = '';
-    drag.cardEl.classList.remove('deck-card-dragging');
-    document.body.classList.remove('node-dragging-active');
-    suppressClickUntil = performance.now() + 140;
-  }
-  window.addEventListener('pointermove', ev => {
-    if (!deckDrag || ev.pointerId !== deckDrag.pointerId) return;
-    const dx = ev.clientX - deckDrag.sx;
-    const dy = ev.clientY - deckDrag.sy;
-    if (!deckDrag.moved) {
-      if (Math.hypot(dx, dy) < 4) return;
-      deckDrag.moved = true;
-      deckDrag.cardEl.classList.add('deck-card-dragging');
-      document.body.classList.add('node-dragging-active');
+    if (changed) {
+      userMovedView = true;
+      applyTransform();
     }
-    ev.preventDefault();
-    deckDrag.cardEl.style.transform = `translate(${dx}px, ${dy}px)`;
-  }, { passive: false });
-  window.addEventListener('pointerup', endDeckDrag);
-  window.addEventListener('pointercancel', endDeckDrag);
-  window.addEventListener('blur', endDeckDrag);
-  collapsedPanelEl.addEventListener('pointerdown', ev => ev.stopPropagation());
-  collapsedPanelEl.addEventListener('mousedown', ev => ev.stopPropagation());
-  collapsedPanelEl.addEventListener('wheel', ev => ev.stopPropagation(), { passive: true });
-  // Clicking anywhere outside the deck (or the count circle) closes it.
+  }
+  // Clicking anywhere outside the expanded folded nodes (or the count circle)
+  // collapses them again.
   document.addEventListener('pointerdown', ev => {
     if (!collapsedPanelUnitId) return;
     const target = ev.target;
-    if (target?.closest?.('.collapsed-chain-panel, .stack-more')) return;
+    if (target?.closest?.('.stack-more, .stack-expanded')) return;
     closeCollapsedChain();
   }, true);
 
@@ -870,7 +807,7 @@
       unitEls.clear();
       nodesEl.innerHTML = '';
       edgesEl.innerHTML = '';
-      closeCollapsedChain();
+      collapsedPanelUnitId = '';
       renderBackgroundDock(backgroundBlocks, new Set(selectedIds()));
       return;
     }
@@ -944,6 +881,7 @@
       const collapsed = members.length > 2;
       const visibleStart = collapsed ? members.length - 2 : 0;
       const omittedCount = visibleStart;
+      const expanded = collapsed && collapsedPanelUnitId === unit.id;
       let reservedHeight = 0;
       const sheets = members.map((block, index) => {
         const shell = nodeEls.get(block.id);
@@ -954,7 +892,7 @@
           : index * STACK_REST_STEP;
         if (!omitted) reservedHeight = Math.max(reservedHeight, y + height);
         if (shell) {
-          shell.classList.toggle('stack-omitted', omitted);
+          shell.classList.toggle('stack-omitted', omitted && !expanded);
           shell.style.setProperty('--stack-y', `${y}px`);
           shell.style.zIndex = String(index + 1);
         }
@@ -963,6 +901,7 @@
       stackInfos.set(unit.id, {
         sheets,
         collapsed,
+        expanded,
         omittedCount,
         openState: false,
         reservedHeight: Math.max(1, reservedHeight),
@@ -1027,7 +966,17 @@
         }
         for (const sheet of info?.sheets || []) {
           if (!sheet.shell) continue;
-          sheet.shell.style.left = '0px';
+          if (sheet.omitted && info?.expanded) {
+            // Folded node expanded directly in the canvas world, stacked in
+            // its original order to the left of the chain stack.
+            sheet.shell.style.left = `${-(NODE_W + DECK_LEFT_GAP)}px`;
+            sheet.shell.style.setProperty('--stack-y', `${sheet.index * DECK_TOP_STEP}px`);
+            sheet.shell.style.zIndex = String(sheet.index + 1);
+            sheet.shell.classList.add('stack-expanded');
+          } else {
+            sheet.shell.style.left = '0px';
+            sheet.shell.classList.remove('stack-expanded');
+          }
         }
       } else {
         const el = nodeEls.get(unit.blockIds[0]);
@@ -1054,7 +1003,6 @@
     if (collapsedPanelUnitId && !layoutData.stackInfos?.get(collapsedPanelUnitId)?.collapsed) {
       collapsedPanelUnitId = '';
     }
-    renderCollapsedChainPanel();
     world.style.width = `${layoutData.width}px`;
     world.style.height = `${layoutData.height}px`;
     edgesEl.setAttribute('width', String(layoutData.width));

@@ -326,21 +326,9 @@ body.node-dragging-active, body.node-dragging-active * { user-select: none !impo
 .stack-more { position: absolute; z-index: 20; left: 50%; top: 0; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; border: 1px solid #d9c6b5; border-radius: 50%; background: #fffdfb; color: var(--accent-deep, #8f4f25); font-family: var(--font); font-size: 12px; font-weight: 700; line-height: 1; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.10), 0 0 0 3px rgba(185, 111, 61, 0.08); cursor: pointer; transition: transform 120ms ease, box-shadow 120ms ease, background 120ms ease; }
 .stack-more:hover { transform: translateX(-50%) scale(1.06); background: #fffaf6; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14), 0 0 0 3px rgba(185, 111, 61, 0.16); }
 .stack-more span { pointer-events: none; }
-/* Left-side deck for a long chain stack: every node in the chain is shown as
-   a real node card directly on the canvas, overlapping vertically like the
-   stack. No surrounding panel box, and hover never changes stacking order. */
-.collapsed-chain-panel { position: absolute; z-index: 190; left: 18px; top: 16px; display: none; flex-direction: column; width: 252px; max-height: calc(100% - 32px); border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: visible; }
-.collapsed-chain-panel.active { display: flex; }
-.collapsed-chain-deck { position: relative; flex: 1; min-height: 0; padding: 0 2px 14px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; -ms-overflow-style: none; }
-.collapsed-chain-deck::-webkit-scrollbar { display: none; width: 0; height: 0; }
-.collapsed-chain-card .context-ring { display: none; }
-.collapsed-chain-card { position: relative; z-index: var(--card-z, 1); width: 252px; margin: 0 auto; cursor: pointer; outline: none; }
-.collapsed-chain-card + .collapsed-chain-card { margin-top: -74px; }
-.collapsed-chain-card > .node { position: relative; left: auto; top: auto; width: 100%; box-sizing: border-box; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04); transition: border-color 120ms ease; }
-.collapsed-chain-card:hover > .node { border-color: var(--accent); }
-.collapsed-chain-card.deck-card-dragging { z-index: var(--card-z, 1); cursor: grabbing; }
-.collapsed-chain-card.deck-card-dragging > .node { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(185, 111, 61, 0.16), 0 7px 20px rgba(15, 23, 42, 0.10); }
-.collapsed-chain-card:focus-visible > .node { outline: 2px solid #4f86c6; outline-offset: 2px; }
+/* Expanded folded nodes are real canvas sheets placed in the world to the left
+   of their stack; they deliberately have no overlay/panel styling. */
+.chain-stack > .node-shell.chain-sheet.stack-expanded { z-index: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .chain-stack > .node-shell.chain-sheet { transition: none; }
 }
