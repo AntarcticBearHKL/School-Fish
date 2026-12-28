@@ -56,8 +56,10 @@
 /* Optimistic placeholder shown immediately after submitting input. */
 .node.optimistic { min-height: 175px; border-color: #e3e7ec; background: #fff; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.025); cursor: default; }
 .node.optimistic:hover { border-color: #e3e7ec; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.025); }
-/* Virtual orch preview while composing a requirement in the Space dock. */
-.node.virtual { border-style: dashed; border-color: var(--accent-border, #e3c7b1); background: #fffaf6; cursor: default; }
+/* Virtual orch preview while composing a requirement in the Space dock.
+   It uses the same fixed node size as a normal task node so typing never
+   changes the card height. */
+.node.virtual { height: 175px; min-height: 175px; max-height: 175px; overflow: hidden; border-style: dashed; border-color: var(--accent-border, #e3c7b1); background: #fffaf6; cursor: default; }
 .node.virtual .node-body { height: auto; max-height: 74px; overflow: hidden; }
 .node.virtual .virtual-preview { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
 @keyframes skeletonShimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
