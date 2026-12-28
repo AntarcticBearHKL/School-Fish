@@ -264,7 +264,7 @@
       const sheet = nodeBox(firstVisible.blockId) || elementWorldBox(firstVisible.shell);
       if (!circle || !sheet || sheet.y - circle.bottom < 1) continue;
       const isActive = chainIds.has(firstVisible.blockId);
-      stackLinks.push(`<path class="edge-path main stack-link${isActive ? ' active' : ''}" d="M ${circle.cx} ${Math.round(circle.bottom)} L ${sheet.cx || circle.cx} ${Math.round(sheet.y)}" />`);
+      stackLinks.push(`<path class="edge-path main stack-link${isActive ? ' active' : ''}" d="M ${circle.cx} ${Math.round(circle.bottom)} L ${sheet.cx || circle.cx} ${Math.round(sheet.y) + 1}" />`);
     }
     edgesEl.innerHTML = inactive.map(edge => renderEdge(edge, false)).join('') + active.map(edge => renderEdge(edge, true)).join('') + stackLinks.join('');
   }

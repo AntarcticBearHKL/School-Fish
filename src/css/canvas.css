@@ -22,6 +22,9 @@
 .edge-path.branch { stroke-width: 1.6; }
 .edge-path.main { stroke-width: 1.8; }
 .edge-path.active { stroke: var(--edge-color, var(--accent)); stroke-width: 2.4; opacity: 1; stroke-dasharray: none; }
+/* Connector from a collapsed stack's count circle down to its first sheet. */
+.edge-path.stack-link { stroke: #a9b1bc; stroke-width: 2.2; opacity: .95; }
+.edge-path.stack-link.active { stroke: var(--accent); stroke-width: 2.6; opacity: 1; }
 
 .node {
   position: absolute;
