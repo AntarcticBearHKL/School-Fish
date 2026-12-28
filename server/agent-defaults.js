@@ -8,7 +8,31 @@ const WORKER_TOOLS = [
   'shell', 'webfetch', 'web_search', 'websearch', 'question', 'chrome', 'mouse',
   'background_start', 'background_list', 'background_stop', 'background_adopt',
   'knowledge_get', 'knowledge_update', 'knowledge_delete', 'dispatch_tasks',
+  'work_search', 'work_get',
 ];
+
+// Per-Agent fixed summary Skill. It is seeded as a required Skill owned by the
+// Agent and cannot be deleted; the async Block summary round uses the Skill of
+// the Agent that produced the Block.
+function summarySkillIdFor(agentId = 'worker') {
+  return `agent.${String(agentId || 'worker').trim() || 'worker'}.work-summary`;
+}
+
+function isSummarySkillId(id) {
+  return /\.work-summary$/.test(String(id || ''));
+}
+
+const SUMMARY_SKILL = {
+  id: summarySkillIdFor('worker'),
+  name: '工作摘要',
+  description: 'Block 完成后异步生成一段工作摘要，供链上下文和 Block 检索使用',
+  content: [
+    '你是 YAH 的 Block 工作摘要器。根据这个 Block 的任务输入、完整工作过程和最终结果，写一段供后续节点检索和继续工作使用的摘要。',
+    '只输出一段高信息密度的话，不要标题、列表、代码块围栏或额外解释。长度由你根据任务复杂度自行决定，但不要堆砌过程细节。',
+    '必须保留仍然有用的信息：这个 Block 的目标；实际完成了什么（改动、提交、分支与合回状态、验证结果）；关键决策及原因；相关文件路径、符号名、命令、错误原文、URL、ID 等精确标识；未解决的问题、风险和下一步。',
+    '不要写与后续无关的客套话和重复背景，不要复述系统/Agent 提示词、环境说明或工具定义，不要猜测对话中没有依据的内容。',
+  ],
+};
 
 // Execution rules and output format used to be injected invisibly by the
 // engine. They now live in the Worker agent prompt so the user can read and
@@ -80,4 +104,7 @@ module.exports = {
   WORKER_REQUIRED_SKILLS,
   WORKER_REQUIRED_SKILL_IDS,
   WORKER_AGENT_PROMPT_APPEND,
+  SUMMARY_SKILL,
+  summarySkillIdFor,
+  isSummarySkillId,
 };

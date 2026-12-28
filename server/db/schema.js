@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -48,6 +48,18 @@ CREATE TABLE IF NOT EXISTS blocks (
   sender TEXT NOT NULL DEFAULT '{}',
   process TEXT NOT NULL DEFAULT '[]',
   result TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  summary_status TEXT NOT NULL DEFAULT '',
+  summary_tokens INTEGER NOT NULL DEFAULT 0,
+  summary_tokens_estimated INTEGER NOT NULL DEFAULT 0,
+  summary_model TEXT NOT NULL DEFAULT '',
+  summary_agent_id TEXT NOT NULL DEFAULT '',
+  summary_skill_id TEXT NOT NULL DEFAULT '',
+  summary_skill_version INTEGER,
+  summary_generated_at INTEGER,
+  summary_error TEXT,
+  archived_at INTEGER,
+  archive_group_id TEXT,
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','waiting','done','error','cancelled')),
   pending TEXT,
   error TEXT,
@@ -153,6 +165,45 @@ CREATE TABLE IF NOT EXISTS project_memory (
   data TEXT NOT NULL DEFAULT '{}',
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS work_index (
+  block_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL DEFAULT '',
+  conversation_id TEXT NOT NULL DEFAULT '',
+  parent_block_id TEXT,
+  agent_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  summary_tokens INTEGER NOT NULL DEFAULT 0,
+  embedding BLOB,
+  embedding_model TEXT NOT NULL DEFAULT '',
+  embedding_dim INTEGER NOT NULL DEFAULT 0,
+  result_excerpt TEXT NOT NULL DEFAULT '',
+  worktree_id TEXT NOT NULL DEFAULT '',
+  branch TEXT NOT NULL DEFAULT '',
+  block_status TEXT NOT NULL DEFAULT '',
+  archived_at INTEGER,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  ref_count_total INTEGER NOT NULL DEFAULT 0,
+  ref_count_recent INTEGER NOT NULL DEFAULT 0,
+  last_referenced_at INTEGER,
+  payload_bytes INTEGER NOT NULL DEFAULT 0,
+  storage_tier TEXT NOT NULL DEFAULT 'hot'
+);
+CREATE INDEX IF NOT EXISTS idx_work_index_project ON work_index(project_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_work_index_conversation ON work_index(conversation_id);
+
+CREATE TABLE IF NOT EXISTS work_references (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  target_block_id TEXT NOT NULL,
+  source_block_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT '',
+  weight REAL NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_work_refs_target ON work_references(target_block_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_work_refs_source ON work_references(source_block_id);
 `;
 
 function ensureSchema() {
@@ -631,6 +682,64 @@ function ensureSchema() {
           }
         }
       }
+      if (version > 0 && version < 22) {
+        // v22: per-Block async work summary, work index / references, and
+        // canvas archive metadata.
+        const blockCols = db.prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+        const addCol = (name, ddl) => {
+          if (!blockCols.includes(name)) db.exec(`ALTER TABLE blocks ADD COLUMN ${ddl}`);
+          blockCols.push(name);
+        };
+        addCol('summary', "summary TEXT NOT NULL DEFAULT ''");
+        addCol('summary_status', "summary_status TEXT NOT NULL DEFAULT ''");
+        addCol('summary_tokens', 'summary_tokens INTEGER NOT NULL DEFAULT 0');
+        addCol('summary_tokens_estimated', 'summary_tokens_estimated INTEGER NOT NULL DEFAULT 0');
+        addCol('summary_model', "summary_model TEXT NOT NULL DEFAULT ''");
+        addCol('summary_agent_id', "summary_agent_id TEXT NOT NULL DEFAULT ''");
+        addCol('summary_skill_id', "summary_skill_id TEXT NOT NULL DEFAULT ''");
+        addCol('summary_skill_version', 'summary_skill_version INTEGER');
+        addCol('summary_generated_at', 'summary_generated_at INTEGER');
+        addCol('summary_error', 'summary_error TEXT');
+        addCol('archived_at', 'archived_at INTEGER');
+        addCol('archive_group_id', 'archive_group_id TEXT');
+        db.exec(`CREATE TABLE IF NOT EXISTS work_index (
+          block_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL DEFAULT '',
+          conversation_id TEXT NOT NULL DEFAULT '',
+          parent_block_id TEXT,
+          agent_id TEXT NOT NULL DEFAULT '',
+          title TEXT NOT NULL DEFAULT '',
+          summary TEXT NOT NULL DEFAULT '',
+          summary_tokens INTEGER NOT NULL DEFAULT 0,
+          embedding BLOB,
+          embedding_model TEXT NOT NULL DEFAULT '',
+          embedding_dim INTEGER NOT NULL DEFAULT 0,
+          result_excerpt TEXT NOT NULL DEFAULT '',
+          worktree_id TEXT NOT NULL DEFAULT '',
+          branch TEXT NOT NULL DEFAULT '',
+          block_status TEXT NOT NULL DEFAULT '',
+          archived_at INTEGER,
+          created_at INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL DEFAULT 0,
+          ref_count_total INTEGER NOT NULL DEFAULT 0,
+          ref_count_recent INTEGER NOT NULL DEFAULT 0,
+          last_referenced_at INTEGER,
+          payload_bytes INTEGER NOT NULL DEFAULT 0,
+          storage_tier TEXT NOT NULL DEFAULT 'hot'
+        )`);
+        db.exec('CREATE INDEX IF NOT EXISTS idx_work_index_project ON work_index(project_id, updated_at DESC)');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_work_index_conversation ON work_index(conversation_id)');
+        db.exec(`CREATE TABLE IF NOT EXISTS work_references (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          target_block_id TEXT NOT NULL,
+          source_block_id TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL DEFAULT '',
+          weight REAL NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL
+        )`);
+        db.exec('CREATE INDEX IF NOT EXISTS idx_work_refs_target ON work_references(target_block_id, created_at DESC)');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_work_refs_source ON work_references(source_block_id)');
+      }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');
     } catch (error) {
@@ -644,8 +753,8 @@ function seedDefaults() {
   const db = getDb();
   const ts = now();
   const { serializeSkillItems, hashSkillItems } = require('./skills');
-  const { WORKER_REQUIRED_SKILLS } = require('../agent-defaults');
-  for (const skill of WORKER_REQUIRED_SKILLS) {
+  const { WORKER_REQUIRED_SKILLS, SUMMARY_SKILL } = require('../agent-defaults');
+  for (const skill of [...WORKER_REQUIRED_SKILLS, SUMMARY_SKILL]) {
     const exists = db.prepare('SELECT id FROM skills WHERE id = ?').get(skill.id);
     if (exists) continue;
     const items = Array.isArray(skill.content) ? skill.content : [String(skill.content || '')];

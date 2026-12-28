@@ -1,0 +1,152 @@
+'use strict';
+
+// Async per-Block work summary. A Block becomes terminal immediately; this
+// background job then summarizes the Block's LOCAL transcript with the fixed
+// summary Skill belonging to the Agent that produced it, stores summary +
+// output token count on the Block, and updates the work index.
+const store = require('../store');
+const events = require('./events');
+const model = require('../model');
+const workIndex = require('../work-index');
+const { summarySkillIdFor } = require('../agent-defaults');
+const { localTranscriptText, estimateTokens } = require('../local-transcript');
+
+const TERMINAL = new Set(['done', 'error', 'cancelled']);
+const generations = new Map();
+
+function nextGeneration(blockId) {
+  const next = (generations.get(blockId) || 0) + 1;
+  generations.set(blockId, next);
+  return next;
+}
+
+function agentIdFor(block) {
+  const meta = block?.inputMeta || {};
+  if (meta.agentId) return String(meta.agentId);
+  try {
+    const chain = store.getChain(block.id);
+    const agent = chain.find(item => item.kind === 'agent');
+    if (agent?.inputMeta?.agentId) return String(agent.inputMeta.agentId);
+  } catch (_) {}
+  return 'worker';
+}
+
+function resolveSummarySkill(block) {
+  const agentId = agentIdFor(block);
+  const ownId = summarySkillIdFor(agentId);
+  const skill = store.getSkill(ownId) || store.getSkill(summarySkillIdFor('worker'));
+  if (!skill || !String(skill.status || 'active').includes('active')) return { agentId, skill: null };
+  return { agentId, skill };
+}
+
+function buildSummaryInput(block) {
+  const title = String(block?.inputMeta?.title || block?.input || '').split(/\r?\n/)[0].slice(0, 120);
+  const transcript = localTranscriptText(block);
+  return [
+    title ? `# Block：${title}` : '# Block',
+    `blockId: ${block.id}`,
+    '',
+    '## Block 本地工作内容',
+    transcript || '（无工作过程记录）',
+  ].join('\n');
+}
+
+async function runSummary(blockId, generation) {
+  let block = store.getBlock(blockId);
+  if (!block || block.kind !== 'task') return;
+  if (!TERMINAL.has(block.status)) return;
+  if (generations.get(blockId) !== generation) return;
+
+  const projectId = (() => {
+    try { return store.getConversationRow(block.conversationId)?.project_id || ''; } catch (_) { return ''; }
+  })();
+  const { agentId, skill } = resolveSummarySkill(block);
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (generations.get(blockId) !== generation) return;
+    try {
+      if (!skill) throw new Error('no work-summary Skill found for this Agent');
+      const system = (Array.isArray(skill.content) ? skill.content.join('\n') : String(skill.content || '')).trim();
+      const input = buildSummaryInput(block);
+      const result = await model.streamModel({
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: input },
+        ],
+        tools: [],
+        reasoningEffort: 'low',
+        task: 'chat',
+        maxTokens: 2000,
+        sessionId: blockId,
+      });
+      const fresh = store.getBlock(blockId);
+      if (!fresh || fresh.kind !== 'task' || !TERMINAL.has(fresh.status)) return;
+      if (generations.get(blockId) !== generation) return;
+      const summary = String(result?.content || '').trim();
+      if (!summary) throw new Error('summary model returned empty text');
+      const outputTokens = Number(result?.usage?.outputTokens) || 0;
+      const tokens = outputTokens > 0 ? outputTokens : estimateTokens(summary);
+      const estimated = outputTokens <= 0;
+      const updated = store.updateBlock(blockId, {
+        summary,
+        summaryStatus: 'ready',
+        summaryTokens: tokens,
+        summaryTokensEstimated: estimated,
+        summaryModel: String(result?.route?.model || result?.request?.model || ''),
+        summaryAgentId: agentId,
+        summarySkillId: skill.id,
+        summarySkillVersion: Number(skill.version) || null,
+        summaryGeneratedAt: Date.now(),
+        summaryError: null,
+      });
+      if (updated) {
+        events.publish({ type: 'block', block: updated });
+        try {
+          workIndex.indexBlock(updated);
+          events.publish({ type: 'work-index', projectId: projectId || '' });
+        } catch (error) {
+          console.error('work index update failed:', error?.message || error);
+        }
+      }
+      return;
+    } catch (error) {
+      lastError = error;
+      if (generations.get(blockId) !== generation) return;
+    }
+  }
+  const fresh = store.getBlock(blockId);
+  if (!fresh || fresh.kind !== 'task' || generations.get(blockId) !== generation) return;
+  const failed = store.updateBlock(blockId, {
+    summaryStatus: 'failed',
+    summaryError: String(lastError?.message || lastError || 'summary failed'),
+    summaryAgentId: agentId,
+    summarySkillId: skill?.id || summarySkillIdFor(agentId),
+  });
+  if (failed) events.publish({ type: 'block', block: failed });
+}
+
+function scheduleSummary(blockId) {
+  if (!blockId) return;
+  const generation = nextGeneration(blockId);
+  setImmediate(() => {
+    runSummary(blockId, generation).catch(error => console.error('summary job failed:', error?.message || error));
+  });
+}
+
+// Deprecated/cancelled Block jobs are invalidated by bumping the generation;
+// their late results are discarded and never overwrite newer work.
+function invalidateSummary(blockId) {
+  if (blockId) nextGeneration(blockId);
+}
+
+function recoverPending() {
+  let list = [];
+  try {
+    list = require('../db/connection').getDb()
+      .prepare("SELECT id FROM blocks WHERE kind = 'task' AND summary_status = 'pending' AND status IN ('done','error','cancelled') ORDER BY updated_at ASC LIMIT 20")
+      .all();
+  } catch (_) { return; }
+  for (const row of list) scheduleSummary(row.id);
+}
+
+module.exports = { scheduleSummary, invalidateSummary, recoverPending };

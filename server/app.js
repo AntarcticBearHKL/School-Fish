@@ -10,7 +10,8 @@ const agents = require('./agents');
 const providerStore = require('./provider-store');
 const providerRuntimeService = require('./provider-runtime-service');
 const memory = require('./memory');
-const longMemory = require('./long-memory');
+const workIndex = require('./work-index');
+const summaryJobs = require('./engine/summary');
 const agentMemory = require('./agent-memory');
 const projectLayout = require('./project-layout');
 const worktrees = require('./worktrees');
@@ -269,40 +270,35 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const mem = memory.rescanProject(segments[2]) || memory.getMemory(segments[2]);
     return json(res, 200, { memory: mem });
   }
-  if (segments[1] === 'projects' && segments[2] && segments[3] === 'long-memory') {
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'work-index' && !segments[4] && method === 'GET') {
     const project = store.getProject(segments[2]);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-    const projectId = project.id;
-    const entryId = segments[4] || '';
-    if (!entryId) {
-      if (method === 'GET') return json(res, 200, { entries: longMemory.listEntries(projectId) });
-      if (method === 'POST') {
-        const entry = longMemory.createEntry(projectId, body || {});
-        const entries = longMemory.listEntries(projectId);
-        engine.publish({ type: 'long-memory', projectId, entries });
-        return json(res, 201, { entry, entries });
-      }
-    } else if (!segments[5]) {
-      if (method === 'GET') {
-        const entry = longMemory.getEntry(projectId, entryId);
-        if (!entry) throw Object.assign(new Error('long-term memory entry not found'), { status: 404 });
-        return json(res, 200, { entry });
-      }
-      if (method === 'PATCH' || method === 'PUT') {
-        const entry = longMemory.updateEntry(projectId, entryId, body || {});
-        const entries = longMemory.listEntries(projectId);
-        engine.publish({ type: 'long-memory', projectId, entries });
-        return json(res, 200, { entry, entries });
-      }
-      if (method === 'DELETE') {
-        if (!longMemory.deleteEntry(projectId, entryId)) {
-          throw Object.assign(new Error('long-term memory entry not found'), { status: 404 });
-        }
-        const entries = longMemory.listEntries(projectId);
-        engine.publish({ type: 'long-memory', projectId, entries });
-        return json(res, 200, { ok: true, entries });
-      }
+    const includeArchived = url.searchParams.get('includeArchived') !== 'false';
+    return json(res, 200, { items: workIndex.listWork(project.id, { includeArchived }) });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'work-search' && !segments[4] && method === 'POST') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    const query = String(body?.query ?? '');
+    const results = workIndex.search(query, {
+      projectId: project.id,
+      scope: body?.scope === 'all' ? 'all' : 'project',
+      limit: body?.limit,
+      includeArchived: body?.includeArchived !== false,
+      sourceBlockId: '',
+    });
+    return json(res, 200, { query, results });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'work-restore' && !segments[4] && method === 'POST') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    const result = workIndex.restoreArchive({ groupId: body?.groupId || '', blockId: body?.blockId || '' });
+    for (const id of result.blockIds) {
+      const updated = store.getBlock(id);
+      if (updated) engine.publish({ type: 'block', block: updated });
     }
+    engine.publish({ type: 'work-index', projectId: project.id });
+    return json(res, 200, { ok: true, ...result, items: workIndex.listWork(project.id) });
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'env' && !segments[4] && method === 'PUT') {
     const project = store.updateProjectEnv(segments[2], body?.env ?? []);
@@ -506,6 +502,54 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       const prompt = require('./engine/prompt').renderedPromptForBlock(block);
       return json(res, 200, { block, prompt, calls: store.listCalls(blockId, { phase: 'all' }), chainStats: store.getChainStats(blockId) });
     }
+    if (segments[3] === 'work' && !segments[4] && method === 'GET') {
+      const block = store.getBlock(blockId);
+      if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+      const result = workIndex.getWork(blockId, {
+        mode: url.searchParams.get('mode') === 'process' ? 'process' : 'result',
+        cursor: Number(url.searchParams.get('cursor')) || 0,
+        sourceBlockId: '',
+      });
+      return json(res, 200, result);
+    }
+    if (segments[3] === 'archive' && !segments[4] && method === 'POST') {
+      const block = store.getBlock(blockId);
+      if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+      const conv = store.getConversationRow(block.conversationId);
+      const result = workIndex.archiveBlocks(blockId, {
+        scope: body?.scope,
+        groupId: body?.groupId,
+      });
+      for (const id of result.blockIds) {
+        const updated = store.getBlock(id);
+        if (updated) engine.publish({ type: 'block', block: updated });
+      }
+      engine.publish({ type: 'work-index', projectId: conv?.project_id || '' });
+      return json(res, 200, { ok: true, ...result });
+    }
+    if (segments[3] === 'restore' && !segments[4] && method === 'POST') {
+      const block = store.getBlock(blockId);
+      if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+      const conv = store.getConversationRow(block.conversationId);
+      const result = workIndex.restoreArchive({ blockId, groupId: body?.groupId || '' });
+      for (const id of result.blockIds) {
+        const updated = store.getBlock(id);
+        if (updated) engine.publish({ type: 'block', block: updated });
+      }
+      engine.publish({ type: 'work-index', projectId: conv?.project_id || '' });
+      return json(res, 200, { ok: true, ...result });
+    }
+    if (segments[3] === 'summary' && segments[4] === 'retry' && method === 'POST') {
+      const block = store.getBlock(blockId);
+      if (!block || block.kind !== 'task') throw Object.assign(new Error('block not found'), { status: 404 });
+      if (!['done', 'error', 'cancelled'].includes(block.status)) {
+        throw Object.assign(new Error('only terminal blocks can be summarized'), { status: 409 });
+      }
+      const pending = store.updateBlock(blockId, { summaryStatus: 'pending', summaryError: null });
+      engine.publish({ type: 'block', block: pending });
+      summaryJobs.scheduleSummary(blockId);
+      return json(res, 200, { ok: true, block: pending });
+    }
     if (segments[3] === 'resolve' && method === 'POST') {
       const block = await engine.resolveBlock(blockId, {
         pendingId: body.pendingId,
@@ -568,6 +612,9 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     return json(res, 200, { versions: store.listSkillVersions(segments[2]) });
   }
   if (segments[1] === 'skills' && segments[2] && segments[3] === 'deprecate' && method === 'POST') {
+    if (require('./agent-defaults').isSummarySkillId(segments[2])) {
+      throw Object.assign(new Error('work-summary Skill is required and cannot be deprecated'), { status: 400 });
+    }
     const scope = skillScope(url, body, segments[2]);
     const skill = store.deprecateSkill(segments[2]);
     if (!skill) throw Object.assign(new Error('skill not found'), { status: 404 });

@@ -11,11 +11,12 @@ const legacyMouse = require('./legacy/mouse');
 const legacyChrome = require('./legacy/chrome');
 const knowledge = require('./knowledge');
 const { dispatchTasksTool } = require('./dispatch');
+const { workSearchTool, workGetTool } = require('./work');
 const { legacyContext } = require('./legacy-context');
 
 const PARALLEL_READ = new Set([
   'webfetch', 'web_search', 'websearch',
-  'background_list', 'knowledge_get',
+  'background_list', 'knowledge_get', 'work_search',
 ]);
 
 const EXTRA_PARAM_DESCRIPTIONS = {
@@ -97,6 +98,8 @@ handlers.knowledge_get = legacyWrap('knowledge_get', knowledge.knowledgeGet);
 handlers.knowledge_update = legacyWrap('knowledge_update', knowledge.knowledgeUpdate);
 handlers.knowledge_delete = legacyWrap('knowledge_delete', knowledge.knowledgeDelete);
 handlers.dispatch_tasks = dispatchTasksTool();
+handlers.work_search = workSearchTool();
+handlers.work_get = workGetTool();
 
 // Catalog entries can be narrowed to an explicit tool-name list (an agent's
 // tool whitelist). System Tools omits the list and shows every catalog tool.

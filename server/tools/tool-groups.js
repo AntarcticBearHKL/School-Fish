@@ -33,6 +33,11 @@
       pattern: /^knowledge_/i,
     },
     {
+      id: 'memory',
+      label: '工作记忆',
+      pattern: /^work_/i,
+    },
+    {
       id: 'canvas',
       label: 'Agent',
       pattern: /^worknode_/i,
@@ -57,6 +62,8 @@
     ['knowledge_get', 'knowledge'],
     ['knowledge_update', 'knowledge'],
     ['knowledge_delete', 'knowledge'],
+    ['work_search', 'memory'],
+    ['work_get', 'memory'],
     ['dispatch_tasks', 'subagent'],
     ['question', 'view'],
   ]);

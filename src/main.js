@@ -425,11 +425,11 @@ if (gotLock) {
       const query = `window=memory&projectId=${encodeURIComponent(projectId)}&shell=electron`;
       return openChildWindow(`memory:${projectId}`, query, { title: '短期记忆', width: 860, height: 620, minWidth: 600, minHeight: 420 });
     });
-    ipcMain.handle('window:open-long-memory', (_event, payload = {}) => {
+    ipcMain.handle('window:open-work-memory', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();
       if (!projectId) return { ok: false };
-      const query = `window=long-memory&projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`long-memory:${projectId}`, query, { title: '长期记忆', width: 860, height: 620, minWidth: 600, minHeight: 420 });
+      const query = `window=work-memory&projectId=${encodeURIComponent(projectId)}&shell=electron`;
+      return openChildWindow(`work-memory:${projectId}`, query, { title: '工作检索与记忆', width: 980, height: 680, minWidth: 720, minHeight: 480 });
     });
     ipcMain.handle('window:open-env', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();

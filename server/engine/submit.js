@@ -211,6 +211,7 @@ function submitBlock(input = {}) {
     tools: config.tools,
     sender: input.sender || { kind: 'user', name: '用户' },
     inputMeta: {
+      agentId: config.agentId,
       ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
       ...(input.inputMeta || {}),
       ...worktreeMeta,

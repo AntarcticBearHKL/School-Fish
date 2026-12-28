@@ -48,6 +48,18 @@ function blockFromRow(row) {
     sender: parseSender(row.sender),
     process: parseArray(row.process, []),
     result: row.result || '',
+    summary: row.summary || '',
+    summaryStatus: row.summary_status || '',
+    summaryTokens: Number(row.summary_tokens) || 0,
+    summaryTokensEstimated: !!row.summary_tokens_estimated,
+    summaryModel: row.summary_model || '',
+    summaryAgentId: row.summary_agent_id || '',
+    summarySkillId: row.summary_skill_id || '',
+    summarySkillVersion: row.summary_skill_version ?? null,
+    summaryGeneratedAt: row.summary_generated_at || null,
+    summaryError: row.summary_error || null,
+    archivedAt: row.archived_at || null,
+    archiveGroupId: row.archive_group_id || null,
     status: row.status,
     pending: row.pending ? parseObject(row.pending, null) : null,
     error: row.error || null,
@@ -154,6 +166,18 @@ function updateBlock(id, patch = {}) {
   if (patch.sender !== undefined) set('sender', JSON.stringify(patch.sender || {}));
   if (patch.process !== undefined) set('process', JSON.stringify(patch.process || []));
   if (patch.result !== undefined) set('result', String(patch.result ?? ''));
+  if (patch.summary !== undefined) set('summary', String(patch.summary ?? ''));
+  if (patch.summaryStatus !== undefined) set('summary_status', String(patch.summaryStatus ?? ''));
+  if (patch.summaryTokens !== undefined) set('summary_tokens', Number(patch.summaryTokens) || 0);
+  if (patch.summaryTokensEstimated !== undefined) set('summary_tokens_estimated', patch.summaryTokensEstimated ? 1 : 0);
+  if (patch.summaryModel !== undefined) set('summary_model', String(patch.summaryModel ?? ''));
+  if (patch.summaryAgentId !== undefined) set('summary_agent_id', String(patch.summaryAgentId ?? ''));
+  if (patch.summarySkillId !== undefined) set('summary_skill_id', String(patch.summarySkillId ?? ''));
+  if (patch.summarySkillVersion !== undefined) set('summary_skill_version', patch.summarySkillVersion == null ? null : Number(patch.summarySkillVersion));
+  if (patch.summaryGeneratedAt !== undefined) set('summary_generated_at', patch.summaryGeneratedAt == null ? null : Number(patch.summaryGeneratedAt));
+  if (patch.summaryError !== undefined) set('summary_error', patch.summaryError == null ? null : String(patch.summaryError));
+  if (patch.archivedAt !== undefined) set('archived_at', patch.archivedAt == null ? null : Number(patch.archivedAt));
+  if (patch.archiveGroupId !== undefined) set('archive_group_id', patch.archiveGroupId == null ? null : String(patch.archiveGroupId));
   if (patch.status !== undefined) set('status', String(patch.status));
   if (patch.pending !== undefined) set('pending', patch.pending ? JSON.stringify(patch.pending) : null);
   if (patch.error !== undefined) set('error', patch.error == null ? null : String(patch.error));

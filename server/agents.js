@@ -1,13 +1,15 @@
 'use strict';
 
 const store = require('./store');
-const { AGENTS } = require('./agent-defaults');
+const { AGENTS, isSummarySkillId } = require('./agent-defaults');
 
 // An agent's skills are the active skills owned by it (skills.owner_agent_id).
 // The agent's mandatory prompts always stay first in a stable order, followed
 // by every extra prompt added to that agent.
 function ownedSkillIds(agent) {
-  const owned = store.listSkills(false, { agentId: agent.id }).map(skill => skill.id);
+  const owned = store.listSkills(false, { agentId: agent.id })
+    .map(skill => skill.id)
+    .filter(id => !isSummarySkillId(id));
   const required = agent.requiredSkills.filter(id => owned.includes(id));
   return [...required, ...owned.filter(id => !required.includes(id))];
 }

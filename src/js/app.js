@@ -272,14 +272,14 @@
     window.open(`/window.html?window=memory&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=860,height=620');
   }
 
-  function openLongMemoryWindow(projectId) {
+  function openWorkMemoryWindow(projectId) {
     const pid = projectId || currentProjectId();
     if (!pid) return;
-    if (window.yah?.openLongMemoryWindow) {
-      window.yah.openLongMemoryWindow({ projectId: pid }).catch(() => {});
+    if (window.yah?.openWorkMemoryWindow) {
+      window.yah.openWorkMemoryWindow({ projectId: pid }).catch(() => {});
       return;
     }
-    window.open(`/window.html?window=long-memory&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=860,height=620');
+    window.open(`/window.html?window=work-memory&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=980,height=680');
   }
 
   function openEnvWindow(projectId) {
@@ -789,7 +789,7 @@
     onNewTask: projectId => createTask(projectId),
     onEnv: projectId => openEnvWindow(projectId),
     onTaskMemory: projectId => openMemoryWindow(projectId),
-    onLongMemory: projectId => openLongMemoryWindow(projectId),
+    onWorkMemory: projectId => openWorkMemoryWindow(projectId),
     onConversationContextMenu: (conversationId, x, y) => {
       YAH.contextmenu.open([
         { label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameConversation(conversationId) },

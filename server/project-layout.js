@@ -1,7 +1,7 @@
 'use strict';
 
 // Storage layout under <dataDir>:
-//   memory/<project>/   all project-scoped memory (long-memory/ today)
+//   memory/<project>/   short-term project memory (work index lives in SQLite)
 //   agent/<agentId>/    per-agent memory files (created on demand)
 // Project code itself lives in the project's own directories. When a project
 // is created without .git, YAH runs `git init` and creates an initial commit

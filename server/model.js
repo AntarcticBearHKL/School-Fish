@@ -45,7 +45,7 @@ function gatewayTools(definitions) {
 /**
  * One streaming model request. Never executes tools; returns normalized result.
  */
-async function streamModel({ messages, tools = [], reasoningEffort = 'low', sessionId = '', signal = null, task = 'chat', onDelta = null, onRequest = null, gateway = null, model = '', provider = '' } = {}) {
+async function streamModel({ messages, tools = [], reasoningEffort = 'low', sessionId = '', signal = null, task = 'chat', onDelta = null, onRequest = null, gateway = null, model = '', provider = '', maxTokens = 0 } = {}) {
   if (!gateway) {
     const info = await providerRuntimeService.ensureProviderRuntime();
     if (!info?.gatewayBaseUrl) throw new Error('provider runtime unavailable');
@@ -71,6 +71,7 @@ async function streamModel({ messages, tools = [], reasoningEffort = 'low', sess
     messages,
     tools: gatewayTools(tools),
     reasoningEffort: reasoningEffort || 'low',
+    ...(Number(maxTokens) > 0 ? { maxTokens: Number(maxTokens) } : {}),
     stream: true,
   };
 
@@ -85,6 +86,7 @@ async function streamModel({ messages, tools = [], reasoningEffort = 'low', sess
     tools: request.tools,
     toolChoice: tools.length ? 'auto' : undefined,
     reasoningEffort: request.reasoningEffort,
+    ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}),
     stream: true,
     signal: signal || undefined,
   })) {

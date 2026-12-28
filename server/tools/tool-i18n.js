@@ -64,11 +64,24 @@ const TOOL_I18N = {
   knowledge_delete: t('删除项目知识', '按 key 删除项目知识 JSON 中的一条内容。', {
     key: '要删除的知识 key',
   }),
+  work_search: t('检索工作记忆', '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记；需要完整结果或完整过程时再用 work_get 读取。', {
+    query: '检索问题或关键词，描述你要找的历史工作',
+    limit: '返回候选数量（1-20，默认 5）',
+    scope: '检索范围：project（默认，当前项目）或 all（所有项目）',
+    include_archived: '是否包含已归档 Block（默认 true）',
+  }),
+  work_get: t('读取历史 Block', '读取指定历史 Block 的完整结果（mode="result"）或完整本地工作过程（mode="process"：输入、工具调用与结果、最终结果）。结果较长时分页返回，用 nextCursor 继续读取；每次只返回一页。调用此工具会被计为强引用。', {
+    blockId: 'work_search 返回或已知的 Block ID',
+    mode: '读取内容：result（默认，最终结果）或 process（完整本地工作过程，分页）',
+    cursor: '分页游标（默认 0；继续读取时传上一页的 nextCursor）',
+  }),
 };
+
 
 const PARAM_I18N = {
   action: '操作类型',
   awaitPromise: '等待 Promise 返回（默认 true）',
+  blockId: 'Block ID',
   button: '鼠标按键（默认左键）',
   category: '分类',
   channel: '浏览器（默认 Chrome）',
@@ -76,6 +89,7 @@ const PARAM_I18N = {
   clickCount: '点击次数（1-3，默认 1）',
   content: '内容',
   count: '次数',
+  cursor: '分页游标（默认 0）',
   data: '旧版结构化值',
   delta: '滚轮增量；正数向上，负数向下（默认 120）',
   duration_ms: '拖动时长（毫秒，默认 350）',
@@ -86,6 +100,7 @@ const PARAM_I18N = {
   headless: '无头模式启动（默认 false）',
   height: '窗口高度',
   id: 'ID',
+  include_archived: '是否包含已归档 Block（默认 true）',
   key: '按键或单个字符',
   level: '日志级别过滤',
   limit: '数量上限',
@@ -101,6 +116,7 @@ const PARAM_I18N = {
   quality: 'JPEG 质量（1-100，默认 82）',
   query: '查询内容',
   questions: '要提问的问题（1-5 个）',
+  scope: '检索范围：project（当前项目）或 all（所有项目）',
   selector: 'CSS 选择器',
   state: '选择器状态（默认可见）',
   submit: '输入后按回车',

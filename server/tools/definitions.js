@@ -336,12 +336,37 @@ const KNOWLEDGE_TOOLS = [
   ),
 ];
 
+const WORK_MEMORY_TOOLS = [
+  fn(
+    'work_search',
+    '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记；需要完整结果或完整过程时再用 work_get 读取。',
+    {
+      query: str('检索问题或关键词，描述你要找的历史工作'),
+      limit: num('返回候选数量（1-20，默认 5）'),
+      scope: { type: 'string', enum: ['project', 'all'], description: '检索范围：project（默认，当前项目）或 all（所有项目）' },
+      include_archived: bool('是否包含已归档 Block（默认 true）'),
+    },
+    ['query']
+  ),
+  fn(
+    'work_get',
+    '读取指定历史 Block 的完整结果（mode="result"）或完整本地工作过程（mode="process"：输入、工具调用与结果、最终结果）。结果较长时分页返回，用 nextCursor 继续读取；每次只返回一页。调用此工具会被计为强引用。',
+    {
+      blockId: str('work_search 返回或已知的 Block ID'),
+      mode: { type: 'string', enum: ['result', 'process'], description: '读取内容：result（默认，最终结果）或 process（完整本地工作过程，分页）' },
+      cursor: num('分页游标（默认 0；继续读取时传上一页的 nextCursor）'),
+    },
+    ['blockId']
+  ),
+];
+
 function mergedDefinitions() {
   const byName = new Map();
   for (const definition of [
     ...OPENCODE,
     ...OMO,
     ...KNOWLEDGE_TOOLS,
+    ...WORK_MEMORY_TOOLS,
   ]) {
     byName.set(definition.function.name, definition);
   }

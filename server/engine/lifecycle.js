@@ -9,6 +9,8 @@ const store = require('../store');
 const events = require('./events');
 const blockRunner = require('./block-runner');
 const { pauseReason, isPauseSignal } = require('./abort');
+const summaryJobs = require('./summary');
+const workIndex = require('../work-index');
 const pipeline = require('../worktree-pipeline');
 const processGuard = require('../tools/process-guard');
 const toolRunner = require('./tool-runner');
@@ -239,6 +241,7 @@ function markBlockPaused(blockId, current = null) {
   delete meta.pauseRequestedAt;
   delete meta.restartPending;
   meta.pausedAt = meta.pausedAt || Date.now();
+  summaryJobs.invalidateSummary(blockId);
   const updated = store.updateBlock(blockId, {
     status: 'cancelled',
     pending: null,
@@ -333,7 +336,20 @@ async function restartBlock(blockId) {
   const meta = { ...(fresh.inputMeta || {}), restartPending: true };
   delete meta.pausedAt;
   delete meta.pauseRequestedAt;
-  store.updateBlock(blockId, { status: 'queued', pending: null, error: null, endedAt: null, inputMeta: meta });
+  summaryJobs.invalidateSummary(blockId);
+  store.updateBlock(blockId, {
+    status: 'queued',
+    pending: null,
+    error: null,
+    endedAt: null,
+    inputMeta: meta,
+    summary: '',
+    summaryStatus: 'pending',
+    summaryTokens: 0,
+    summaryTokensEstimated: 0,
+    summaryGeneratedAt: null,
+    summaryError: null,
+  });
   blockRunner.publishBlock(store.getBlock(blockId));
   publishProjects();
   start(blockId);
@@ -377,7 +393,9 @@ async function deleteBlock(blockId) {
     for (const id of ids) toolRunner.cancelInflightForBlock(id);
     await Promise.allSettled(ids.map(id => processGuard.cleanupBlock(id)));
 
+    for (const id of ids) summaryJobs.invalidateSummary(id);
     store.deleteBlocks(ids);
+    try { workIndex.removeBlocks(ids); } catch (_) {}
     updateConversationLifecycle(block.conversationId);
     const conversation = store.getConversation(block.conversationId);
     events.publish({
@@ -423,6 +441,12 @@ function init() {
   ].filter(block => !inMergeWait(block));
   for (const block of resumable) resumeRunning(block.id);
   for (const block of store.listBlocksWithStatus('queued')) startIfReady(block.id);
+  // Rebuild the work index for existing terminal Blocks, refresh archive
+  // tiers, and resume summary jobs that were pending when the app closed.
+  try { workIndex.backfill(); workIndex.updateTiers(); } catch (error) {
+    console.error('work index init failed:', error?.message || error);
+  }
+  try { summaryJobs.recoverPending(); } catch (_) {}
 }
 
 module.exports = {

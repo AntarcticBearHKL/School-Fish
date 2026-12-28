@@ -226,7 +226,7 @@
             <button class="project-icon-btn" type="button" data-new-task="${esc(project.id)}" aria-label="新建任务" data-tip="新建任务">${ICONS.plus}</button>
             <button class="project-icon-btn project-merge-btn" type="button" data-merge-manager="${esc(project.id)}" aria-label="MergeManager" data-tip="${esc(queueCount ? `MergeManager · ${queueCount} 个合并任务` : 'MergeManager')}" title="MergeManager · 合并队列与 Git 树">${ICONS.merge}${queueCount ? `<span class="project-merge-badge" title="${queueCount} 个合并任务进行中或等待中">${queueCount > 99 ? '99+' : queueCount}</span>` : ''}</button>
             <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="环境变量" data-tip="环境变量">${ICONS.env}</button>
-            <button class="project-icon-btn" type="button" data-long-memory="${esc(project.id)}" aria-label="长期记忆" data-tip="长期记忆">${ICONS.memory}</button>
+            <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="工作检索" data-tip="工作检索与记忆">${ICONS.memory}</button>
           </div>
         </div>
         <div class="project-roots">
@@ -271,10 +271,10 @@
       callbacks.onEnv?.(env.dataset.env);
       return;
     }
-    const longMemory = ev.target.closest('[data-long-memory]');
-    if (longMemory) {
+    const workMemory = ev.target.closest('[data-work-memory]');
+    if (workMemory) {
       ev.stopPropagation();
-      callbacks.onLongMemory?.(longMemory.dataset.longMemory);
+      callbacks.onWorkMemory?.(workMemory.dataset.workMemory);
       return;
     }
     const taskMemory = ev.target.closest('[data-task-memory]');

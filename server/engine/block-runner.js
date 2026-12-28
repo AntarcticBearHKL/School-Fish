@@ -10,6 +10,9 @@ const pipeline = require('../worktree-pipeline');
 const mergeBlocks = require('../merge-blocks');
 const processGuard = require('../tools/process-guard');
 const { isPauseSignal } = require('./abort');
+const summaryJobs = require('./summary');
+const workIndex = require('../work-index');
+const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled']);
 
 const STREAM_FLUSH_MS = 100;
 
@@ -62,12 +65,26 @@ function buildToolCallProcessItems(round, toolCalls) {
 }
 
 function markBlockTerminal(blockId, status, extra = {}) {
+  const before = store.getBlock(blockId);
+  const isTask = before?.kind === 'task';
+  // A re-completed Block discards its old summary immediately; the async
+  // summary job below writes the new one (or marks it failed).
+  const summaryReset = isTask ? {
+    summary: '',
+    summaryStatus: 'pending',
+    summaryTokens: 0,
+    summaryTokensEstimated: 0,
+    summaryModel: '',
+    summaryGeneratedAt: null,
+    summaryError: null,
+  } : {};
   const block = store.updateBlock(blockId, {
     status,
     pending: null,
     endedAt: extra.endedAt || Date.now(),
     ...(extra.error !== undefined ? { error: extra.error } : {}),
     ...(extra.result !== undefined ? { result: extra.result } : {}),
+    ...summaryReset,
   });
   // Any terminal Block kills every OS process its tools started (shell trees,
   // Chrome tabs/browser); background_start/adopt services are exempt.
@@ -79,8 +96,15 @@ function markBlockTerminal(blockId, status, extra = {}) {
     const cancelled = store.cancelQueuedDescendants(blockId, status === 'cancelled' ? 'parent block was cancelled' : 'parent block did not complete');
     if (cancelled.length) events.publish({ type: 'blocks.cancelled', blockIds: cancelled });
   }
+  if (isTask && finalBlock) {
+    try { workIndex.indexBlock(finalBlock); } catch (_) {}
+  }
   publishBlock(finalBlock);
   publishProjects();
+  // Summary runs asynchronously AFTER the Block is already terminal/published.
+  if (isTask && finalBlock && TERMINAL_STATUSES.has(finalBlock.status)) {
+    summaryJobs.scheduleSummary(finalBlock.id);
+  }
   return finalBlock;
 }
 

@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const store = require('../store');
 const worktrees = require('../worktrees');
+const { localTranscriptMessages } = require('../local-transcript');
+const workIndex = require('../work-index');
 
 function promptDocumentsForBlock(block) {
   if (!block || block.kind === 'compact' || block.kind === 'agent') return [];
@@ -135,82 +137,54 @@ function inputMessagesFor(block) {
   return String(block?.input || '').trim() ? [String(block.input)] : [];
 }
 
-function fallbackTranscript(block) {
+// Task ancestors on this Block's own parent chain (parallel group / Agent /
+// compact / background nodes are not task ancestors). Fork branches only walk
+// their own parent path, never sibling branches.
+function taskAncestorsFor(block) {
+  if (!block?.id) return [];
   const chain = store.getChain(block.id);
-  const system = systemTextForBlock(block).trim();
+  return chain.filter(item => item.id !== block.id && item.kind === 'task');
+}
+
+// Default chain context: every older ancestor contributes its work summary;
+// the most recent 3 task ancestors contribute their full LOCAL transcript
+// (own input + process + result, never inherited history). A summary that is
+// not ready/present falls back to the ancestor's full local transcript, so a
+// fast chain never waits for its async summary job.
+function ancestorContextMessages(ancestors) {
+  const list = Array.isArray(ancestors) ? ancestors : [];
+  const recentStart = Math.max(0, list.length - 3);
   const messages = [];
-  if (system) messages.push({ role: 'system', content: system });
-  for (const item of chain) {
-    if (item.kind !== 'task') continue;
-    if (item.status !== 'done') continue;
-    const inputs = inputMessagesFor(item);
-    if (!inputs.length) continue;
-    for (const content of inputs) messages.push({ role: 'user', content });
-    const result = String(item.result || '');
-    if (result) messages.push({ role: 'assistant', content: result });
-  }
-  return messages;
-}
-
-/**
- * Full logical conversation transcript of a completed Block: the exact
- * messages sent in its last model request (including tool calls/results and
- * reasoning from earlier rounds) plus the raw final assistant reply. This is
- * the prefix a child Block continues verbatim, so prompt caching can reuse it.
- */
-function transcriptForBlock(block) {
-  if (!block || block.kind === 'compact' || block.kind === 'agent') return [];
-  const calls = store.listCalls(block.id);
-  const lastCall = calls.length ? calls[calls.length - 1] : null;
-  if (lastCall?.request && Array.isArray(lastCall.request.messages)) {
-    const messages = cloneMessages(lastCall.request.messages);
-    const last = messages[messages.length - 1];
-    const finalText = String(block.result || '');
-    // Completed nodes append their final assistant reply (including an
-    // orchestrator's dispatch summary).
-    if (block.status === 'done' && finalText && last?.role !== 'assistant') {
-      messages.push({ role: 'assistant', content: finalText });
+  list.forEach((item, index) => {
+    const summary = String(item.summary || '').trim();
+    const ready = item.summaryStatus === 'ready' && summary;
+    if (index < recentStart && ready) {
+      const title = String(item.inputMeta?.title || item.result || '').split(/\r?\n/)[0].slice(0, 80) || item.id;
+      messages.push({
+        role: 'user',
+        content: `【历史工作摘要 · ${title}】\n${summary}`,
+      });
+    } else {
+      messages.push(...localTranscriptMessages(item));
     }
-    return messages;
-  }
-  return fallbackTranscript(block);
-}
-
-// A Block whose parent is a parallel group node continues from the node that
-// dispatched the group (its orchestrator): threads inherit the orchestrator's
-// transcript, and the auto-created node after the group receives the packaged
-// group results as its input on top of that same transcript.
-function contextParentFor(block) {
-  const parent = block?.parentBlockId ? store.getBlock(block.parentBlockId) : null;
-  if (!parent) return null;
-  if (parent.kind === 'group') {
-    const orchId = parent.inputMeta?.group?.orchestratorBlockId || parent.inputMeta?.orchestratorBlockId || '';
-    return orchId ? store.getBlock(orchId) : null;
-  }
-  return parent;
+  });
+  return messages;
 }
 
 function buildInitialWorking(block) {
   const system = systemTextForBlock(block).trim();
-  const parent = contextParentFor(block);
-  const history = parent && parent.kind === 'task' ? transcriptForBlock(parent) : [];
-  const messages = [];
-  if (history.length && history[0]?.role === 'system') {
-    if (String(history[0].content || '').trim() === system) {
-      // Same agent/skills: reuse the parent's system message byte-for-byte and
-      // continue the exact conversation transcript (maximizes cache hits).
-      messages.push(...cloneMessages(history));
-    } else {
-      // Agent/skills changed: swap only the system instruction, keep all prior turns.
-      messages.push({ role: 'system', content: system }, ...cloneMessages(history.slice(1)));
-    }
-  } else {
-    if (system) messages.push({ role: 'system', content: system });
-    messages.push(...cloneMessages(history));
+  const ancestors = taskAncestorsFor(block);
+  const history = ancestorContextMessages(ancestors);
+  // Chain inheritance is a (weak) work reference: it helps archive tiers and
+  // shows which older Blocks keep being used by descendants.
+  for (const ancestor of ancestors) {
+    try { workIndex.recordReference(ancestor.id, block.id, 'chain_inherit', { strong: false }); } catch (_) {}
   }
+  const messages = [];
+  if (system) messages.push({ role: 'system', content: system });
+  messages.push(...history);
   // A node after a parallel group receives one user input per parallel task
-  // result (each corresponding to one parallel input), all on top of the same
-  // orchestrator transcript. Ordinary nodes still send their single input.
+  // result; ordinary nodes send their single input.
   const inputs = inputMessagesFor(block);
   if (inputs.length) {
     for (const content of inputs) messages.push({ role: 'user', content });
@@ -377,7 +351,8 @@ function renderedPromptForBlock(block) {
 module.exports = {
   runtimeContextForBlock,
   renderedPromptForBlock,
-  transcriptForBlock,
+  taskAncestorsFor,
+  ancestorContextMessages,
   buildInitialWorking,
   buildWorkContinuationWorking,
   buildResumeRuntime,

@@ -24,14 +24,21 @@
   let backgroundDockSelected = new Set();
   let backgroundDrag = null;
   let auxSelectedId = '';
+  const collapsedPanelEl = document.createElement('div');
+  collapsedPanelEl.className = 'collapsed-chain-panel';
+  collapsedPanelEl.setAttribute('role', 'complementary');
+  collapsedPanelEl.setAttribute('aria-label', '折叠的链节点');
+  let collapsedPanelUnitId = '';
   if (canvasWrap) {
     canvasWrap.appendChild(floatingToolbarEl);
     canvasWrap.appendChild(backgroundDockEl);
+    canvasWrap.appendChild(collapsedPanelEl);
   }
 
   const NODE_W = YAH.layout.NODE_W;
   const BG_CARD_HEIGHT = 180;
   const BG_STACK_STEP = 58;
+  const COLLAPSED_CIRCLE_TOP = 50;
   const BG_CHEVRON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>';
   const BG_CHEVRON_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l6 6 6-6"/></svg>';
   const MIN_SCALE = 0.12;
@@ -183,7 +190,16 @@
     });
   }
   function blockBox(blockId) {
-    return nodeBox(blockId) || unitBox(blockId);
+    const direct = nodeBox(blockId);
+    if (direct) return direct;
+    // Sheets omitted into the stack's count circle have no DOM box; connectors
+    // still attach to the stack unit (the circle/top of the stack).
+    const unit = layoutData?.unitByBlock?.get(blockId);
+    if (unit) {
+      const box = unitBox(unit.id);
+      if (box) return box;
+    }
+    return unitBox(blockId);
   }
   function edgePoints(edge) {
     const a = blockBox(edge.fromBlockId);
@@ -696,6 +712,57 @@
     return el;
   }
 
+  /* ---------------- collapsed chain circle + left linear panel ---------------- */
+  function openCollapsedChain(unitId) {
+    collapsedPanelUnitId = String(unitId || '');
+    renderCollapsedChainPanel();
+  }
+  function closeCollapsedChain() {
+    collapsedPanelUnitId = '';
+    collapsedPanelEl.classList.remove('active');
+    collapsedPanelEl.innerHTML = '';
+  }
+  function renderCollapsedChainPanel() {
+    const info = collapsedPanelUnitId ? layoutData?.stackInfos?.get(collapsedPanelUnitId) : null;
+    if (!info || !info.collapsed) {
+      if (collapsedPanelUnitId) collapsedPanelUnitId = '';
+      collapsedPanelEl.classList.remove('active');
+      collapsedPanelEl.innerHTML = '';
+      return;
+    }
+    const { esc } = YAH.dom;
+    const omitted = (info.sheets || []).filter(sheet => sheet.omitted);
+    const rows = omitted.map((sheet, index) => {
+      const block = sheet.block || {};
+      const title = block.inputMeta?.title || YAH.nodeCard.firstLine(block.input, 40) || block.id;
+      const status = YAH.dom.statusLabel(block.status, block);
+      const branch = block.inputMeta?.worktreeBranch || '';
+      return `<button class="collapsed-chain-row" type="button" data-open-collapsed="${esc(block.id)}" title="${esc(title)}">
+        <span class="collapsed-chain-index">${index + 1}</span>
+        <span class="collapsed-chain-text">
+          <span class="collapsed-chain-title">${esc(title)}</span>
+          <span class="collapsed-chain-meta">${esc(status)}${branch ? ` · ${esc(branch)}` : ''}</span>
+        </span>
+      </button>`;
+    }).join('');
+    collapsedPanelEl.innerHTML = `<div class="collapsed-chain-head"><span>折叠的链节点 · ${omitted.length} 个</span><button class="collapsed-chain-close" type="button" title="关闭" aria-label="关闭">×</button></div><div class="collapsed-chain-list">${rows}</div>`;
+    collapsedPanelEl.classList.add('active');
+    collapsedPanelEl.querySelector('.collapsed-chain-close')?.addEventListener('click', ev => {
+      ev.stopPropagation();
+      closeCollapsedChain();
+    });
+    collapsedPanelEl.querySelectorAll('[data-open-collapsed]').forEach(btn => {
+      btn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        const id = btn.dataset.openCollapsed || '';
+        if (id) callbacks.onOpen?.(id);
+      });
+    });
+  }
+  collapsedPanelEl.addEventListener('pointerdown', ev => ev.stopPropagation());
+  collapsedPanelEl.addEventListener('mousedown', ev => ev.stopPropagation());
+  collapsedPanelEl.addEventListener('wheel', ev => ev.stopPropagation(), { passive: true });
+
   function render(options = {}) {
     const preserveView = options?.preserveView === true;
     const state = YAH.state.state;
@@ -706,7 +773,7 @@
     // Running background services live in a fixed bottom-left floating dock,
     // never in the canvas tree, chain stacks, selection chain, or edge layer.
     const backgroundBlocks = allBlocks.filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running');
-    const blocks = allBlocks.filter(block => !isThread(block) && block.kind !== 'background');
+    const blocks = allBlocks.filter(block => !isThread(block) && block.kind !== 'background' && !block.archivedAt);
     const mergeBlocks = conv?.mergeBlocks || [];
     const convChanged = (conv?.id || '') !== lastConversationId;
     if (convChanged) {
@@ -720,6 +787,7 @@
       unitEls.clear();
       nodesEl.innerHTML = '';
       edgesEl.innerHTML = '';
+      closeCollapsedChain();
       renderBackgroundDock(backgroundBlocks, new Set(selectedIds()));
       return;
     }
@@ -788,20 +856,31 @@
     for (const unit of units) {
       if (unit.type !== 'stack') continue;
       const members = unit.blockIds.map(id => byId.get(id)).filter(Boolean);
+      // Long chains keep only the latest two sheets visible; every earlier
+      // sheet is represented by one count circle above them.
+      const collapsed = members.length > 2;
+      const visibleStart = collapsed ? members.length - 2 : 0;
+      const omittedCount = visibleStart;
       let reservedHeight = 0;
       const sheets = members.map((block, index) => {
         const shell = nodeEls.get(block.id);
         const height = shell ? (shell.offsetHeight || 130) : 130;
-        const y = index * STACK_REST_STEP;
-        reservedHeight = Math.max(reservedHeight, y + height);
+        const omitted = collapsed && index < visibleStart;
+        const y = collapsed
+          ? (omitted ? 0 : COLLAPSED_CIRCLE_TOP + (index - visibleStart) * STACK_REST_STEP)
+          : index * STACK_REST_STEP;
+        if (!omitted) reservedHeight = Math.max(reservedHeight, y + height);
         if (shell) {
+          shell.classList.toggle('stack-omitted', omitted);
           shell.style.setProperty('--stack-y', `${y}px`);
           shell.style.zIndex = String(index + 1);
         }
-        return { blockId: block.id, block, shell, height, y, index };
+        return { blockId: block.id, block, shell, height, y, index, omitted };
       });
       stackInfos.set(unit.id, {
         sheets,
+        collapsed,
+        omittedCount,
         openState: false,
         reservedHeight: Math.max(1, reservedHeight),
       });
@@ -834,6 +913,30 @@
         wrapper.style.height = `${pos.height}px`;
         wrapper.dataset.count = String(unit.blockIds.length);
         wrapper.classList.toggle('stack-open', !!(info && info.openState));
+        wrapper.classList.toggle('stack-collapsed', !!(info && info.collapsed));
+        let more = wrapper.querySelector(':scope > .stack-more');
+        if (info?.collapsed) {
+          if (!more) {
+            more = document.createElement('button');
+            more.type = 'button';
+            more.className = 'stack-more';
+            more.addEventListener('click', ev => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              const unitId = more.dataset.unitId || '';
+              if (collapsedPanelUnitId === unitId) closeCollapsedChain();
+              else openCollapsedChain(unitId);
+            });
+            wrapper.appendChild(more);
+          }
+          more.dataset.unitId = unit.id;
+          more.innerHTML = `<span>${info.omittedCount}</span>`;
+          more.title = `查看被折叠的 ${info.omittedCount} 个节点`;
+          more.setAttribute('aria-label', `查看被折叠的 ${info.omittedCount} 个节点`);
+          more.style.display = 'flex';
+        } else if (more) {
+          more.remove();
+        }
         for (const sheet of info?.sheets || []) {
           if (!sheet.shell) continue;
           sheet.shell.style.left = '0px';
@@ -860,6 +963,10 @@
       stackOpenIds.delete(id);
     }
     updateFloatingToolbar();
+    if (collapsedPanelUnitId && !layoutData.stackInfos?.get(collapsedPanelUnitId)?.collapsed) {
+      collapsedPanelUnitId = '';
+    }
+    renderCollapsedChainPanel();
     world.style.width = `${layoutData.width}px`;
     world.style.height = `${layoutData.height}px`;
     edgesEl.setAttribute('width', String(layoutData.width));

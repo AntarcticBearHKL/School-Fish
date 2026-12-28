@@ -303,6 +303,12 @@
       const meta = target.inputMeta || {};
       if (meta.title) rows.push(['节点标题', meta.title]);
       if (meta.worktreeId) rows.push(['Worktree', `${meta.worktreeId}${meta.worktreeBranch ? ` · ${meta.worktreeBranch}` : ''}`]);
+      if (target.kind === 'task') {
+        const state = target.summaryStatus === 'ready' ? '已生成' : target.summaryStatus === 'pending' ? '生成中' : target.summaryStatus === 'failed' ? '生成失败' : '—';
+        const tokenText = Number(target.summaryTokens) > 0 ? ` · ${formatNumber(target.summaryTokens)} tokens${target.summaryTokensEstimated ? '（估算）' : ''}` : '';
+        rows.push(['工作摘要', `${state}${tokenText}${target.summaryModel ? ` · ${target.summaryModel}` : ''}`]);
+        if (target.archivedAt) rows.push(['归档', `${formatDateTime(target.archivedAt)}${target.archiveGroupId ? ` · ${target.archiveGroupId}` : ''}`]);
+      }
       return `<div class="node-info">${rows.map(([label, value]) => `<div class="node-info-row"><span class="node-info-label">${esc(label)}</span><span class="node-info-value">${esc(value)}</span></div>`).join('')}</div>`;
     }
 
@@ -317,6 +323,30 @@
       const process = Array.isArray(block.process) ? block.process : [];
       const overviewInfo = nodeInfo(block);
       out.push({ key: 'node', label: 'NODE', html: nodeTabHtml(block), info: overviewInfo });
+
+      // Own work summary of this Block (never inherited ancestor context).
+      if (block.kind === 'task') {
+        const summaryText = String(block.summary || '').trim();
+        const summaryState = block.summaryStatus || (summaryText ? 'ready' : '');
+        const tokens = Number(block.summaryTokens) || 0;
+        const tokenNote = tokens ? ` (${formatNumber(tokens)}${block.summaryTokensEstimated ? '≈' : ''})` : '';
+        let summaryHtml;
+        if (summaryText) {
+          const meta = [`摘要 token：${formatNumber(tokens)}（${block.summaryTokensEstimated ? '估算' : '实际'}）`];
+          if (block.summaryModel) meta.push(`模型：${block.summaryModel}`);
+          if (block.summaryAgentId) meta.push(`Agent：${block.summaryAgentId}`);
+          if (block.summarySkillId) meta.push(`Skill：${block.summarySkillId}${block.summarySkillVersion ? ` v${block.summarySkillVersion}` : ''}`);
+          if (block.summaryGeneratedAt) meta.push(`生成时间：${formatDateTime(block.summaryGeneratedAt)}`);
+          summaryHtml = `<div class="work-detail-meta">${esc(meta.join(' · '))}</div><div class="work-summary" style="margin-top:10px">${dom.rich(summaryText)}</div>`;
+        } else if (summaryState === 'pending') {
+          summaryHtml = '<div class="pane-empty">工作摘要正在异步生成…</div>';
+        } else if (summaryState === 'failed') {
+          summaryHtml = `<div class="pane-text tool-error">摘要生成失败：${esc(block.summaryError || '未知错误')}</div><div class="pending-actions"><button class="subbtn primary" type="button" data-summary-retry>重试生成摘要</button></div>`;
+        } else {
+          summaryHtml = '<div class="pane-empty">暂无摘要</div>';
+        }
+        out.push({ key: 'summary', label: `摘要${tokenNote}`, html: `<div class="pane-rich">${summaryHtml}</div>`, info: overviewInfo });
+      }
 
       // One prompt document = one row in the left rail: NODE first, then every
       // prompt part of this Block's system prompt (Agent prompts / Skills plus
@@ -491,6 +521,16 @@
     }
 
     function bindPendingActions() {
+      const retrySummaryBtn = subcontent.querySelector('[data-summary-retry]');
+      retrySummaryBtn?.addEventListener('click', async () => {
+        if (!block?.id) return;
+        retrySummaryBtn.disabled = true;
+        try {
+          await api.retrySummary(block.id);
+        } catch (_) {
+          retrySummaryBtn.disabled = false;
+        }
+      });
       const actions = subcontent.querySelectorAll('[data-pending-action]');
       for (const btn of actions) {
         btn.addEventListener('click', async () => {
@@ -891,67 +931,315 @@
     load();
   }
 
-  /* ================= Long-term memory window ================= */
-  function initLongMemoryWindow() {
+  /* ================= Work memory / Block retrieval window ================= */
+  // Replaces the old project long-term memory window. Lists work_index rows,
+  // offers a manual query box that simulates the LLM work_search tool, and
+  // shows work_get result / paginated process (+ archive / restore).
+  function initWorkMemoryWindow() {
     const projectId = params.get('projectId') || '';
     if (!projectId) { renderEmpty('—'); return; }
-    let entries = [];
+    let items = [];
+    let searchResults = [];
+    let searching = false;
+    let query = '';
+    let scope = 'project';
+    let includeArchived = true;
     let activeId = '';
+    let detail = null;
+    let detailLoading = false;
+    let detailError = '';
+    let notice = '';
 
-    function activeEntry() {
-      return entries.find(item => item.id === activeId) || null;
+    subcontent.innerHTML = `<div class="work-window">
+      <form class="work-search" id="work-search-form">
+        <input class="work-search-input" id="work-search-input" type="text" placeholder="输入检索内容，模拟 LLM 的 work_search …" autocomplete="off" />
+        <select class="work-search-select" id="work-search-scope" title="检索范围">
+          <option value="project">当前项目</option>
+          <option value="all">所有项目</option>
+        </select>
+        <label class="work-search-check"><input type="checkbox" id="work-search-archived" checked /> 包含归档</label>
+        <button class="subbtn primary" type="submit" id="work-search-submit">检索</button>
+        <button class="subbtn" type="button" id="work-search-clear">清空</button>
+      </form>
+      <div class="work-notice" id="work-notice"></div>
+      <div class="work-content" id="work-content"></div>
+    </div>`;
+    const formEl = document.getElementById('work-search-form');
+    const inputEl = document.getElementById('work-search-input');
+    const scopeEl = document.getElementById('work-search-scope');
+    const archivedEl = document.getElementById('work-search-archived');
+    const noticeEl = document.getElementById('work-notice');
+    const contentEl = document.getElementById('work-content');
+
+    function fmtTime(ts) {
+      const n = Number(ts);
+      if (!n) return '—';
+      const d = new Date(n);
+      if (Number.isNaN(d.getTime())) return '—';
+      const pad = v => String(v).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function listItems() { return searching ? searchResults : items; }
+    function activeItem() { return listItems().find(item => item.blockId === activeId) || null; }
+
+    function setNotice(text) {
+      notice = text || '';
+      noticeEl.textContent = notice;
+      noticeEl.style.display = notice ? 'block' : 'none';
+    }
+
+    function metaLine(item) {
+      const parts = [];
+      const status = item.status === 'done' ? '完成' : item.status === 'error' ? '失败' : item.status === 'cancelled' ? '取消' : (item.status || '—');
+      parts.push(status);
+      if (item.archived) parts.push('已归档');
+      if (item.summaryTokens) parts.push(`摘要 ${item.summaryTokens}${item.summaryTokensEstimated ? '≈' : ''} tokens`);
+      else if (item.summaryStatus === 'pending') parts.push('摘要生成中');
+      else if (item.summaryStatus === 'failed') parts.push('摘要失败');
+      else parts.push('无摘要');
+      if (item.branch) parts.push(item.branch);
+      if (item.score != null) parts.push(`分数 ${item.score}`);
+      parts.push(`${item.refCount || 0} 次引用`);
+      return parts.join(' · ');
     }
 
     function renderRail() {
       const railScrollTop = subrail.scrollTop;
-      const title = `<div class="subrail-title"><span class="subrail-dot"></span><span>长期记忆</span><span class="subrail-ver">${esc(String(entries.length))} 条</span></div>`;
-      const tabs = entries.map(entry => {
-        const label = entry.title || entry.id || '未命名';
-        return `<button class="subtab${entry.id === activeId ? ' active' : ''}" type="button" data-entry="${esc(entry.id)}" title="${esc(label)}"><span class="subtab-dot doing"></span><span class="subtab-label">${esc(label)}</span></button>`;
+      const list = listItems();
+      const title = `<div class="subrail-title"><span class="subrail-dot"></span><span>${searching ? '检索候选' : '工作记忆'}</span><span class="subrail-ver">${esc(String(list.length))} 条</span></div>`;
+      const tabs = list.map(item => {
+        const label = item.title || item.blockId;
+        return `<button class="subtab${item.blockId === activeId ? ' active' : ''}" type="button" data-work-select="${esc(item.blockId)}" title="${esc(label)}">
+          <span class="subtab-dot ${item.status === 'done' ? 'done' : (item.status === 'error' ? 'blocked' : 'doing')}"></span>
+          <span class="subtab-label">${esc(label)}</span>
+          ${item.score != null ? `<span class="subtab-time">${esc(String(item.score))}</span>` : ''}
+        </button>`;
       }).join('');
-      subrail.innerHTML = `${title}${tabs ? `<div class="subrail-tabs">${tabs}</div>` : ''}`;
-      subrail.querySelectorAll('.subtab[data-entry]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          activeId = btn.dataset.entry;
-          render(false);
-        });
+      subrail.innerHTML = `${title}${tabs ? `<div class="subrail-tabs">${tabs}</div>` : '<div class="work-rail-empty">暂无工作记录</div>'}`;
+      subrail.querySelectorAll('[data-work-select]').forEach(btn => {
+        btn.addEventListener('click', () => selectItem(btn.dataset.workSelect));
       });
       subrail.scrollTop = railScrollTop;
     }
 
-    function contentHtml() {
-      const entry = activeEntry();
-      if (!entry) return '<div class="pane pane-empty">暂无长期记忆</div>';
-      return `<div class="pane"><pre class="pane-code">${esc(JSON.stringify(entry, null, 2))}</pre></div>`;
+    function renderDetailHtml() {
+      const item = activeItem();
+      if (!item && !detail) return '<div class="pane pane-empty">选择左侧的 Block，或在上方输入检索内容模拟 work_search。</div>';
+      const info = detail?.info || item || {};
+      const blockId = info.blockId || item?.blockId || activeId;
+      const metaParts = metaLine(item || info);
+      const summaryBlock = (() => {
+        const summary = info.summary || item?.summary || '';
+        if (summary) return `<section class="work-section"><h3 class="work-section-title">工作摘要</h3><div class="work-summary">${dom.rich(summary)}</div></section>`;
+        if (item?.summaryStatus === 'pending' || info.summaryStatus === 'pending') return '<section class="work-section"><h3 class="work-section-title">工作摘要</h3><div class="pane-empty">摘要正在异步生成…</div></section>';
+        if (item?.summaryStatus === 'failed' || info.summaryStatus === 'failed') return `<section class="work-section"><h3 class="work-section-title">工作摘要</h3><div class="pane-text tool-error">摘要失败：${esc(item?.summaryError || info.summaryError || '未知错误')}</div></section>`;
+        return '';
+      })();
+      const tabs = detail ? `<div class="work-detail-tabs">
+        <button class="subbtn${detail.mode === 'result' ? ' primary' : ''}" type="button" data-work-action="result">结果 (work_get result)</button>
+        <button class="subbtn${detail.mode === 'process' ? ' primary' : ''}" type="button" data-work-action="process">过程 (work_get process)</button>
+        ${item && !item.archived ? '<button class="subbtn" type="button" data-work-action="archive">归档此 Block</button><button class="subbtn" type="button" data-work-action="archive-chain">归档祖先链</button>' : ''}
+        ${item && item.archived ? '<button class="subbtn primary" type="button" data-work-action="restore">恢复归档</button>' : ''}
+      </div>` : '';
+      const body = (() => {
+        if (detailLoading) return '<div class="pane-empty">读取中…</div>';
+        if (detailError) return `<div class="pane-text tool-error">${esc(detailError)}</div>`;
+        if (!detail) return '';
+        const label = detail.mode === 'process' ? '完整本地过程（分页）' : '完整结果';
+        const pageInfo = `第 ${detail.cursor}–${detail.cursor + detail.content.length} / ${detail.totalChars} 字符`;
+        return `<section class="work-section">
+          <h3 class="work-section-title">${esc(label)} <span class="work-page-info">${esc(pageInfo)}</span></h3>
+          <pre class="pane-code work-code">${esc(detail.content || '（空）')}</pre>
+          ${detail.nextCursor != null ? `<button class="subbtn" type="button" data-work-action="more">加载下一页（cursor=${detail.nextCursor}）</button>` : ''}
+        </section>`;
+      })();
+      return `<div class="pane work-detail">
+        <h2 class="work-detail-title">${esc(item?.title || info.title || blockId)}</h2>
+        <div class="work-detail-meta">${esc(metaParts)} · ${esc(fmtTime(info.updatedAt || info.createdAt))}</div>
+        <div class="work-detail-id">blockId: <code>${esc(blockId)}</code>${info.branch ? ` · 分支 ${esc(info.branch)}` : ''}${info.archived ? ' · 已归档' : ''}</div>
+        ${summaryBlock}
+        ${tabs}
+        ${body}
+      </div>`;
     }
 
-    function render(resetScroll = false) {
-      if (!entries.some(item => item.id === activeId)) activeId = entries[0]?.id || '';
+    function render() {
+      if (activeId && !listItems().some(item => item.blockId === activeId)) activeId = '';
+      if (!activeId && listItems().length) activeId = listItems()[0].blockId;
       renderRail();
-      const scrollTop = subcontent.scrollTop;
-      subcontent.innerHTML = contentHtml();
-      subcontent.scrollTop = resetScroll ? 0 : scrollTop;
+      contentEl.innerHTML = renderDetailHtml();
     }
 
-    async function load() {
+    async function loadDetail(blockId, mode = 'result', reset = true) {
+      if (!blockId) return;
+      if (reset) detail = null;
+      detailLoading = true;
+      detailError = '';
+      render();
       try {
-        const res = await api.getLongMemory(projectId);
-        entries = Array.isArray(res.entries) ? res.entries : [];
-        document.title = '长期记忆';
-        render(true);
-      } catch (_) {
-        renderEmpty('—');
+        const res = await api.getWork(blockId, mode, 0);
+        if (activeId !== blockId) return;
+        detail = {
+          info: res,
+          mode: res.mode,
+          content: res.content || '',
+          cursor: Number(res.cursor) || 0,
+          nextCursor: res.nextCursor,
+          totalChars: Number(res.totalChars) || 0,
+        };
+      } catch (error) {
+        if (activeId === blockId) detailError = String(error?.message || error || '读取失败');
+      } finally {
+        if (activeId === blockId) {
+          detailLoading = false;
+          render();
+        }
       }
     }
 
-    api.subscribeEvents(event => {
-      if (event.type === 'long-memory' && event.projectId === projectId) {
-        entries = Array.isArray(event.entries) ? event.entries : [];
-        render(false);
+    async function loadMore() {
+      if (!detail || detail.nextCursor == null || detailLoading) return;
+      const blockId = activeId;
+      const info = detail.info || {};
+      detailLoading = true;
+      render();
+      try {
+        const res = await api.getWork(blockId, detail.mode, detail.nextCursor);
+        if (activeId !== blockId || !detail) return;
+        detail.content += res.content || '';
+        detail.cursor = Number(res.cursor) || detail.cursor;
+        detail.nextCursor = res.nextCursor;
+        detail.totalChars = Number(res.totalChars) || detail.totalChars;
+        detail.info = { ...info, ...res };
+      } catch (error) {
+        detailError = String(error?.message || error || '读取失败');
+      } finally {
+        detailLoading = false;
+        render();
+      }
+    }
+
+    function selectItem(blockId) {
+      if (!blockId || blockId === activeId) return;
+      activeId = blockId;
+      detail = null;
+      detailError = '';
+      render();
+      loadDetail(blockId, 'result');
+    }
+
+    async function loadList(keepDetail = true) {
+      try {
+        const res = await api.getWorkIndex(projectId, true);
+        items = Array.isArray(res.items) ? res.items : [];
+        if (searchResults.length) {
+          const byId = new Map(items.map(item => [item.blockId, item]));
+          searchResults = searchResults.map(item => byId.get(item.blockId) || item);
+        }
+        document.title = '工作检索与记忆';
+        if (!keepDetail) { detail = null; detailError = ''; }
+        if (!activeId && listItems().length) activeId = listItems()[0].blockId;
+        render();
+        if (activeId && !detail && !detailLoading) loadDetail(activeId, 'result');
+      } catch (_) {
+        if (!items.length) renderEmpty('—');
+      }
+    }
+
+    contentEl.addEventListener('click', async ev => {
+      const btn = ev.target.closest?.('[data-work-action]');
+      if (!btn) return;
+      const action = btn.dataset.workAction;
+      if (action === 'result' || action === 'process') {
+        if (activeId) loadDetail(activeId, action);
+        return;
+      }
+      if (action === 'more') { loadMore(); return; }
+      if (!activeId) return;
+      btn.disabled = true;
+      try {
+        if (action === 'archive' || action === 'archive-chain') {
+          const arcScope = action === 'archive-chain' ? 'chain' : 'block';
+          await api.archiveBlock(activeId, { scope: arcScope });
+          setNotice(arcScope === 'chain' ? '已归档该 Block 及其任务祖先链（画布隐藏，索引保留）' : '已归档该 Block（画布隐藏，索引保留）');
+          await loadList(true);
+        } else if (action === 'restore') {
+          await api.restoreBlock(activeId, {});
+          setNotice('已恢复归档，Block 重新显示在画布上');
+          await loadList(true);
+        }
+      } catch (error) {
+        setNotice(`操作失败：${error?.message || error}`);
+      } finally {
+        btn.disabled = false;
       }
     });
 
-    load();
+    formEl.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const nextQuery = String(inputEl.value || '').trim();
+      scope = scopeEl.value === 'all' ? 'all' : 'project';
+      includeArchived = !!archivedEl.checked;
+      if (!nextQuery) {
+        query = '';
+        searching = false;
+        searchResults = [];
+        setNotice('');
+        detail = null;
+        activeId = items[0]?.blockId || '';
+        render();
+        if (activeId) loadDetail(activeId, 'result');
+        return;
+      }
+      query = nextQuery;
+      setNotice('work_search 检索中…');
+      try {
+        const res = await api.searchWork(projectId, { query, scope, limit: 10, includeArchived });
+        searchResults = Array.isArray(res.results) ? res.results : [];
+        searching = true;
+        activeId = searchResults[0]?.blockId || '';
+        detail = null;
+        detailError = '';
+        setNotice(`work_search("${query}", scope=${scope}, include_archived=${includeArchived}) 返回 ${searchResults.length} 个候选`);
+        render();
+        if (activeId) loadDetail(activeId, 'result');
+      } catch (error) {
+        searching = true;
+        searchResults = [];
+        activeId = '';
+        setNotice(`检索失败：${error?.message || error}`);
+        render();
+      }
+    });
+
+    document.getElementById('work-search-clear')?.addEventListener('click', () => {
+      inputEl.value = '';
+      query = '';
+      searching = false;
+      searchResults = [];
+      setNotice('');
+      detail = null;
+      detailError = '';
+      activeId = items[0]?.blockId || '';
+      render();
+      if (activeId) loadDetail(activeId, 'result');
+    });
+
+    api.subscribeEvents(event => {
+      if ((event.type === 'work-index' && event.projectId === projectId) || event.type === 'blocks.deleted' || event.type === 'blocks.archived') {
+        loadList(true);
+      } else if (event.type === 'block' && event.block && event.block.id === activeId) {
+        const patch = list => list.map(item => item.blockId === event.block.id
+          ? { ...item, status: event.block.status || item.status, archived: !!event.block.archivedAt, summary: event.block.summary || item.summary, summaryStatus: event.block.summaryStatus || item.summaryStatus, summaryTokens: event.block.summaryTokens || item.summaryTokens, summaryTokensEstimated: !!event.block.summaryTokensEstimated }
+          : item);
+        items = patch(items);
+        searchResults = patch(searchResults);
+        render();
+      }
+    });
+
+    loadList(false);
   }
 
   /* ================= Agent memory window ================= */
@@ -1515,8 +1803,8 @@
   renderSkeleton();
   if (mode === 'block') initBlockWindow();
   else if (mode === 'memory') initMemoryWindow();
-  else if (mode === 'long-memory') initLongMemoryWindow();
-  if (mode === 'agent-config') {
+  else if (mode === 'work-memory') initWorkMemoryWindow();
+  else if (mode === 'agent-config') {
     document.title = 'Agent';
     if (YAH.agentConfigWindow) YAH.agentConfigWindow.init();
     else renderEmpty('?');
