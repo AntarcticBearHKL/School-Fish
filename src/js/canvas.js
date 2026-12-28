@@ -55,10 +55,9 @@
     return drillLayers[drillLayers.length - 1] || null;
   }
   const stackOpenIds = new Set();
-  // Vertical offset between sheets in a stack: each covered sheet shows
-  // almost its full card (status strip, title, body and merge rows), leaving
-  // only a small overlap so stacked nodes stay readable.
-  const STACK_REST_STEP = 136;
+  // Small gap between fully visible sheets in a stack. Cards never overlap;
+  // long chains still fold older entries into the count circle.
+  const STACK_GAP = 10;
   let view = { x: 0, y: 0, scale: 1 };
   let userMovedView = false;
   let drag = null;
@@ -920,29 +919,28 @@
       if (block.kind === 'group' && YAH.groupUi) YAH.groupUi.sync(el, block, allBlocks);
     }
 
-    // Phase 2: stack sheets are laid out as a readable paper pile (each sheet
-    // peeks out by STACK_REST_STEP). Hover only highlights a sheet; selected
-    // nodes keep their position and show their toolbar in the fixed floating
-    // bar at the bottom of the canvas.
+    // Phase 2: long chains keep only the latest two sheets visible and fold
+    // older ones into the count circle. Visible sheets are placed one under
+    // another with their full measured height + a small gap, never overlapping.
     const stackInfos = new Map();
     for (const unit of units) {
       if (unit.type !== 'stack') continue;
       const members = unit.blockIds.map(id => byId.get(id)).filter(Boolean);
-      // Long chains keep only the latest two sheets visible; every earlier
-      // sheet is represented by one count circle above them. In the folded
-      // drill-down layer all sheets are shown fanned out without collapsing.
       const collapsed = !drill && members.length > 2;
       const visibleStart = collapsed ? members.length - 2 : 0;
       const omittedCount = visibleStart;
       let reservedHeight = 0;
+      let cursorY = collapsed ? COLLAPSED_CIRCLE_TOP : 0;
       const sheets = members.map((block, index) => {
         const shell = nodeEls.get(block.id);
-        const height = shell ? (shell.offsetHeight || 130) : 130;
         const omitted = collapsed && index < visibleStart;
-        const y = collapsed
-          ? (omitted ? 0 : COLLAPSED_CIRCLE_TOP + (index - visibleStart) * STACK_REST_STEP)
-          : index * STACK_REST_STEP;
-        if (!omitted) reservedHeight = Math.max(reservedHeight, y + height);
+        if (shell && !omitted) shell.classList.remove('stack-omitted');
+        const height = shell && !omitted ? (shell.offsetHeight || 180) : 180;
+        const y = omitted ? 0 : cursorY;
+        if (!omitted) {
+          cursorY = y + height + STACK_GAP;
+          reservedHeight = Math.max(reservedHeight, y + height);
+        }
         if (shell) {
           shell.classList.toggle('stack-omitted', omitted);
           shell.style.setProperty('--stack-y', `${y}px`);
