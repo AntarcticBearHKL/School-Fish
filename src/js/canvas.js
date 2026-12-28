@@ -770,13 +770,9 @@
         <div class="node status-${esc(state)}${paused ? ' paused' : ''} role-${esc(role)}">${inner}</div>
       </div>`;
     }).join('');
-    collapsedPanelEl.innerHTML = `<div class="collapsed-chain-head"><span>折叠节点 · ${sheets.length} 个</span><button class="collapsed-chain-close" type="button" title="关闭" aria-label="关闭">×</button></div><div class="collapsed-chain-deck">${cards}</div>`;
+    collapsedPanelEl.innerHTML = `<div class="collapsed-chain-deck">${cards}</div>`;
     collapsedPanelEl.classList.add('active');
     const deckEl = collapsedPanelEl.querySelector('.collapsed-chain-deck');
-    collapsedPanelEl.querySelector('.collapsed-chain-close')?.addEventListener('click', ev => {
-      ev.stopPropagation();
-      closeCollapsedChain();
-    });
     const selectCard = id => { if (id) callbacks.onSelect?.(id, { additive: false }); };
     collapsedPanelEl.querySelectorAll('[data-collapsed-block]').forEach(cardEl => {
       const id = cardEl.dataset.collapsedBlock || '';
@@ -809,6 +805,13 @@
   collapsedPanelEl.addEventListener('pointerdown', ev => ev.stopPropagation());
   collapsedPanelEl.addEventListener('mousedown', ev => ev.stopPropagation());
   collapsedPanelEl.addEventListener('wheel', ev => ev.stopPropagation(), { passive: true });
+  // Clicking anywhere outside the deck (or the count circle) closes it.
+  document.addEventListener('pointerdown', ev => {
+    if (!collapsedPanelUnitId) return;
+    const target = ev.target;
+    if (target?.closest?.('.collapsed-chain-panel, .stack-more')) return;
+    closeCollapsedChain();
+  }, true);
 
   function render(options = {}) {
     const preserveView = options?.preserveView === true;
