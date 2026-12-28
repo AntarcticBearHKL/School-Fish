@@ -967,6 +967,11 @@
             more = document.createElement('button');
             more.type = 'button';
             more.className = 'stack-more';
+            // Stop the canvas marquee/pan handler from capturing the pointer:
+            // otherwise the real pointerup/click is retargeted to the viewport
+            // and the circle appears to do nothing when clicked.
+            more.addEventListener('pointerdown', ev => ev.stopPropagation());
+            more.addEventListener('mousedown', ev => ev.stopPropagation());
             more.addEventListener('click', ev => {
               ev.preventDefault();
               ev.stopPropagation();
@@ -1088,7 +1093,7 @@
       return;
     }
     if (ev.button !== 0) return;
-    if (ev.target.closest('.node-shell')) return;
+    if (ev.target.closest('.node-shell, .stack-more, .collapsed-chain-panel')) return;
     const rect = viewport.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     marquee = {
