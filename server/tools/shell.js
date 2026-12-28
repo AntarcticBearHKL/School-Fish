@@ -71,8 +71,8 @@ const shell = {
     type: 'object',
     properties: {
       command: { type: 'string' },
-      cwd: { type: 'string', description: '可选工作目录，相对项目目录' },
-      timeoutMs: { type: 'integer', description: '等待多久后询问是否继续（毫秒，默认 120000；0 不设超时）' },
+      cwd: { type: 'string', description: 'Optional working directory, relative to the project directory' },
+      timeoutMs: { type: 'integer', description: 'Milliseconds to wait before asking whether to continue (default 120000; 0 disables)' },
     },
     required: ['command'],
   },
@@ -165,7 +165,7 @@ const shell = {
         settled = true;
         releaseRoot();
         cleanup();
-        reject(new Error(`无法启动 Shell（${resolved.label} · ${resolved.path}）：${error.message}`));
+        reject(new Error(`Failed to start shell (${resolved.label} · ${resolved.path}): ${error.message}`));
       });
       child.on('close', (code) => {
         if (settled) { cleanup(); return; }

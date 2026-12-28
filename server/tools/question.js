@@ -4,7 +4,7 @@
 // answers through /api/blocks/:id/resolve.
 const question = {
   name: 'question',
-  description: '向用户提出问题并等待回答。可选选项；没有可用输入时用户也会在对话中回答。',
+  description: 'Ask the user one or more questions and wait for the answers. Options are optional; the user can also answer in the conversation when no option fits.',
   parameters: {
     type: 'object',
     properties: {

@@ -321,13 +321,13 @@ const KNOWLEDGE_TOOLS = [
   ),
   fn(
     'dispatch_tasks',
-    '将当前编排任务拆分为多个可并行执行的 Worker 子任务并一次性批量分派。调用后当前节点立即完成，系统创建并行任务节点和至少一个子任务；全部子任务完成后会自动创建一个结果汇总节点（顶层为编排者）接收打包的结果。每个子任务获得独立 worktree/分支与 Merge 块，并继承当前节点链上的上下文。子任务应尽量职责独立、避免同时修改同一文件。',
+    'Split the current orchestration task into parallel Worker subtasks and dispatch them in one batch. After this call the current node finishes immediately; the system creates a parallel task node with at least one subtask. When every subtask is done, a result-synthesis node (an orchestrator at the top level) is created automatically to receive the packed results. Each subtask gets its own worktree/branch and Merge blocks and inherits the context of the current node\'s chain. Subtasks should have independent responsibilities and avoid editing the same files at the same time.',
     {
-      tasks: arr('要分派的子任务列表（至少 1 项，不设上限）。每项都是自包含的任务说明；子任务同时继承父节点链上的上下文。', {
+      tasks: arr('List of subtasks to dispatch (at least 1, no upper limit). Each entry is a self-contained task description; subtasks also inherit the context of the parent node\'s chain.', {
         type: 'object',
         properties: {
-          title: str('子任务短标题（可选，用于子节点卡片标题）'),
-          input: str('子任务完整任务说明（目标、范围、涉及文件、验收标准与注意事项）'),
+          title: str('Short subtask title (optional, used as the child card title)'),
+          input: str('Complete subtask instructions (goal, scope, files involved, acceptance criteria, and caveats)'),
         },
         required: ['input'],
       }),
@@ -339,24 +339,24 @@ const KNOWLEDGE_TOOLS = [
 const WORK_MEMORY_TOOLS = [
   fn(
     'work_search',
-    '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记。拿到候选后用 work_get 选择：mode="summary" 取一句话总结，mode="result" 取整个 Block 的回复内容，mode="ask" 把整个 Block 内容和你的问题交给 LLM 总结回答。',
+    'Search previous work in this project\'s historical Blocks (work memory). Returns candidate Blocks with blockId, title, summary, summary token count, status, branch, score, and archived flag. Then use work_get to choose: mode="summary" for a one-line summary, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
     {
-      query: str('检索问题或关键词，描述你要找的历史工作'),
-      limit: num('返回候选数量（1-20，默认 5）'),
-      scope: { type: 'string', enum: ['project', 'all'], description: '检索范围：project（默认，当前项目）或 all（所有项目）' },
-      include_archived: bool('是否包含已归档 Block（默认 true）'),
+      query: str('Search query or keywords describing the historical work you are looking for'),
+      limit: num('Number of candidates to return (1-20, default 5)'),
+      scope: { type: 'string', enum: ['project', 'all'], description: 'Search scope: project (default, current project) or all (all projects)' },
+      include_archived: bool('Include archived Blocks (default true)'),
     },
     ['query']
   ),
   fn(
     'work_get',
-    '读取 work_search 找到的历史 Block。mode="summary" 直接返回该 Block 的一句话总结；mode="result" 直接返回该 Block 的完整回复内容；mode="ask" 把整个 Block 的完整内容（输入、工作过程、工具调用与结果、最终结果）和 questions 中的问题交给 LLM，按提示词总结后直接把 LLM 的回复作为工具结果返回；mode="process" 分页返回完整本地工作过程（调试用）。ask 参数 questions 可以是问题列表或一段按行分隔的问题文本。',
+    'Read a historical Block found by work_search. mode="summary" returns the Block\'s one-line summary; mode="result" returns the Block\'s complete final reply; mode="ask" sends the full Block content (input, work process, tool calls and results, final result) plus the questions to an LLM and returns its answer directly as the tool result; mode="process" pages through the complete local work process (debugging). For ask, questions may be a list of questions or newline-separated question text.',
     {
-      blockId: str('work_search 返回或已知的 Block ID'),
-      mode: { type: 'string', enum: ['summary', 'result', 'ask', 'process'], description: '读取方式：summary（默认，一句话总结）、result（完整回复内容）、ask（LLM 根据整个 Block 内容回答 questions）、process（完整本地过程，分页）' },
-      questions: arr('模式为 ask 时要问 LLM 的一连串问题（按顺序回答）', { type: 'string' }),
-      question: str('模式为 ask 时的单个问题或多行问题文本（questions 的别名）'),
-      cursor: num('分页游标（仅 process，默认 0；继续读取时传上一页的 nextCursor）'),
+      blockId: str('Block ID returned by work_search or otherwise known'),
+      mode: { type: 'string', enum: ['summary', 'result', 'ask', 'process'], description: 'Read mode: summary (default, one-line summary), result (full reply content), ask (LLM answers questions from the whole Block), process (complete local process, paginated)' },
+      questions: arr('Questions for the LLM in ask mode (answered in order)', { type: 'string' }),
+      question: str('A single question or multi-line question text for ask mode (alias of questions)'),
+      cursor: num('Pagination cursor (process only, default 0; pass nextCursor from the previous page to continue)'),
     },
     ['blockId']
   ),

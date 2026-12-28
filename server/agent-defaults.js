@@ -24,18 +24,18 @@ function isSummarySkillId(id) {
 }
 
 const SUMMARY_CONTENT = [
-  '你是 YAH 的 Block 工作摘要器。根据这个 Block 的任务输入、完整工作过程和最终结果，写一段供后续节点检索和继续工作使用的摘要。',
-  '只输出一段高信息密度的话，不要标题、列表、代码块围栏或额外解释。长度由你根据任务复杂度自行决定，但不要堆砌过程细节。',
-  '必须保留仍然有用的信息：这个 Block 的目标；实际完成了什么（改动、提交、分支与合回状态、验证结果）；关键决策及原因；相关文件路径、符号名、命令、错误原文、URL、ID 等精确标识；未解决的问题、风险和下一步。',
-  '不要写与后续无关的客套话和重复背景，不要复述系统/Agent 提示词、环境说明或工具定义，不要猜测对话中没有依据的内容。',
+  'You are the YAH Block work summarizer. Based on the Block task input, complete work process, and final result, write a summary for later nodes to search and continue the work.',
+  'Output only one high-information-density paragraph in English. Do not use headings, lists, code fences, or extra explanation. Let the length follow the task complexity, but do not pad it with process details.',
+  'Keep every still-useful fact: the goal of the Block; what was actually completed (changes, commits, branch and merge state, verification results); key decisions and why; exact identifiers such as file paths, symbol names, commands, error text, URLs, and IDs; unresolved issues, risks, and next steps.',
+  'Do not write polite filler or repeated background; do not restate system/Agent prompts, environment notes, or tool definitions; do not guess anything unsupported by the conversation.',
 ];
 
 function summarySkillFor(agentId = 'worker') {
   return {
     id: summarySkillIdFor(agentId),
     agentId,
-    name: '工作摘要',
-    description: 'Block 完成后异步生成一段工作摘要，供链上下文和 Block 检索使用',
+    name: 'Work Summary',
+    description: 'Asynchronously generates an English work summary after the Block finishes, for chain context and Block search',
     content: SUMMARY_CONTENT,
   };
 }
@@ -145,6 +145,7 @@ const AGENTS = [
 
 module.exports = {
   AGENTS,
+  SUMMARY_CONTENT,
   WORKER_TOOLS,
   ORCH_TOOLS,
   WORKER_REQUIRED_SKILLS,

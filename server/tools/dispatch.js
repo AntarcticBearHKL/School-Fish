@@ -8,7 +8,7 @@
 function dispatchTasksTool() {
   return {
     name: 'dispatch_tasks',
-    description: '将当前任务拆分为多个可并行执行的子任务并一次性创建并行任务节点（文件夹节点）。每个子任务会成为该节点内的普通任务 Block，各自获得从当前分支 fork 的 worktree/分支并自动合入当前分支；全部完成后所有结果打包为一条文本交给后续节点继续处理。任务数量、并发与嵌套均不设上限。子任务应尽量职责独立、避免同时修改同一文件。',
+    description: 'Split the current task into parallel subtasks and create a parallel task node (folder node) in one batch. Each subtask becomes a normal task Block inside the node with its own worktree/branch forked from the current branch and merged back automatically; when all finish, every result is packed into one text for the following node to continue. The number of tasks, concurrency, and nesting are unlimited. Keep subtasks independent and avoid editing the same files at the same time.',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 300000,

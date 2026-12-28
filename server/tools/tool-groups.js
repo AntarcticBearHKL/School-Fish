@@ -9,32 +9,32 @@
   const TOOL_GROUPS = [
     {
       id: 'system',
-      label: '系统',
+      label: 'System',
       pattern: /shell|exec|command|process|terminal|system|bash/i,
     },
     {
       id: 'search',
-      label: '网络',
+      label: 'Web',
       pattern: /search|web|browse|fetch|http|url/i,
     },
     {
       id: 'view',
-      label: '交互',
+      label: 'Interaction',
       pattern: /view|code|pdf|chrome|browser|devtools|playwright/i,
     },
     {
       id: 'background',
-      label: '任务',
+      label: 'Background',
       pattern: /background/i,
     },
     {
       id: 'knowledge',
-      label: '知识',
+      label: 'Knowledge',
       pattern: /^knowledge_/i,
     },
     {
       id: 'memory',
-      label: '工作记忆',
+      label: 'Work Memory',
       pattern: /^work_/i,
     },
     {
@@ -79,7 +79,7 @@
       TOOL_GROUPS.find((group) => group.pattern.test(name)) ||
       TOOL_GROUPS.find((group) => group.pattern.test(description)) || {
         id: 'other',
-        label: '画布',
+        label: 'Canvas',
       }
     );
   }

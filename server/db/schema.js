@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 27;
+const SCHEMA_VERSION = 28;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -851,6 +851,35 @@ function ensureSchema() {
           if (String(meta.agentId || '') === 'orch') continue;
           const next = tools.filter(name => name !== 'dispatch_tasks');
           db.prepare('UPDATE blocks SET tools = ? WHERE id = ?').run(JSON.stringify(next), row.id);
+        }
+      }
+      if (version > 0 && version < 28) {
+        // v28: work summaries are generated in English; upgrade the untouched
+        // built-in summary Skill prompt for every Agent.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const { SUMMARY_CONTENT } = require('../agent-defaults');
+        const oldSummarySeed = [
+          '你是 YAH 的 Block 工作摘要器。根据这个 Block 的任务输入、完整工作过程和最终结果，写一段供后续节点检索和继续工作使用的摘要。',
+          '只输出一段高信息密度的话，不要标题、列表、代码块围栏或额外解释。长度由你根据任务复杂度自行决定，但不要堆砌过程细节。',
+          '必须保留仍然有用的信息：这个 Block 的目标；实际完成了什么（改动、提交、分支与合回状态、验证结果）；关键决策及原因；相关文件路径、符号名、命令、错误原文、URL、ID 等精确标识；未解决的问题、风险和下一步。',
+          '不要写与后续无关的客套话和重复背景，不要复述系统/Agent 提示词、环境说明或工具定义，不要猜测对话中没有依据的内容。',
+        ];
+        for (const agentId of ['worker', 'orch']) {
+          const skillId = `agent.${agentId}.work-summary`;
+          const skillRow = db.prepare('SELECT latest_version FROM skills WHERE id = ?').get(skillId);
+          if (!skillRow) continue;
+          const versionRow = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(skillId, skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (!Array.isArray(current) || JSON.stringify(current) !== JSON.stringify(oldSummarySeed)) continue;
+          db.prepare('UPDATE skill_versions SET name = ?, description = ?, content = ?, content_hash = ? WHERE skill_id = ? AND version = ?')
+            .run(
+              'Work Summary',
+              'Asynchronously generates an English work summary after the Block finishes, for chain context and Block search',
+              serializeSkillItems(SUMMARY_CONTENT),
+              hashSkillItems(SUMMARY_CONTENT),
+              skillId,
+              skillRow.latest_version
+            );
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

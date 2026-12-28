@@ -20,7 +20,7 @@ const PARALLEL_READ = new Set([
 ]);
 
 const EXTRA_PARAM_DESCRIPTIONS = {
-  background_adopt: { pid: '要接管的进程 ID' },
+  background_adopt: { pid: 'Process id to adopt' },
 };
 
 function localizeDefinition(def) {
@@ -31,7 +31,7 @@ function localizeDefinition(def) {
   const properties = fn.parameters?.properties || {};
   for (const key of Object.keys(properties)) {
     const text = EXTRA_PARAM_DESCRIPTIONS[fn.name]?.[key] || toolParamDescription(fn.name, key);
-    if (text && properties[key] && typeof properties[key] === 'object') {
+    if (text && properties[key] && typeof properties[key] === 'object' && !properties[key].description) {
       properties[key].description = text;
     }
   }
@@ -124,7 +124,7 @@ const registry = {
     const out = TOOL_GROUPS
       .map(group => ({ id: group.id, label: group.label, count: counts.get(group.id) || 0 }))
       .filter(group => group.count > 0);
-    if (counts.get('other')) out.push({ id: 'other', label: '画布', count: counts.get('other') });
+    if (counts.get('other')) out.push({ id: 'other', label: 'Canvas', count: counts.get('other') });
     return out;
   },
   getTool(name) { return handlers[String(name || '')] || null; },

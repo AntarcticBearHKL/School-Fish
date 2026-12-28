@@ -13,7 +13,7 @@ const workAsk = require('../work-ask');
 function workSearchTool() {
   return {
     name: 'work_search',
-    description: '在当前项目的历史 Block（工作记忆）中检索以前做过的工作。返回候选 Block 的 blockId、标题、摘要、摘要 token 数、状态、分支、分数和归档标记。拿到候选后用 work_get 选择：mode="summary" 取一句话总结，mode="result" 取整个 Block 的回复内容，mode="ask" 把整个 Block 内容和你的问题交给 LLM 总结回答。',
+    description: 'Search previous work in this project\'s historical Blocks (work memory). Returns candidate Blocks with blockId, title, summary, summary token count, status, branch, score, and archived flag. Then use work_get to choose: mode="summary" for a one-line summary, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
     parallelSafe: true,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -57,7 +57,7 @@ function workSearchTool() {
 function workGetTool() {
   return {
     name: 'work_get',
-    description: '读取 work_search 找到的历史 Block。mode="summary" 直接返回该 Block 的一句话总结；mode="result" 直接返回该 Block 的完整回复内容；mode="ask" 把整个 Block 的完整内容（输入、工作过程、工具调用与结果、最终结果）和 questions 中的问题交给 LLM，按提示词总结后直接把 LLM 的回复作为工具结果返回；mode="process" 分页返回完整本地工作过程（调试用）。ask 参数 questions 可以是问题列表或一段按行分隔的问题文本。',
+    description: 'Read a historical Block found by work_search. mode="summary" returns the Block\'s one-line summary; mode="result" returns the Block\'s complete final reply; mode="ask" sends the full Block content (input, work process, tool calls and results, final result) plus the questions to an LLM and returns its answer directly as the tool result; mode="process" pages through the complete local work process (debugging). For ask, questions may be a list of questions or newline-separated question text.',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 180000,
@@ -89,7 +89,7 @@ function workGetTool() {
         };
       }
       const result = workIndex.getWork(blockId, { mode, sourceBlockId });
-      if (mode === 'summary') return result.content || '（暂无摘要）';
+      if (mode === 'summary') return result.content || '(no summary yet)';
       return result.content || '';
     },
   };

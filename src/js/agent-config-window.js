@@ -145,7 +145,7 @@
       const list = tools.filter(tool => String(tool.group || 'all') === activeGroup).map(tool => {
         const props = tool.parameters?.properties || {};
         const count = Object.keys(props).length;
-        const meta = [count ? `${count} 参数` : '无参数', tool.requiresApproval ? '审批' : ''].filter(Boolean).join(' · ');
+        const meta = [count ? `${count} params` : 'no params', tool.requiresApproval ? 'approval' : ''].filter(Boolean).join(' · ');
         return `<div class="agentcfg-tool">
           <div class="agentcfg-tool-head"><b>${esc(tool.name)}</b><span>${esc(meta)}</span></div>
           <div class="agentcfg-tool-desc">${esc(tool.description || '')}</div>
@@ -154,7 +154,7 @@
       toolsHost.innerHTML = `
         <div class="agentcfg-split">
           <aside class="agentcfg-subside" data-window-drag>
-            <div class="agentcfg-subsect">工具分类</div>
+            <div class="agentcfg-subsect">Tool groups</div>
             <div class="agentcfg-tool-groups">${groupList}</div>
           </aside>
           <div class="agentcfg-submain agentcfg-tool-list">${list || '<div class="cat-empty">—</div>'}</div>
@@ -169,7 +169,7 @@
         const res = await api.getTools({ agentId });
         if (agentId !== activeAgentId) return;
         const tools = Array.isArray(res?.tools) ? res.tools : [];
-        const groups = Array.isArray(res?.groups) && res.groups.length ? res.groups : [{ id: 'all', label: '全部', count: tools.length }];
+        const groups = Array.isArray(res?.groups) && res.groups.length ? res.groups : [{ id: 'all', label: 'All', count: tools.length }];
         toolsCache = { tools, groups, activeGroup: groups[0].id };
         renderTools();
       } catch (_) {

@@ -37,13 +37,13 @@ function githubRateLimitMessage(res, authenticated, detail) {
   const limited = res.status === 429
     || (res.status === 403 && (retryAfter != null || remaining === '0' || /rate limit|secondary rate|abuse/i.test(detail)));
   if (!limited) return '';
-  const parts = [`GitHub API 限流（HTTP ${res.status}${remaining != null ? `，剩余 ${remaining}` : ''}`];
+  const parts = [`GitHub API rate limit (HTTP ${res.status}${remaining != null ? `, remaining ${remaining}` : ''}`];
   if (retryAfter) parts.push(`Retry-After ${retryAfter}s`);
-  else if (Number.isFinite(reset) && reset > 0) parts.push(`重置时间 ${new Date(reset * 1000).toLocaleString()}`);
+  else if (Number.isFinite(reset) && reset > 0) parts.push(`resets at ${new Date(reset * 1000).toLocaleString()}`);
   const hint = authenticated
-    ? '当前 Token 的额度已用尽，请稍后重试。'
-    : '未认证请求按 IP 限制（REST 60 次/小时、搜索 10 次/分钟）；请在 Setting 中配置 GitHub Token（5,000 次/小时）。';
-  return `${parts.join('，')}）。${hint}`;
+    ? 'The current token quota is exhausted; try again later.'
+    : 'Unauthenticated requests are limited per IP (REST 60/hour, search 10/minute); configure a GitHub Token in Settings (5,000/hour).';
+  return `${parts.join(', ')}). ${hint}`;
 }
 
 async function responseError(res, { github, authenticated, host }) {
@@ -61,12 +61,12 @@ async function responseError(res, { github, authenticated, host }) {
     const limited = githubRateLimitMessage(res, authenticated, detail);
     if (limited) return new Error(limited);
   }
-  return new Error(`HTTP ${res.status}${detail ? `：${detail.slice(0, 240)}` : ''}`);
+  return new Error(`HTTP ${res.status}${detail ? `: ${detail.slice(0, 240)}` : ''}`);
 }
 
 const webfetch = {
   name: 'webfetch',
-  description: '抓取一个 http/https 页面并转成文本。',
+  description: 'Fetch an http/https page and convert it to text.',
   parameters: {
     type: 'object',
     properties: { url: { type: 'string' }, format: { type: 'string', enum: ['text', 'html'] } },
@@ -210,12 +210,12 @@ async function mcpCall(endpoint, toolName, args, headers = {}, sessionId = '') {
   });
   const text = await response.text();
   const payload = parseMcpPayload(text, response.headers.get('content-type'));
-  if (!response.ok) throw new Error(`HTTP ${response.status}：${(mcpText(payload?.result) || text).slice(0, 180)}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(mcpText(payload?.result) || text).slice(0, 180)}`);
   if (payload?.error) throw new Error(payload.error.message || JSON.stringify(payload.error).slice(0, 180));
   const result = payload?.result;
   const message = mcpText(result);
-  if (result?.isError) throw new Error((message || 'MCP 搜索失败').slice(0, 180));
-  if (!result) throw new Error('搜索服务返回了无法解析的内容');
+  if (result?.isError) throw new Error((message || 'MCP search failed').slice(0, 180));
+  if (!result) throw new Error('search service returned unparseable content');
   return { result, message };
 }
 
@@ -251,9 +251,9 @@ async function tavilySearch(query, max, key) {
     body: JSON.stringify({ query, search_depth: 'basic', chunks_per_source: 3, max_results: Math.max(1, Math.min(10, max)) }),
   });
   const text = await response.text();
-  if (!response.ok) throw new Error(`HTTP ${response.status}：${text.slice(0, 180)}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${text.slice(0, 180)}`);
   let data;
-  try { data = JSON.parse(text); } catch (_) { throw new Error('返回了无法解析的内容'); }
+  try { data = JSON.parse(text); } catch (_) { throw new Error('returned unparseable content'); }
   return (Array.isArray(data?.results) ? data.results : []).map(item => ({
     title: item.title || item.url,
     url: item.url,
@@ -281,7 +281,7 @@ async function exaSearch(query, max, key) {
     : 'https://mcp.exa.ai/mcp';
   const { message } = await mcpCall(endpoint, 'web_search_exa', { query, numResults: Math.max(1, Math.min(10, max)) }, {});
   const results = parseExaResults(message, max);
-  if (!results.length) throw new Error((message || '未返回结果').replace(/\s+/g, ' ').slice(0, 180));
+  if (!results.length) throw new Error((message || 'no results returned').replace(/\s+/g, ' ').slice(0, 180));
   return results;
 }
 
@@ -291,7 +291,7 @@ async function firecrawlSearch(query, max, key) {
   let data = null;
   try { data = JSON.parse(message); } catch (_) {}
   const list = data?.data?.web || data?.web || [];
-  if (!Array.isArray(list) || !list.length) throw new Error((message || '未返回结果').replace(/\s+/g, ' ').slice(0, 180));
+  if (!Array.isArray(list) || !list.length) throw new Error((message || 'no results returned').replace(/\s+/g, ' ').slice(0, 180));
   return list.map(item => ({
     title: item.title || item.url,
     url: item.url,
@@ -307,7 +307,7 @@ async function parallelSearch(query, max, key) {
     try { data = JSON.parse(message); } catch (_) {}
   }
   const list = Array.isArray(data?.results) ? data.results : [];
-  if (!list.length) throw new Error((message || '未返回结果').replace(/\s+/g, ' ').slice(0, 180));
+  if (!list.length) throw new Error((message || 'no results returned').replace(/\s+/g, ' ').slice(0, 180));
   return list.slice(0, max).map(item => ({
     title: String(item.title || item.url || '').trim(),
     url: item.url,
@@ -366,9 +366,9 @@ async function ddgSearch(query, max) {
       const html = await res.text();
       const results = res.ok ? endpoint.parse(html, max) : [];
       if (results.length) return results.join('\n\n');
-      failures.push(`${endpoint.name} ${res.status === 202 || isDdgChallenge(html) ? `HTTP ${res.status} 异常页/验证码` : `HTTP ${res.status}`}`);
+      failures.push(`${endpoint.name} ${res.status === 202 || isDdgChallenge(html) ? `HTTP ${res.status} challenge page` : `HTTP ${res.status}`}`);
     } catch (error) {
-      failures.push(`${endpoint.name} ${error?.message || '网络错误'}`);
+      failures.push(`${endpoint.name} ${error?.message || 'network error'}`);
     }
   }
   throw new Error(failures.join('；'));
@@ -376,10 +376,13 @@ async function ddgSearch(query, max) {
 
 const webSearch = {
   name: 'web_search',
-  description: '随机选用内置免费搜索源（TinyFish、Tavily、Exa、Firecrawl、Parallel）之一搜索网页，失败时自动切换到下一个，最后可回退 DuckDuckGo；返回标题、链接和摘要。',
+  description: 'Search the public web using a randomly chosen built-in free provider (TinyFish, Tavily, Exa, Firecrawl, Parallel), failing over to the next provider and falling back to DuckDuckGo; returns titles, links, and snippets.',
   parameters: {
     type: 'object',
-    properties: { query: { type: 'string' }, max_results: { type: 'integer' } },
+    properties: {
+      query: { type: 'string', description: 'Search query, in the user\'s language if appropriate' },
+      max_results: { type: 'integer', description: 'How many results to return (1-8)' },
+    },
     required: ['query'],
   },
   parallelSafe: true,
@@ -395,11 +398,11 @@ const webSearch = {
       try {
         const results = await provider.run(query, max, providerKey(provider));
         const formatted = formatSearchResults(results, max);
-        if (!formatted) throw new Error('未返回可用结果');
+        if (!formatted) throw new Error('no usable results returned');
         lastProviderId = provider.id;
         return formatted;
       } catch (error) {
-        failures.push(`${provider.name}：${String(error?.message || error || '搜索失败').slice(0, 200)}`);
+        failures.push(`${provider.name}: ${String(error?.message || error || 'search failed').slice(0, 200)}`);
       }
     }
     try {
@@ -407,9 +410,9 @@ const webSearch = {
       lastProviderId = 'duckduckgo';
       return fallback;
     } catch (error) {
-      failures.push(`DuckDuckGo：${String(error?.message || error).slice(0, 160)}`);
+      failures.push(`DuckDuckGo: ${String(error?.message || error).slice(0, 160)}`);
     }
-    throw new Error(`所有搜索源均失败（${order.map(p => p.name).join(' → ')} → DuckDuckGo）：${failures.join('；')}`);
+    throw new Error(`All search providers failed (${order.map(p => p.name).join(' → ')} → DuckDuckGo): ${failures.join('; ')}`);
   },
 };
 

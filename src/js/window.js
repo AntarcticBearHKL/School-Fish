@@ -287,9 +287,9 @@
         ['模型耗时', formatTiming(info.modelDurationMs, info.durationMs)],
         ['首字延迟合计', formatTiming(info.firstTokenTotalMs, info.durationMs)],
         ['模型输出文字耗时', formatTiming(info.outputDurationMs, info.durationMs)],
-        ['工具调用耗时', formatTiming(info.toolDurationMs, info.durationMs)],
+        ['Tool call time', formatTiming(info.toolDurationMs, info.durationMs)],
         ['模型轮次', String(info.rounds)],
-        ['工具调用', `${info.toolCalls} 次（失败 ${info.toolFailures}）`],
+        ['Tool calls', `${info.toolCalls} 次（失败 ${info.toolFailures}）`],
         ['输入 token', `${formatNumber(info.inputTokens)}（命中 ${formatNumber(info.inputHit)} / 未命中 ${formatNumber(info.inputMiss)}）`],
         ['输出 token', `${formatNumber(info.outputTokens)}（推理 ${formatNumber(info.reasoningTokens)}）`],
         ['命中 token', formatNumber(info.cacheHitTokens)],
@@ -304,9 +304,9 @@
       if (meta.title) rows.push(['节点标题', meta.title]);
       if (meta.worktreeId) rows.push(['Worktree', `${meta.worktreeId}${meta.worktreeBranch ? ` · ${meta.worktreeBranch}` : ''}`]);
       if (target.kind === 'task') {
-        const state = target.summaryStatus === 'ready' ? '已生成' : target.summaryStatus === 'pending' ? '生成中' : target.summaryStatus === 'failed' ? '生成失败' : '—';
-        const tokenText = Number(target.summaryTokens) > 0 ? ` · ${formatNumber(target.summaryTokens)} tokens${target.summaryTokensEstimated ? '（估算）' : ''}` : '';
-        rows.push(['工作摘要', `${state}${tokenText}${target.summaryModel ? ` · ${target.summaryModel}` : ''}`]);
+        const state = target.summaryStatus === 'ready' ? 'ready' : target.summaryStatus === 'pending' ? 'generating' : target.summaryStatus === 'failed' ? 'failed' : '—';
+        const tokenText = Number(target.summaryTokens) > 0 ? ` · ${formatNumber(target.summaryTokens)} tokens${target.summaryTokensEstimated ? ' (estimated)' : ''}` : '';
+        rows.push(['Summary', `${state}${tokenText}${target.summaryModel ? ` · ${target.summaryModel}` : ''}`]);
         if (target.archivedAt) rows.push(['归档', `${formatDateTime(target.archivedAt)}${target.archiveGroupId ? ` · ${target.archiveGroupId}` : ''}`]);
       }
       return `<div class="node-info">${rows.map(([label, value]) => `<div class="node-info-row"><span class="node-info-label">${esc(label)}</span><span class="node-info-value">${esc(value)}</span></div>`).join('')}</div>`;
@@ -332,20 +332,20 @@
         const tokenNote = tokens ? ` (${formatNumber(tokens)}${block.summaryTokensEstimated ? '≈' : ''})` : '';
         let summaryHtml;
         if (summaryText) {
-          const meta = [`摘要 token：${formatNumber(tokens)}（${block.summaryTokensEstimated ? '估算' : '实际'}）`];
-          if (block.summaryModel) meta.push(`模型：${block.summaryModel}`);
-          if (block.summaryAgentId) meta.push(`Agent：${block.summaryAgentId}`);
-          if (block.summarySkillId) meta.push(`Skill：${block.summarySkillId}${block.summarySkillVersion ? ` v${block.summarySkillVersion}` : ''}`);
-          if (block.summaryGeneratedAt) meta.push(`生成时间：${formatDateTime(block.summaryGeneratedAt)}`);
+          const meta = [`Summary tokens: ${formatNumber(tokens)} (${block.summaryTokensEstimated ? 'estimated' : 'actual'})`];
+          if (block.summaryModel) meta.push(`Model: ${block.summaryModel}`);
+          if (block.summaryAgentId) meta.push(`Agent: ${block.summaryAgentId}`);
+          if (block.summarySkillId) meta.push(`Skill: ${block.summarySkillId}${block.summarySkillVersion ? ` v${block.summarySkillVersion}` : ''}`);
+          if (block.summaryGeneratedAt) meta.push(`Generated: ${formatDateTime(block.summaryGeneratedAt)}`);
           summaryHtml = `<div class="work-detail-meta">${esc(meta.join(' · '))}</div><div class="work-summary" style="margin-top:10px">${dom.rich(summaryText)}</div>`;
         } else if (summaryState === 'pending') {
-          summaryHtml = '<div class="pane-empty">工作摘要正在异步生成…</div>';
+          summaryHtml = '<div class="pane-empty">Generating summary…</div>';
         } else if (summaryState === 'failed') {
-          summaryHtml = `<div class="pane-text tool-error">摘要生成失败：${esc(block.summaryError || '未知错误')}</div><div class="pending-actions"><button class="subbtn primary" type="button" data-summary-retry>重试生成摘要</button></div>`;
+          summaryHtml = `<div class="pane-text tool-error">Summary generation failed: ${esc(block.summaryError || 'unknown error')}</div><div class="pending-actions"><button class="subbtn primary" type="button" data-summary-retry>Retry summary</button></div>`;
         } else {
-          summaryHtml = '<div class="pane-empty">暂无摘要</div>';
+          summaryHtml = '<div class="pane-empty">No summary</div>';
         }
-        out.push({ key: 'summary', label: `摘要${tokenNote}`, html: `<div class="pane-rich">${summaryHtml}</div>`, info: overviewInfo });
+        out.push({ key: 'summary', label: `Summary${tokenNote}`, html: `<div class="pane-rich">${summaryHtml}</div>`, info: overviewInfo });
       }
 
       // One prompt document = one row in the left rail: NODE first, then every
@@ -451,26 +451,26 @@
             if (paired && item.callId) renderedResults.add(item.callId);
             let resultHtml;
             if (paired) {
-              if (paired.ok === false) resultHtml = plain(paired.error || paired.output || '执行失败', 'tool-error');
+              if (paired.ok === false) resultHtml = plain(paired.error || paired.output || 'Failed', 'tool-error');
               else resultHtml = plain(paired.output || '—');
             } else if (pendingBlock && pendingBlock.pending?.toolCallId === item.callId) {
               pendingRendered = true;
               if (pendingBlock.pending.type === 'approval') {
                 const timedOut = !!pendingBlock.pending.payload?.timeout;
-                resultHtml = `<div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? '继续等待' : '允许'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? '终止工具' : '拒绝'}</button></div>`;
+                resultHtml = `<div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? 'Keep waiting' : 'Allow'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? 'Stop tool' : 'Deny'}</button></div>`;
               } else {
-                resultHtml = '<div class="pane-empty">等待回答</div>';
+                resultHtml = '<div class="pane-empty">Waiting for answer</div>';
               }
             } else {
-              const waitingText = block.status === 'running' || block.status === 'queued' ? '执行中' : '—';
+              const waitingText = block.status === 'running' || block.status === 'queued' ? 'Running' : '—';
               resultHtml = plain(waitingText);
             }
-            const html = `<section class="tool-section"><h3 class="tool-title">参数</h3>${plain(argsText)}</section><section class="tool-section"><h3 class="tool-title">结果</h3>${resultHtml}</section>`;
+            const html = `<section class="tool-section"><h3 class="tool-title">Arguments</h3>${plain(argsText)}</section><section class="tool-section"><h3 class="tool-title">Result</h3>${resultHtml}</section>`;
             out.push({ key: `${keyPrefix}call:${item.callId || pi}`, label, duration, html, pendingApproval: !!(pendingBlock && pendingBlock.pending?.toolCallId === item.callId && pendingBlock.pending.type === 'approval'), info: infoForRound(item.round, block) });
           } else if (item.kind === 'tool_result') {
             if (item.callId && renderedResults.has(item.callId)) continue;
             if (item.callId) renderedResults.add(item.callId);
-            const html = `<section class="tool-section"><h3 class="tool-title">结果</h3>${item.ok === false ? plain(item.error || item.output || '执行失败', 'tool-error') : plain(item.output || '—')}</section>`;
+            const html = `<section class="tool-section"><h3 class="tool-title">Result</h3>${item.ok === false ? plain(item.error || item.output || 'Failed', 'tool-error') : plain(item.output || '—')}</section>`;
             const callItem = item.callId ? list.find(p => p && p.kind === 'tool_call' && p.callId === item.callId) : null;
             const duration = dom.formatDuration(Number(item.durationMs) || 0);
             const label = String(item.name || 'tool');
@@ -487,9 +487,9 @@
         const isApproval = pendingBlock.pending?.type === 'approval';
         const timedOut = !!pendingBlock.pending?.payload?.timeout;
         const html = isApproval
-          ? `<section class="tool-section"><h3 class="tool-title">${timedOut ? '执行超时' : '审批'}</h3><div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? '继续等待' : '允许'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? '终止工具' : '拒绝'}</button></div></section>`
-          : '<div class="pane-empty">等待回答</div>';
-        out.push({ key: `pending:${pendingBlock.pending?.id || 'pending'}`, label: timedOut ? '超时' : (isApproval ? '审批' : '回答'), html, pendingApproval: isApproval, info: overviewInfo });
+          ? `<section class="tool-section"><h3 class="tool-title">${timedOut ? 'Timed out' : 'Approval'}</h3><div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? 'Keep waiting' : 'Allow'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? 'Stop tool' : 'Deny'}</button></div></section>`
+          : '<div class="pane-empty">Waiting for answer</div>';
+        out.push({ key: `pending:${pendingBlock.pending?.id || 'pending'}`, label: timedOut ? 'Timed out' : (isApproval ? 'Approval' : 'Answer'), html, pendingApproval: isApproval, info: overviewInfo });
       }
       if (out.length > workStartIndex) out[workStartIndex].groupTitle = '工作 loop';
 
@@ -567,7 +567,8 @@
         railSignature = signature;
         const tabsHtml = tabs.map((tab, index) => {
           const prev = tabs[index - 1];
-          const divider = index > 0 && !tab.groupTitle && (prev.key === 'node' || (prev.skill && !tab.skill) || String(tab.key).startsWith('thinking:') || tab.divider === true);
+          // Summary sits directly under NODE, above the first divider.
+          const divider = index > 0 && !tab.groupTitle && tab.key !== 'summary' && (prev.key === 'node' || prev.key === 'summary' || (prev.skill && !tab.skill) || String(tab.key).startsWith('thinking:') || tab.divider === true);
           const group = tab.groupTitle ? `<div class="subtab-group-title">${esc(tab.groupTitle)}</div>` : '';
           return `${group}${divider ? '<div class="subtab-divider" role="separator"></div>' : ''}<button class="subtab${tab.skill ? ' is-skill' : ''}" type="button" data-key="${esc(tab.key)}" title="${esc(tab.label)}"><span class="subtab-label">${esc(tab.label)}</span>${tab.duration ? `<span class="subtab-time">${esc(tab.duration)}</span>` : ''}</button>`;
         }).join('');
@@ -1660,7 +1661,7 @@
 
   /* ================= Tools window ================= */
   function initToolsWindow() {
-    const TYPE_LABEL = { string: '文本', number: '数字', integer: '整数', boolean: '布尔', object: '对象', array: '数组' };
+    const TYPE_LABEL = { string: 'string', number: 'number', integer: 'integer', boolean: 'boolean', object: 'object', array: 'array' };
     const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
     const agentId = String(params.get('agentId') || '').trim();
     const agentName = String(params.get('agentName') || agentId).trim();
@@ -1670,7 +1671,7 @@
       if (!tools.length) { renderEmpty('—'); return; }
       const groups = Array.isArray(res?.groups) && res.groups.length
         ? res.groups
-        : [{ id: 'all', label: '全部', count: tools.length }];
+        : [{ id: 'all', label: 'All', count: tools.length }];
       let activeGroup = groups[0].id;
       subcontent.innerHTML = `<div class="catalog-split">
         <aside class="cat-side" data-window-drag><div class="cat-list" id="cat-list"></div></aside>
@@ -1691,16 +1692,16 @@
           const props = tool.parameters?.properties || {};
           const required = new Set(Array.isArray(tool.parameters?.required) ? tool.parameters.required : []);
           const names = Object.keys(props);
-          const metaParts = [names.length ? `${names.length} 参数` : '无参数'];
-          if (required.size) metaParts.push(`${required.size} 必填`);
-          if (tool.requiresApproval) metaParts.push('审批');
+          const metaParts = [names.length ? `${names.length} params` : 'no params'];
+          if (required.size) metaParts.push(`${required.size} required`);
+          if (tool.requiresApproval) metaParts.push('approval');
           const meta = metaParts.join(' · ');
           const paramsHtml = names.map(key => {
             const schema = props[key] || {};
             const type = TYPE_LABEL[schema.type] || '';
             const desc = schema.description || '';
             return `<div class="cat-param">
-              <div class="cat-param-head"><span class="cat-param-name">${esc(key)}</span>${type ? `<span class="cat-param-type">${esc(type)}</span>` : ''}${required.has(key) ? '<span class="cat-param-req">必填</span>' : ''}</div>
+              <div class="cat-param-head"><span class="cat-param-name">${esc(key)}</span>${type ? `<span class="cat-param-type">${esc(type)}</span>` : ''}${required.has(key) ? '<span class="cat-param-req">required</span>' : ''}</div>
               ${desc ? `<div class="cat-param-desc">${esc(desc)}</div>` : ''}
             </div>`;
           }).join('');
