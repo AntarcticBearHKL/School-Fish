@@ -11,12 +11,16 @@
   const scrollEl = document.getElementById('chain-scroll');
   const listEl = document.getElementById('chain-list');
   const taskTitleEl = document.getElementById('chain-task-title');
-  const taskBtn = document.getElementById('chain-task-btn');
-  const chainCurrentBtn = document.getElementById('chain-current');
-  const chainCurrentNameEl = document.getElementById('chain-current-name');
-  const chainCurrentBranchEl = document.getElementById('chain-current-branch');
-  const chainDrawerEl = document.getElementById('chain-drawer');
-  const chainDrawerListEl = document.getElementById('chain-drawer-list');
+  const chainHeadBtn = document.getElementById('chain-head');
+  const chainBranchEl = document.getElementById('chain-branch');
+  const chainRunDotEl = document.getElementById('chain-run-dot');
+  const chainPopoverEl = document.getElementById('chain-popover');
+  const chainPopoverListEl = document.getElementById('chain-popover-list');
+  const reqPopoverEl = document.getElementById('req-popover');
+  const reqPopoverListEl = document.getElementById('req-popover-list');
+  const reqSearchInput = document.getElementById('req-search-input');
+  const reqFilterBtn = document.getElementById('req-filter');
+  const reqTrackEl = document.getElementById('req-track');
   const forkOriginBtn = document.getElementById('chain-fork-origin');
   const forkBoxEl = document.getElementById('chain-fork-box');
   const forkChipEl = document.getElementById('chain-fork-chip');
@@ -59,13 +63,20 @@
     onToast: () => {},
   };
 
-  const scrollPositions = new Map();
   const selectedChainByConv = new Map();
+  const selectedReqByChain = new Map();
   const expandedGroups = new Set();
   let lastConvId = '';
   let lastChainId = '';
   let selectedChainId = '';
-  let chainDrawerOpen = false;
+  let lastReqId = '';
+  let selectedReqId = '';
+  let chainPopoverOpen = false;
+  let reqPopoverOpen = false;
+  let currentChains = [];
+  let currentReqs = [];
+  let currentChainId = '';
+  let currentReqId = '';
   let lastListKey = '';
   let auxSelectedId = '';
   let floatingToolbarSig = '';
@@ -120,12 +131,6 @@
     return !parent || parent.kind === 'agent';
   }
 
-  function chainNameOf(root) {
-    const meta = root?.inputMeta || {};
-    if (String(meta.agentId || '') === 'orch') return 'ORCH';
-    return String(meta.agentName || meta.agentId || 'CHAIN');
-  }
-
   function chainBranchOf(root, blocks) {
     const meta = root?.inputMeta || {};
     const fromRoot = String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : '')).trim();
@@ -176,7 +181,6 @@
       chains.push({
         id: root.id,
         root,
-        name: chainNameOf(root),
         branch: chainBranchOf(root, entry.blocks),
         branchColor: colors.get(String(meta.worktreeId || '')) || '',
         status: chainStatusOf(entry.blocks),
@@ -191,7 +195,6 @@
       chains.push({
         id,
         root,
-        name: root ? chainNameOf(root) : 'CHAIN',
         branch: chainBranchOf(root, entry.blocks),
         branchColor: colors.get(String(meta.worktreeId || '')) || '',
         status: chainStatusOf(entry.blocks),
@@ -199,6 +202,49 @@
       });
     }
     return chains;
+  }
+
+  // Requirements are the pages inside one chain: each requirement starts at a
+  // requirement block and runs until the next requirement starts.
+  function requirementsOfChain(chain, allBlocks) {
+    const blocks = chain?.blocks || [];
+    if (!blocks.length) return [];
+    const byId = new Map((allBlocks || []).map(block => [block.id, block]));
+    const reqs = [];
+    blocks.forEach((block, index) => {
+      if (!isQuestionStart(block, byId)) return;
+      const nextIndex = blocks.findIndex((item, j) => j > index && isQuestionStart(item, byId));
+      const segment = blocks.slice(index, nextIndex > 0 ? nextIndex : blocks.length);
+      const meta = block.inputMeta || {};
+      const title = String(meta.question || '').trim()
+        || YAH.nodeCard.cleanInline(block.input || '')
+        || meta.title
+        || block.id;
+      reqs.push({ id: block.id, title, status: chainStatusOf(segment), blocks: segment });
+    });
+    if (!reqs.length) {
+      const first = blocks[0];
+      reqs.push({
+        id: first.id,
+        title: first.inputMeta?.title || YAH.nodeCard.cleanInline(first.input || '') || '当前需求',
+        status: chainStatusOf(blocks),
+        blocks: blocks.slice(),
+      });
+    }
+    return reqs;
+  }
+
+  function requirementForBlock(reqs, allBlocks, blockId) {
+    const byId = new Map((allBlocks || []).map(block => [block.id, block]));
+    let cur = byId.get(blockId) || null;
+    const seen = new Set();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const req = reqs.find(item => item.id === cur.id || item.blocks.some(block => block.id === cur.id));
+      if (req) return req;
+      cur = cur.parentBlockId ? byId.get(cur.parentBlockId) : null;
+    }
+    return null;
   }
 
   function resolveChainId(chains, chainId) {
@@ -221,16 +267,13 @@
     return null;
   }
 
-  function setHeader(conv, allBlocks, chains, currentChainId) {
+  function setHeader(conv, allBlocks, currentChain) {
     if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未选择任务';
-    const current = chains.find(chain => chain.id === currentChainId) || null;
-    if (chainCurrentBtn) chainCurrentBtn.hidden = !conv;
-    if (chainCurrentNameEl) chainCurrentNameEl.textContent = current ? current.name : '—';
-    if (chainCurrentBranchEl) {
-      chainCurrentBranchEl.textContent = current?.branch || '';
-      chainCurrentBranchEl.hidden = !current?.branch;
-      chainCurrentBranchEl.style.color = current?.branchColor || '';
+    if (chainBranchEl) {
+      chainBranchEl.textContent = currentChain ? (currentChain.branch || '—') : '—';
+      chainBranchEl.style.color = currentChain?.branchColor || '';
     }
+    if (chainRunDotEl) chainRunDotEl.hidden = !(currentChain && currentChain.status === 'running');
     if (!conv) {
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
@@ -250,33 +293,104 @@
     }
   }
 
-  function setChainDrawer(open) {
-    chainDrawerOpen = !!open;
-    if (chainDrawerEl) {
-      chainDrawerEl.classList.toggle('open', chainDrawerOpen);
-      chainDrawerEl.setAttribute('aria-hidden', chainDrawerOpen ? 'false' : 'true');
+  function closePopovers() {
+    chainPopoverOpen = false;
+    reqPopoverOpen = false;
+    if (chainPopoverEl) chainPopoverEl.hidden = true;
+    if (reqPopoverEl) reqPopoverEl.hidden = true;
+    if (reqFilterBtn) reqFilterBtn.classList.remove('on');
+    if (chainHeadBtn) {
+      chainHeadBtn.classList.remove('open');
+      chainHeadBtn.setAttribute('aria-expanded', 'false');
     }
-    if (taskBtn) taskBtn.setAttribute('aria-expanded', chainDrawerOpen ? 'true' : 'false');
-    if (chainCurrentBtn) chainCurrentBtn.setAttribute('aria-expanded', chainDrawerOpen ? 'true' : 'false');
   }
 
-  function renderChainDrawer(chains, currentChainId) {
-    if (!chainDrawerListEl) return;
+  function setChainPopover(open) {
+    const next = !!open;
+    if (next) {
+      reqPopoverOpen = false;
+      if (reqPopoverEl) reqPopoverEl.hidden = true;
+      if (reqFilterBtn) reqFilterBtn.classList.remove('on');
+    }
+    chainPopoverOpen = next;
+    if (chainPopoverEl) chainPopoverEl.hidden = !chainPopoverOpen;
+    if (chainHeadBtn) {
+      chainHeadBtn.classList.toggle('open', chainPopoverOpen);
+      chainHeadBtn.setAttribute('aria-expanded', chainPopoverOpen ? 'true' : 'false');
+    }
+  }
+
+  function setReqPopover(open) {
+    const next = !!open;
+    if (next) {
+      chainPopoverOpen = false;
+      if (chainPopoverEl) chainPopoverEl.hidden = true;
+      if (chainHeadBtn) {
+        chainHeadBtn.classList.remove('open');
+        chainHeadBtn.setAttribute('aria-expanded', 'false');
+      }
+      if (reqSearchInput) reqSearchInput.value = '';
+      renderReqPopover(currentReqs, currentReqId, '');
+    }
+    reqPopoverOpen = next;
+    if (reqPopoverEl) reqPopoverEl.hidden = !reqPopoverOpen;
+    if (reqFilterBtn) reqFilterBtn.classList.toggle('on', reqPopoverOpen);
+  }
+
+  function renderChainPopover(chains, allBlocks, chainId) {
+    if (!chainPopoverListEl) return;
     if (!chains.length) {
-      chainDrawerListEl.innerHTML = '<div class="chain-drawer-empty">暂无链</div>';
+      chainPopoverListEl.innerHTML = '<div class="chain-popover-empty">暂无链</div>';
       return;
     }
     const { esc } = YAH.dom;
-    chainDrawerListEl.innerHTML = chains.map(chain => {
-      const dot = chain.status === 'running' ? 'run' : chain.status === 'error' ? 'error' : 'done';
-      const active = chain.id === currentChainId;
-      const branch = chain.branch
-        ? `<em class="chain-drawer-branch" style="${chain.branchColor ? `color:${esc(chain.branchColor)}` : ''}">${esc(chain.branch)}</em>`
-        : '';
-      return `<button class="chain-drawer-item${active ? ' active' : ''}" type="button" data-chain-id="${esc(chain.id)}">
-        <span class="chain-drawer-item-head"><i class="chain-drawer-dot ${dot}"></i><span class="chain-drawer-name">${esc(chain.name)}</span>${branch}</span>
+    chainPopoverListEl.innerHTML = chains.map(chain => {
+      const reqCount = requirementsOfChain(chain, allBlocks).length;
+      const active = chain.id === chainId;
+      const running = chain.status === 'running';
+      const branch = chain.branch || '未命名分支';
+      const colorStyle = !running && chain.branchColor ? ` style="color:${esc(chain.branchColor)}"` : '';
+      return `<button class="chain-row${active ? ' active' : ''}${running ? ' run' : ''}" type="button" data-chain-id="${esc(chain.id)}">
+        <span class="branch-glyph" aria-hidden="true"><i></i></span>
+        <b${colorStyle}>${esc(branch)}</b>
+        <em>${reqCount} 个需求</em>
       </button>`;
     }).join('');
+  }
+
+  function renderReqRail(reqs, reqId) {
+    if (!reqTrackEl) return;
+    if (!reqs.length) {
+      reqTrackEl.innerHTML = '';
+      return;
+    }
+    const { esc } = YAH.dom;
+    reqTrackEl.innerHTML = reqs.map((req, index) => {
+      const active = req.id === reqId;
+      const latest = index === reqs.length - 1;
+      const running = req.status === 'running';
+      const label = running ? '运行中' : req.status === 'error' ? '失败' : '已完成';
+      return `<button class="tick${active ? ' active' : ''}${latest ? ' latest' : ''}${running ? ' run' : ''}" type="button" data-req-id="${esc(req.id)}" aria-label="需求 ${index + 1} / ${reqs.length}">
+        <span class="tick-tip"><small><i class="${running ? 'run' : ''}"></i>需求 ${index + 1} / ${reqs.length} · ${label}</small><b>${esc(req.title)}</b></span>
+      </button>`;
+    }).join('');
+  }
+
+  function renderReqPopover(reqs, reqId, query) {
+    if (!reqPopoverListEl) return;
+    const q = String(query || '').trim().toLowerCase();
+    const rows = reqs.map((req, index) => ({ req, index }))
+      .filter(({ req }) => !q || `${req.title} 需求 ${req.id}`.toLowerCase().includes(q));
+    if (!rows.length) {
+      reqPopoverListEl.innerHTML = '<div class="req-empty">没有匹配的需求</div>';
+      return;
+    }
+    const { esc } = YAH.dom;
+    reqPopoverListEl.innerHTML = rows.map(({ req, index }) => `<button class="req-row${req.id === reqId ? ' active' : ''}" type="button" data-req-id="${esc(req.id)}">
+      <span class="idx">${String(index + 1).padStart(2, '0')}</span>
+      <span class="txt">${esc(req.title)}</span>
+      <i class="sdot${req.status === 'running' ? ' run' : ''}"></i>
+    </button>`).join('');
   }
 
   function cardClass(block, isQ, selectedSet, flashIds) {
@@ -348,7 +462,6 @@
       const stored = resolveChainId(chains, selectedChainByConv.get(convId) || selectedChainId);
       if (stored) {
         chainId = stored;
-        // Follow a newly added root chain when the user was on the latest one.
         if (previousLastChainId && newLastChainId && newLastChainId !== previousLastChainId && stored === previousLastChainId) {
           chainId = newLastChainId;
         }
@@ -361,35 +474,76 @@
     lastChainId = newLastChainId;
 
     const currentChain = chains.find(chain => chain.id === chainId) || null;
-    const blocks = currentChain ? currentChain.blocks : [];
     const chainChanged = convChanged || chainId !== previousChainId;
-    if (convChanged) setChainDrawer(false);
-    if (chainChanged && !options.preserveGroups) expandedGroups.clear();
-    setHeader(conv, allBlocks, chains, chainId);
-    renderChainDrawer(chains, chainId);
+    const reqs = requirementsOfChain(currentChain, allBlocks);
+    const reqKey = `${convId}:${chainId}`;
+    const previousReqId = selectedReqId;
+    const previousLastReqId = lastReqId;
+    const newLastReqId = reqs[reqs.length - 1]?.id || '';
+    let reqId = '';
+    if (options.reqId && reqs.some(req => req.id === options.reqId)) {
+      reqId = options.reqId;
+    } else if (chainChanged) {
+      reqId = newLastReqId;
+    } else {
+      const storedReq = reqs.some(req => req.id === (selectedReqByChain.get(reqKey) || selectedReqId))
+        ? (selectedReqByChain.get(reqKey) || selectedReqId)
+        : '';
+      if (storedReq) {
+        reqId = storedReq;
+        if (previousLastReqId && newLastReqId && newLastReqId !== previousLastReqId && storedReq === previousLastReqId) {
+          reqId = newLastReqId;
+        }
+      } else {
+        reqId = newLastReqId;
+      }
+    }
+    selectedReqId = reqId;
+    if (convId) selectedReqByChain.set(reqKey, reqId);
+    lastReqId = newLastReqId;
+
+    const currentReq = reqs.find(req => req.id === reqId) || null;
+    const blocks = currentReq ? currentReq.blocks : [];
+    const reqChanged = chainChanged || reqId !== previousReqId;
+    if (convChanged) closePopovers();
+    if (reqChanged && !options.preserveGroups) expandedGroups.clear();
+
+    currentChains = chains;
+    currentChainId = chainId;
+    currentReqs = reqs;
+    currentReqId = reqId;
+
+    setHeader(conv, allBlocks, currentChain);
+    renderChainPopover(chains, allBlocks, chainId);
+    renderReqRail(reqs, reqId);
+    if (reqPopoverOpen) renderReqPopover(reqs, reqId, reqSearchInput?.value || '');
 
     const byId = new Map(allBlocks.map(block => [block.id, block]));
     const selectedSet = new Set(selectedIds());
-    const html = blocks.length
+    const latestReqId = reqs[reqs.length - 1]?.id || '';
+    const backLatest = currentReq && reqId !== latestReqId
+      ? `<button class="back-latest" type="button" data-back-latest>‹ 回到最新 · 需求 ${reqs.length}</button>`
+      : '';
+    const listHtml = blocks.length
       ? blocks.map(block => {
         const card = renderCard(block, allBlocks, isQuestionStart(block, byId), selectedSet);
         return block.kind === 'group' ? `${card}${renderGroupChildren(block, allBlocks, selectedSet)}` : card;
       }).join('')
       : `<div class="chain-empty">${conv ? '这个任务还没有 Block' : '从左栏选择一个任务'}</div>`;
+    const html = `${backLatest}${listHtml}`;
 
     const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
     const previousScroll = scrollEl ? scrollEl.scrollTop : 0;
-    const listKey = `${convId}|${chainId}|${html}`;
+    const listKey = `${convId}|${chainId}|${reqId}|${html}`;
 
     if (listKey !== lastListKey) {
       lastListKey = listKey;
       if (listEl) listEl.innerHTML = html;
     }
     lastConvId = convId;
-    if (chainChanged) {
+    if (reqChanged) {
       closeFork();
-      const saved = scrollPositions.get(`${convId}:${chainId}`);
-      if (scrollEl) scrollEl.scrollTop = Number.isFinite(saved) ? saved : 0;
+      if (scrollEl) scrollEl.scrollTop = 0;
     } else if (scrollEl && wasNearBottom && !options.keepScroll) {
       scrollEl.scrollTop = scrollEl.scrollHeight;
     } else if (scrollEl && options.keepScroll) {
@@ -401,17 +555,39 @@
     try { YAH.board?.render?.(); } catch (_) {}
   }
 
-  function selectChain(chainId, { keepSelection = false } = {}) {
+  function selectChain(chainId, { keepSelection = false, reqId = '' } = {}) {
     if (!chainId) return false;
     const conv = YAH.state.state.conversation;
     const convId = conv?.id || '';
     if (!convId) return false;
-    const resolved = resolveChainId(chainsOf(conv.blocks || []), chainId);
+    const chains = chainsOf(conv.blocks || []);
+    const resolved = resolveChainId(chains, chainId);
     if (!resolved) return false;
+    const chain = chains.find(item => item.id === resolved) || null;
+    const reqs = requirementsOfChain(chain, conv.blocks || []);
+    let targetReqId = reqId && reqs.some(req => req.id === reqId) ? reqId : '';
+    if (!targetReqId) {
+      const req = requirementForBlock(reqs, conv.blocks || [], chainId);
+      if (req) targetReqId = req.id;
+    }
     if (!keepSelection) YAH.state.clearSelection();
     selectedChainByConv.set(convId, resolved);
     selectedChainId = resolved;
-    render({ chainId: resolved });
+    if (targetReqId) {
+      selectedReqByChain.set(`${convId}:${resolved}`, targetReqId);
+      selectedReqId = targetReqId;
+    }
+    render({ chainId: resolved, reqId: targetReqId });
+    return true;
+  }
+
+  function selectReq(reqId) {
+    if (!reqId) return false;
+    const convId = YAH.state.state.conversation?.id || '';
+    YAH.state.clearSelection();
+    if (convId) selectedReqByChain.set(`${convId}:${selectedChainId}`, reqId);
+    selectedReqId = reqId;
+    render({ reqId });
     return true;
   }
 
@@ -624,6 +800,13 @@
 
   /* ---------------- chain events ---------------- */
   listEl.addEventListener('click', ev => {
+    if (ev.target.closest('[data-back-latest]')) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const latest = currentReqs[currentReqs.length - 1];
+      if (latest) selectReq(latest.id);
+      return;
+    }
     const card = ev.target.closest('.chain-card');
     if (!card) {
       if (ev.target === listEl || ev.target === scrollEl) callbacks.onClearSelection?.();
@@ -687,29 +870,47 @@
     const card = ev.target.closest('.chain-card');
     if (card) card.classList.remove('dragging');
   });
-  scrollEl?.addEventListener('scroll', () => {
-    if (lastConvId) scrollPositions.set(`${lastConvId}:${selectedChainId}`, scrollEl.scrollTop);
-  });
-
-  taskBtn?.addEventListener('click', ev => {
+  chainHeadBtn?.addEventListener('click', ev => {
     ev.stopPropagation();
-    setChainDrawer(!chainDrawerOpen);
+    setChainPopover(!chainPopoverOpen);
   });
-  chainCurrentBtn?.addEventListener('click', ev => {
+  reqFilterBtn?.addEventListener('click', ev => {
     ev.stopPropagation();
-    setChainDrawer(!chainDrawerOpen);
+    setReqPopover(!reqPopoverOpen);
   });
-  chainDrawerListEl?.addEventListener('click', ev => {
-    const item = ev.target.closest('[data-chain-id]');
-    if (!item) return;
+  chainPopoverListEl?.addEventListener('click', ev => {
+    const row = ev.target.closest('[data-chain-id]');
+    if (!row) return;
     ev.stopPropagation();
-    setChainDrawer(false);
-    selectChain(item.dataset.chainId);
+    setChainPopover(false);
+    selectChain(row.dataset.chainId);
+  });
+  reqPopoverListEl?.addEventListener('click', ev => {
+    const row = ev.target.closest('[data-req-id]');
+    if (!row) return;
+    ev.stopPropagation();
+    setReqPopover(false);
+    selectReq(row.dataset.reqId);
+  });
+  reqSearchInput?.addEventListener('input', () => renderReqPopover(currentReqs, currentReqId, reqSearchInput.value || ''));
+  reqTrackEl?.addEventListener('click', ev => {
+    const tick = ev.target.closest('[data-req-id]');
+    if (!tick) return;
+    ev.stopPropagation();
+    closePopovers();
+    selectReq(tick.dataset.reqId);
   });
   document.addEventListener('click', ev => {
-    if (!chainDrawerOpen) return;
-    if (ev.target.closest?.('#chain-drawer') || ev.target.closest?.('#chain-task-btn') || ev.target.closest?.('#chain-current')) return;
-    setChainDrawer(false);
+    if (!chainPopoverOpen && !reqPopoverOpen) return;
+    if (ev.target.closest?.('#chain-popover') || ev.target.closest?.('#req-popover') || ev.target.closest?.('#chain-head') || ev.target.closest?.('#req-filter')) return;
+    closePopovers();
+  });
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape') return;
+    if (chainPopoverOpen || reqPopoverOpen) {
+      ev.preventDefault();
+      closePopovers();
+    }
   });
   forkOriginBtn?.addEventListener('click', () => {
     if (!forkOrigin) return;
@@ -738,12 +939,19 @@
     const chains = chainsOf(allBlocks);
     const owner = chainForBlock(chains, allBlocks, blockId);
     if (!owner) return false;
+    const reqs = requirementsOfChain(owner, allBlocks);
+    const req = requirementForBlock(reqs, allBlocks, blockId);
+    const reqId = req?.id || '';
     const groupId = block.kind === 'task' && block.inputMeta?.threadGroupId ? String(block.inputMeta.threadGroupId) : '';
-    if (owner.id !== selectedChainId || (groupId && !expandedGroups.has(groupId))) {
+    if (owner.id !== selectedChainId || (reqId && reqId !== selectedReqId) || (groupId && !expandedGroups.has(groupId))) {
       if (groupId) expandedGroups.add(groupId);
       selectedChainByConv.set(conv.id, owner.id);
       selectedChainId = owner.id;
-      render({ chainId: owner.id, keepScroll: true, preserveGroups: true });
+      if (reqId) {
+        selectedReqByChain.set(`${conv.id}:${owner.id}`, reqId);
+        selectedReqId = reqId;
+      }
+      render({ chainId: owner.id, reqId, keepScroll: true, preserveGroups: true });
     }
     const card = listEl?.querySelector(`.chain-card[data-block-id="${CSS.escape(blockId)}"]`);
     if (!card) return false;

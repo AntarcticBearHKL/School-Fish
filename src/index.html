@@ -50,26 +50,33 @@
 
       <main class="workspace" id="canvas-wrap">
         <section class="chain-panel" id="chain-panel">
-          <header class="chain-head">
-            <div class="chain-head-top">
-              <button class="chain-task-btn" id="chain-task-btn" type="button" title="展开 / 收起链" aria-expanded="false">
-                <span id="chain-task-title">—</span>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-              </button>
+          <button class="chain-head" id="chain-head" type="button" title="点击切换链" aria-expanded="false">
+            <span class="chain-task-title" id="chain-task-title">—</span>
+            <span class="chain-sub">
+              <span class="chain-branch" id="chain-branch">—</span>
+              <i class="chain-run-dot" id="chain-run-dot" hidden></i>
+            </span>
+          </button>
+          <div class="chain-popover" id="chain-popover" hidden>
+            <div class="chain-popover-head"><span>切换链</span><em>按分支</em></div>
+            <div class="chain-popover-list" id="chain-popover-list"></div>
+          </div>
+          <div class="req-popover" id="req-popover" hidden>
+            <div class="req-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+              <input id="req-search-input" type="text" placeholder="筛选需求…" autocomplete="off" spellcheck="false" />
             </div>
-            <button class="chain-current" id="chain-current" type="button" title="切换链" aria-expanded="false" hidden>
-              <span class="chain-current-name" id="chain-current-name">—</span>
-              <span class="chain-current-branch" id="chain-current-branch" hidden></span>
-            </button>
-          </header>
-          <div class="chain-drawer" id="chain-drawer" aria-hidden="true">
-            <div class="chain-drawer-inner">
-              <div class="chain-drawer-list" id="chain-drawer-list"></div>
-            </div>
+            <div class="req-popover-list" id="req-popover-list"></div>
           </div>
           <div class="chain-scroll" id="chain-scroll">
             <button class="chain-fork-origin" id="chain-fork-origin" type="button" hidden></button>
             <div class="chain-list" id="chain-list"></div>
+          </div>
+          <div class="req-rail" id="req-rail">
+            <button class="rail-filter" id="req-filter" type="button" title="筛选需求" aria-label="筛选需求">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+            </button>
+            <div class="rail-track" id="req-track"></div>
           </div>
           <div class="chain-fork-box" id="chain-fork-box" hidden>
             <div class="chain-fork-head">
