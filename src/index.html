@@ -52,12 +52,17 @@
         <section class="chain-panel" id="chain-panel">
           <header class="chain-head">
             <div class="chain-head-top">
-              <button class="chain-task-btn" id="chain-task-btn" type="button" title="切换任务">
+              <button class="chain-task-btn" id="chain-task-btn" type="button" title="展开 / 收起链" aria-expanded="false">
                 <span id="chain-task-title">—</span>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
               </button>
             </div>
           </header>
+          <div class="chain-drawer" id="chain-drawer" aria-hidden="true">
+            <div class="chain-drawer-inner">
+              <div class="chain-drawer-list" id="chain-drawer-list"></div>
+            </div>
+          </div>
           <div class="chain-scroll" id="chain-scroll">
             <button class="chain-fork-origin" id="chain-fork-origin" type="button" hidden></button>
             <div class="chain-list" id="chain-list"></div>
@@ -109,7 +114,7 @@
                 <div class="board-items" id="board-items"></div>
               </div>
             </div>
-            <div class="board-empty" id="board-empty" hidden>从中间拖入 Block 到画布，或圈注 / 写下批注<span class="board-empty-sub">左键选中 / 拖动 · 中键拖动平移 · 滚轮缩放</span></div>
+            <div class="board-empty" id="board-empty" hidden>EMPTY</div>
             <div class="board-marquee" id="board-marquee" aria-hidden="true"></div>
             <button class="board-zoom" id="board-zoom" type="button" title="点击适应画布内容 · 双击重置 100%" aria-label="适应画布内容">100%</button>
             <div class="board-toast" id="board-toast" role="status"></div>

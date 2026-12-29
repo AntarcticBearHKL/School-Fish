@@ -118,11 +118,7 @@
     }
   }
 
-  // Full-width top status strip on every node. Status lives on the left; the
-  // node's six-char branch/worktree id sits right-aligned on the same row in
-  // the worktree edge color. The toolbar's first button is the action control.
-  function statusBar(block, allBlocks) {
-    const { esc } = YAH.dom;
+  function statusInfoOf(block) {
     const isAgent = block?.kind === 'agent';
     const isGroup = block?.kind === 'group';
     const terminated = String(block?.status || '') === 'done' && !!block?.inputMeta?.terminated;
@@ -135,18 +131,33 @@
       : isGroup && status === 'error' ? `失败 · ${Number(gm.failed) || 0} 线程`
       : isGroup && status === 'running' ? `运行中 · ${Number(gm.done) || 0}/${Number(gm.total) || 0}`
       : YAH.dom.statusLabel(block?.status, block);
-    const icon = STATUS_ICONS[status] || STATUS_ICONS.queued;
-    const branch = isGroup ? null : branchInfoOf(block);
-    const branchColor = branch ? branchColorOf(block, allBlocks) : '';
-    const branchHtml = branch
-      ? `<span class="node-branch-id" title="${esc(`分支 ${branch.branch} · worktree ${branch.worktreeId}`)}" aria-label="${esc(`分支 ${branch.branch}`)}" style="${branchColor ? `color:${esc(branchColor)}` : ''}">${esc(branch.branch)}</span>`
-      : '';
-    return `<div class="node-status status-${esc(status)}" title="${esc(label)}" role="img" aria-label="${esc(label)}">${icon}<span class="node-status-text">${esc(label)}</span>${branchHtml}</div>`;
+    return { status, label };
   }
 
-  // The node toolbar is docked at the bottom of the canvas while selected:
-  // functions (folder, detail, final report). Running status is shown only by
-  // the top status strip, not by a toolbar button.
+  function branchSpanHtml(block, allBlocks, includeGroup = false) {
+    const { esc } = YAH.dom;
+    if (!includeGroup && block?.kind === 'group') return '';
+    const branch = branchInfoOf(block);
+    if (!branch) return '';
+    const branchColor = branchColorOf(block, allBlocks);
+    return `<span class="node-branch-id" title="${esc(`分支 ${branch.branch} · worktree ${branch.worktreeId}`)}" aria-label="${esc(`分支 ${branch.branch}`)}" style="${branchColor ? `color:${esc(branchColor)}` : ''}">${esc(branch.branch)}</span>`;
+  }
+
+  // Full-width top status strip on every node. Status lives on the left; the
+  // node's six-char branch/worktree id sits right-aligned on the same row in
+  // the worktree edge color. The toolbar's first button is the action control.
+  function statusBar(block, allBlocks) {
+    const { esc } = YAH.dom;
+    const info = statusInfoOf(block);
+    const icon = STATUS_ICONS[info.status] || STATUS_ICONS.queued;
+    const branchHtml = branchSpanHtml(block, allBlocks);
+    return `<div class="node-status status-${esc(info.status)}" title="${esc(info.label)}" role="img" aria-label="${esc(info.label)}">${icon}<span class="node-status-text">${esc(info.label)}</span>${branchHtml}</div>`;
+  }
+
+  // The node toolbar is docked at the bottom of the chain panel while
+  // selected. Lifecycle controls (pause/continue + terminate) only appear
+  // while the node is unfinished, and are placed at the far right behind a
+  // vertical divider. Finished nodes only expose navigation/actions.
   function nodeToolbar(block) {
     const { esc } = YAH.dom;
     if (block?.kind === 'background') {
@@ -154,20 +165,32 @@
       return `<div class="node-toolbar"><button class="node-toolbar-btn node-toolbar-stop" type="button" data-stop-background="${esc(block.id || '')}" title="中止后台任务" aria-label="中止后台任务">${STOP_ICON}<span>中止</span></button></div>`;
     }
     const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从此 Block 分叉新任务" aria-label="从此 Block 分叉新任务">${FORK_ICON}<span>分叉</span></button>`;
+    let primary = '';
     if (block?.kind === 'group') {
       const open = !!YAH.groupUi?.isExpanded?.(block.id);
       const label = open ? '收起' : '展开';
       const tip = open ? '收起并行任务大框' : '展开并行任务大框';
       const expand = `<button class="node-toolbar-btn node-toolbar-expand" type="button" data-expand-group="${esc(block.id || '')}" title="${esc(tip)}" aria-label="${esc(tip)}">${EXPAND_ICON}<span>${esc(label)}</span></button>`;
-      return `<div class="node-toolbar">${progressButton(block)}${terminateButton()}${fork}${expand}</div>`;
+      primary = `${fork}${expand}`;
+    } else {
+      const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
+        ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="打开 worktree 文件夹" aria-label="打开 worktree 文件夹">${FOLDER_ICON}<span>文件夹</span></button>`
+        : '';
+      const report = block?.kind === 'task' && String(block?.result || '').trim()
+        ? `<button class="node-toolbar-btn node-toolbar-report" type="button" data-open-report="${esc(block.id || '')}" title="打开最终结果报告" aria-label="打开最终结果报告">${REPORT_ICON}<span>报告</span></button>`
+        : '';
+      primary = `${folder}${fork}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}`;
     }
-    const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
-      ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="打开 worktree 文件夹" aria-label="打开 worktree 文件夹">${FOLDER_ICON}<span>文件夹</span></button>`
-      : '';
-    const report = block?.kind === 'task' && String(block?.result || '').trim()
-      ? `<button class="node-toolbar-btn node-toolbar-report" type="button" data-open-report="${esc(block.id || '')}" title="打开最终结果报告" aria-label="打开最终结果报告">${REPORT_ICON}<span>报告</span></button>`
-      : '';
-    return `<div class="node-toolbar">${progressButton(block)}${terminateButton()}${folder}${fork}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}</div>`;
+    const info = statusInfoOf(block);
+    const finished = info.status === 'done' || info.status === 'terminated' || block?.kind === 'compact';
+    const control = controlOf(block);
+    const lifecycle = [];
+    if (!finished) {
+      if (control.action) lifecycle.push(progressButton(block));
+      if (info.status !== 'error' && info.status !== 'cancelled') lifecycle.push(terminateButton());
+    }
+    const sep = lifecycle.length && primary ? '<span class="node-toolbar-sep" aria-hidden="true"></span>' : '';
+    return `<div class="node-toolbar">${primary}${sep}${lifecycle.join('')}</div>`;
   }
 
   function softLimit(text, max) {
@@ -424,7 +447,7 @@
     };
   }
 
-  function groupParts(block, allBlocks) {
+  function groupBodyHtml(block, allBlocks, includeRing = true) {
     const { esc } = YAH.dom;
     const meta = block.inputMeta || {};
     const gm = meta.group || {};
@@ -433,7 +456,6 @@
     const counts = { done: 0, running: 0, queued: 0, error: 0, paused: 0 };
     let outputTokens = 0;
     let toolCalls = 0;
-    let modelMs = 0;
     for (const thread of threads) {
       const paused = thread.status !== 'done' && (thread.inputMeta?.pausedAt || thread.inputMeta?.pauseRequestedAt);
       if (thread.status === 'done') counts.done += 1;
@@ -443,7 +465,6 @@
       else counts.queued += 1;
       outputTokens += Number(thread.stats?.outputTokens) || 0;
       toolCalls += Number(thread.stats?.toolCalls) || 0;
-      modelMs += Number(thread.stats?.modelDurationMs) || 0;
     }
     const startedAt = Number(block.startedAt) || 0;
     const endAt = Number(block.endedAt) || Date.now();
@@ -454,19 +475,27 @@
     if (counts.queued) rows.push(`<span class="group-stat group-stat-queued">排队 ${counts.queued}</span>`);
     if (counts.error) rows.push(`<span class="group-stat group-stat-error">失败 ${counts.error}</span>`);
     if (counts.paused) rows.push(`<span class="group-stat group-stat-paused">暂停 ${counts.paused}</span>`);
-    return {
-      status: statusBar(block, allBlocks),
-      toolbar: '',
-      title: `<div class="node-title group-title"><span>并行任务</span><span class="group-count-badge">${total} 线程</span></div>`,
-      body: `<div class="node-body group-body">
+    return `<div class="node-body group-body">
         <div class="group-meta">${rows.join('')}</div>
         <div class="group-meta group-stats">
           <span class="node-stat" title="总耗时 ${esc(YAH.dom.formatDuration(durationMs))}">${STAT_ICONS.time}<span>${esc(YAH.dom.formatDuration(durationMs))}</span></span>
           <span class="node-stat" title="累计输出 token">${STAT_ICONS.speed}<span>${esc(formatTokens(outputTokens))} tok</span></span>
           <span class="node-stat" title="工具调用 ${toolCalls} 次"><span>工具 ${toolCalls}</span></span>
-          ${contextRing(block, allBlocks)}
+          ${includeRing ? contextRing(block, allBlocks) : ''}
         </div>
-      </div>`,
+      </div>`;
+  }
+
+  function groupParts(block, allBlocks) {
+    const meta = block.inputMeta || {};
+    const gm = meta.group || {};
+    const threads = (allBlocks || []).filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === block.id);
+    const total = threads.length || Number(gm.total) || 0;
+    return {
+      status: statusBar(block, allBlocks),
+      toolbar: '',
+      title: `<div class="node-title group-title"><span>并行任务</span><span class="group-count-badge">${total} 线程</span></div>`,
+      body: groupBodyHtml(block, allBlocks, true),
       merge: '',
       foot: '',
     };
@@ -590,6 +619,102 @@
     };
   }
 
+  /* ---------------- middle chain nodes: subtitle / title / stats / progress ---------------- */
+  function chainFootHtml(block) {
+    const { formatDuration, esc } = YAH.dom;
+    const stats = statsOf(block);
+    const durationMs = Number(block.stats?.durationMs) || 0;
+    const duration = formatDuration(durationMs);
+    const hit = stats.hitRate == null ? '—' : `${stats.hitRate}%`;
+    const firstToken = avgFirstTokenMs(block);
+    const firstTokenText = firstToken == null ? '—' : formatDuration(firstToken);
+    const speed = formatSpeed(speedOf(block));
+    return `<div class="node-foot chain-node-foot">
+      <span class="node-stat" title="耗时 ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
+      <span class="node-stat" title="命中率 ${esc(hit)}">${STAT_ICONS.hit}<span>${esc(hit)}</span></span>
+      <span class="node-stat" title="平均首字延迟 ${esc(firstTokenText)}">${STAT_ICONS.firstToken}<span>${esc(firstTokenText)}</span></span>
+      <span class="node-stat" title="平均速度 ${esc(speed)}">${STAT_ICONS.speed}<span>${esc(speed)}</span></span>
+    </div>`;
+  }
+
+  function chainProgressHtml(block) {
+    const { esc } = YAH.dom;
+    const info = statusInfoOf(block);
+    const icon = STATUS_ICONS[info.status] || STATUS_ICONS.queued;
+    return `<div class="chain-progress status-${esc(info.status)}" title="${esc(info.label)}" role="img" aria-label="${esc(info.label)}">
+      <span class="chain-progress-head">${icon}<span class="chain-progress-label">${esc(info.label)}</span></span>
+      <span class="chain-progress-track"><span class="chain-progress-fill"></span></span>
+    </div>`;
+  }
+
+  function chainEyebrowHtml(block, allBlocks, options = {}) {
+    const { esc } = YAH.dom;
+    const kind = block?.kind || 'task';
+    const isOrch = kind === 'task' && String(block?.inputMeta?.agentId || '') === 'orch';
+    const roleLabel = kind === 'group' ? 'PARALLEL'
+      : kind === 'agent' ? 'AGENT'
+      : kind === 'compact' ? 'COMPACT'
+      : isOrch ? 'ORCH' : 'WORKER';
+    const qmark = options?.question && kind === 'task' ? '<span class="chain-qmark" aria-hidden="true">Q</span>' : '';
+    const tag = `<span class="node-role-tag${isOrch ? ' orch' : ''}">${roleLabel}</span>`;
+    const branchHtml = branchSpanHtml(block, allBlocks, true);
+    const right = [];
+    if (kind === 'group') {
+      const threads = (allBlocks || []).filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === block.id);
+      const total = threads.length || Number(block.inputMeta?.group?.total) || 0;
+      right.push(`<span class="group-count-badge">${total}</span>`);
+      right.push(`<button class="node-mini-btn" type="button" data-group-toggle title="展开并行任务" aria-label="展开并行任务">${EXPAND_ICON}</button>`);
+    } else if (canRedispatch(block, allBlocks)) {
+      right.push(`<button class="node-mini-btn node-redispatch-btn" type="button" data-redispatch title="再次分派并行任务" aria-label="再次分派并行任务">${REDISPATCH_ICON}</button>`);
+    }
+    return `<div class="chain-node-eyebrow">${qmark}${tag}${branchHtml}${right.length ? `<span class="chain-node-eyebrow-right">${right.join('')}</span>` : ''}</div>`;
+  }
+
+  function chainTitleText(block, options = {}) {
+    const kind = block?.kind || 'task';
+    if (kind === 'group') return '并行任务';
+    const meta = block?.inputMeta || {};
+    const isOrch = kind === 'task' && String(meta.agentId || '') === 'orch';
+    if (kind === 'compact') {
+      const rows = Array.isArray(block.compactSkills) ? block.compactSkills : [];
+      const names = rows.map(row => String(row?.name || '').trim()).filter(Boolean);
+      return names.length ? `${names.slice(0, 2).join(' · ')}${names.length > 2 ? ` 等 ${names.length} 条` : ''}` : '压缩上下文';
+    }
+    if (options?.question && kind === 'task') {
+      return cleanInline(meta.question || meta.title || '') || cleanInline(block?.input || '') || firstLine(block?.input, 64) || (isOrch ? 'Orchestrator' : 'Worker');
+    }
+    return meta.title || cleanInline(block?.input || '').slice(0, 120) || firstLine(block?.input, 64) || (isOrch ? 'Orchestrator' : 'Worker');
+  }
+
+  function chainTitleHtml(block, options = {}) {
+    const { esc } = YAH.dom;
+    const text = chainTitleText(block, options);
+    return `<div class="node-title chain-node-title" title="${esc(text)}">${esc(text)}</div>`;
+  }
+
+  function compactBodyHtml(block) {
+    const { esc } = YAH.dom;
+    const rows = Array.isArray(block.compactSkills) ? block.compactSkills : [];
+    const preview = rows.length ? cleanInline(rows[0]?.content || '') : '暂无压缩内容';
+    return `<div class="node-body"><div class="node-sub">${esc(rows.length ? `${rows.length} 条压缩 Skill · ${preview}` : '等待 compact 写入压缩 Skill')}</div></div>`;
+  }
+
+  function chainParts(block, role, allBlocks, options = {}) {
+    if (block?.inputMeta?.virtual) return virtualParts(block);
+    if (block?.inputMeta?.optimistic) return optimisticParts();
+    const kind = block?.kind || 'task';
+    const title = `${chainEyebrowHtml(block, allBlocks, options)}${chainTitleHtml(block, options)}`;
+    const progress = chainProgressHtml(block);
+    if (kind === 'group') {
+      return { status: '', toolbar: '', title, body: groupBodyHtml(block, allBlocks, false), merge: '', foot: progress };
+    }
+    if (kind === 'compact') {
+      return { status: '', toolbar: '', title, body: compactBodyHtml(block), merge: '', foot: `${chainFootHtml(block)}${progress}` };
+    }
+    const merge = kind === 'task' ? mergeLedgerHtml(block, allBlocks) : '';
+    return { status: '', toolbar: '', title, body: '', merge, foot: `${chainFootHtml(block)}${progress}` };
+  }
+
   function virtualParts(block) {
     const { esc } = YAH.dom;
     const text = String(block?.input || '').trim();
@@ -661,5 +786,5 @@
     return `${p.status}${p.toolbar}${p.title}${p.body}${p.merge || ''}${p.foot}`;
   }
 
-  YAH.nodeCard = { markup, parts, goalParts, roleOf, toolbarHtml: nodeToolbar, backgroundCard, cleanInline, firstLine };
+  YAH.nodeCard = { markup, parts, goalParts, chainParts, roleOf, toolbarHtml: nodeToolbar, backgroundCard, cleanInline, firstLine };
 })();

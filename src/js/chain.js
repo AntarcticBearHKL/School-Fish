@@ -12,6 +12,8 @@
   const listEl = document.getElementById('chain-list');
   const taskTitleEl = document.getElementById('chain-task-title');
   const taskBtn = document.getElementById('chain-task-btn');
+  const chainDrawerEl = document.getElementById('chain-drawer');
+  const chainDrawerListEl = document.getElementById('chain-drawer-list');
   const forkOriginBtn = document.getElementById('chain-fork-origin');
   const forkBoxEl = document.getElementById('chain-fork-box');
   const forkChipEl = document.getElementById('chain-fork-chip');
@@ -59,6 +61,7 @@
   let lastConvId = '';
   let lastChainId = '';
   let selectedChainId = '';
+  let chainDrawerOpen = false;
   let lastListKey = '';
   let auxSelectedId = '';
   let floatingToolbarSig = '';
@@ -179,6 +182,38 @@
     }
   }
 
+  function setChainDrawer(open) {
+    chainDrawerOpen = !!open;
+    if (chainDrawerEl) {
+      chainDrawerEl.classList.toggle('open', chainDrawerOpen);
+      chainDrawerEl.setAttribute('aria-hidden', chainDrawerOpen ? 'false' : 'true');
+    }
+    if (taskBtn) taskBtn.setAttribute('aria-expanded', chainDrawerOpen ? 'true' : 'false');
+  }
+
+  function renderChainDrawer(chains, currentChainId) {
+    if (!chainDrawerListEl) return;
+    if (!chains.length) {
+      chainDrawerListEl.innerHTML = '<div class="chain-drawer-empty">暂无链</div>';
+      return;
+    }
+    const { esc } = YAH.dom;
+    chainDrawerListEl.innerHTML = chains.map((chain, index) => {
+      const dot = chain.virtual || chain.optimistic
+        ? 'idle'
+        : chain.status === 'running' || chain.status === 'waiting'
+          ? 'run'
+          : chain.status === 'error'
+            ? 'error'
+            : 'done';
+      const active = chain.id === currentChainId;
+      return `<button class="chain-drawer-item${active ? ' active' : ''}" type="button" data-chain-id="${esc(chain.id)}">
+        <span class="chain-drawer-item-head"><i class="chain-drawer-dot ${dot}"></i><span class="chain-drawer-index">链 ${index + 1}</span><em>O${chain.o}·W${chain.w}</em></span>
+        <span class="chain-drawer-title">${esc(chain.title)}</span>
+      </button>`;
+    }).join('');
+  }
+
   function cardClass(block, isQ, selectedSet, flashIds) {
     const paused = block.status !== 'done' && !!block.inputMeta?.pausedAt;
     const optimistic = block.inputMeta?.optimistic === true;
@@ -199,8 +234,8 @@
 
   function renderCard(block, allBlocks, isQ, selectedSet) {
     const role = block.kind === 'group' ? 'group' : block.kind === 'compact' ? 'compact' : YAH.nodeCard.roleOf(block);
-    const parts = block.kind === 'compact'
-      ? YAH.nodeCard.parts(block, 'compact', allBlocks)
+    const parts = YAH.nodeCard.chainParts
+      ? YAH.nodeCard.chainParts(block, role, allBlocks, { question: isQ })
       : YAH.nodeCard.goalParts(block, role, allBlocks, { question: isQ });
     const inner = `${parts.status || ''}${parts.title || ''}${parts.body || ''}${parts.merge || ''}${parts.foot || ''}`;
     const draggable = !(block.inputMeta?.optimistic || block.inputMeta?.virtual);
@@ -244,7 +279,9 @@
 
     const currentChain = chains.find(chain => chain.id === chainId) || null;
     const blocks = currentChain ? currentChain.blocks : [];
+    if (convChanged) setChainDrawer(false);
     setHeader(conv, allBlocks);
+    renderChainDrawer(chains, chainId);
 
     const byId = new Map(allBlocks.map(block => [block.id, block]));
     const selectedSet = new Set(selectedIds());
@@ -566,7 +603,22 @@
     if (lastConvId) scrollPositions.set(`${lastConvId}:${selectedChainId}`, scrollEl.scrollTop);
   });
 
-  taskBtn?.addEventListener('click', () => callbacks.onOpenTaskSwitcher?.());
+  taskBtn?.addEventListener('click', ev => {
+    ev.stopPropagation();
+    setChainDrawer(!chainDrawerOpen);
+  });
+  chainDrawerListEl?.addEventListener('click', ev => {
+    const item = ev.target.closest('[data-chain-id]');
+    if (!item) return;
+    ev.stopPropagation();
+    setChainDrawer(false);
+    selectChain(item.dataset.chainId);
+  });
+  document.addEventListener('click', ev => {
+    if (!chainDrawerOpen) return;
+    if (ev.target.closest?.('#chain-drawer') || ev.target.closest?.('#chain-task-btn')) return;
+    setChainDrawer(false);
+  });
   forkOriginBtn?.addEventListener('click', () => {
     if (!forkOrigin) return;
     callbacks.onSwitchTask?.(forkOrigin.conversationId, forkOrigin.blockId);
