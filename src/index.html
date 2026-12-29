@@ -58,7 +58,6 @@
             </span>
           </button>
           <div class="chain-popover" id="chain-popover" hidden>
-            <div class="chain-popover-head"><span>切换链</span><em>按分支</em></div>
             <div class="chain-popover-list" id="chain-popover-list"></div>
           </div>
           <div class="req-popover" id="req-popover" hidden>
@@ -133,14 +132,15 @@
           </div>
         </section>
 
-        <section class="space-overlay" id="space-overlay" aria-hidden="true">
+        <section class="space-overlay resident" id="space-overlay" aria-hidden="false">
           <div class="space-dock">
             <div class="space-top">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/></svg>
-              <b id="space-project">Dev</b><span class="space-slash">/</span><span id="space-mode">新需求</span>
+              <b id="space-project">Dev</b><span class="space-slash">/</span><span id="space-mode">当前链</span>
+              <span class="space-enter-hint">Enter 发送</span>
             </div>
             <div class="space-box">
-              <textarea class="space-input" id="space-input" rows="2" placeholder="输入新需求…" spellcheck="false" autocomplete="off"></textarea>
+              <textarea class="space-input" id="space-input" rows="1" placeholder="继续当前链…" spellcheck="false" autocomplete="off"></textarea>
               <div class="space-error" id="space-error"></div>
             </div>
           </div>

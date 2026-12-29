@@ -61,6 +61,7 @@
     onTaskForked: () => {},
     onNewQuestion: () => {},
     onToast: () => {},
+    onChainChanged: () => {},
   };
 
   const selectedChainByConv = new Map();
@@ -77,6 +78,8 @@
   let currentReqs = [];
   let currentChainId = '';
   let currentReqId = '';
+  let activeChain = null;
+  let lastChainNotifyKey = '';
   let lastListKey = '';
   let auxSelectedId = '';
   let floatingToolbarSig = '';
@@ -512,8 +515,14 @@
     currentChainId = chainId;
     currentReqs = reqs;
     currentReqId = reqId;
+    activeChain = currentChain;
 
     setHeader(conv, allBlocks, currentChain);
+    const chainNotifyKey = `${convId}|${chainId}|${currentChain?.branch || ''}|${currentChain?.status || ''}`;
+    if (chainNotifyKey !== lastChainNotifyKey) {
+      lastChainNotifyKey = chainNotifyKey;
+      callbacks.onChainChanged?.(currentChain);
+    }
     renderChainPopover(chains, allBlocks, chainId);
     renderReqRail(reqs, reqId);
     if (reqPopoverOpen) renderReqPopover(reqs, reqId, reqSearchInput?.value || '');
@@ -1079,5 +1088,15 @@
     openReport: openReportFor,
     openFork,
     selectChain,
+    getActiveChainRootId: () => activeChain?.id || '',
+    getActiveChainBranch: () => activeChain?.branch || '',
+    getActiveChainTailId: () => {
+      const blocks = activeChain?.blocks || [];
+      for (let i = blocks.length - 1; i >= 0; i -= 1) {
+        const block = blocks[i];
+        if (block && block.inputMeta?.optimistic !== true && block.inputMeta?.virtual !== true) return block.id;
+      }
+      return activeChain?.id || '';
+    },
   };
 })();

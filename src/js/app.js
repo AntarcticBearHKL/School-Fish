@@ -22,10 +22,6 @@
   let notificationsLoaded = false;
   let notificationsLoading = false;
   let spaceSubmitting = false;
-  let spaceProjectId = null;
-  let spaceParentId = null;
-  let spaceSavedView = null;
-  let virtualDraftId = null;
   let optimisticSeq = 0;
   let pendingItems = [];
   let pendingRefreshTimer = 0;
@@ -58,66 +54,6 @@
       if (!conv || !Array.isArray(conv.blocks)) continue;
       const index = conv.blocks.findIndex(block => block.id === id);
       if (index >= 0) conv.blocks.splice(index, 1);
-    }
-  }
-
-  // Local-only preview of the orch node being composed in the Space dock.
-  // It is never persisted; the real Agent root, node and worktree are created
-  // only when the requirement is actually published.
-  function createVirtualDraft(parentBlockId, text = '') {
-    if (!S.conversation) return null;
-    if (virtualDraftId) removeVirtualDraft();
-    optimisticSeq += 1;
-    const id = `virtual_${Date.now().toString(36)}_${optimisticSeq}`;
-    const conv = S.conversation;
-    const seq = Math.max(
-      0,
-      ...(conv.blocks || []).map(block => Number(block.seq) || 0),
-    ) + 1;
-    const block = {
-      id,
-      conversationId: conv.id,
-      parentBlockId: parentBlockId || null,
-      kind: 'task',
-      seq,
-      input: String(text || ''),
-      result: '',
-      status: 'queued',
-      skills: [],
-      tools: [],
-      sender: { kind: 'user', name: '用户' },
-      inputMeta: {
-        agentId: 'orch',
-        agentName: 'Orchestrator',
-        virtual: true,
-        requirement: true,
-        question: String(text || ''),
-        title: YAH.nodeCard.firstLine(text, 32) || 'Orchestrator',
-      },
-    };
-    virtualDraftId = id;
-    YAH.state.upsertBlock(block);
-    return block;
-  }
-
-  function updateVirtualDraft(text) {
-    if (!virtualDraftId) return;
-    const block = YAH.state.blockById(virtualDraftId);
-    if (!block) return;
-    block.input = String(text || '');
-    block.inputMeta = { ...(block.inputMeta || {}), question: String(text || ''), title: YAH.nodeCard.firstLine(text, 32) || 'Orchestrator' };
-    YAH.canvas.render();
-  }
-
-  function removeVirtualDraft() {
-    const id = virtualDraftId;
-    virtualDraftId = null;
-    if (!id) return;
-    removeOptimisticBlock(id);
-    const state = YAH.state.state;
-    const selected = Array.isArray(state.selectedBlockIds) ? state.selectedBlockIds.filter(item => item !== id) : [];
-    if (state.selectedBlockId === id || selected.length !== (state.selectedBlockIds || []).length) {
-      YAH.state.setSelection(selected, selected[selected.length - 1] || null);
     }
   }
 
@@ -249,7 +185,6 @@
 
   async function goToPendingItem(targetItem = null) {
     if (!pendingItems.length) { refreshPending(); return; }
-    if (spaceOverlay.classList.contains('open')) closeSpace();
     const target = targetItem || pendingItems[0];
     if (!target) return;
     closeNotificationCenter();
@@ -329,7 +264,6 @@
   /* ---------- conversation selection ---------- */
   async function selectConversation(conversationId) {
     if (!conversationId) return;
-    if (spaceOverlay.classList.contains('open')) closeSpace();
     try {
       const res = await api.getConversation(conversationId);
       const conv = res.conversation;
@@ -532,7 +466,6 @@
   async function createTask(projectId, agentId = '', agentName = '') {
     const pid = projectId || currentProjectId();
     if (!pid) { toast('请先创建或选择一个项目'); return; }
-    if (spaceOverlay.classList.contains('open')) closeSpace();
     try {
       const res = await api.createTask(pid, agentId ? { agentId } : {});
       S.projects = res.projects || S.projects;
@@ -560,7 +493,6 @@
       await createTask(currentProjectId(), agentId, agentName);
       return;
     }
-    if (spaceOverlay.classList.contains('open')) closeSpace();
     try {
       const res = await api.createAgentNode(conv.id, { agentId });
       S.projects = res.projects || S.projects;
@@ -586,64 +518,30 @@
     return (S.conversation?.blocks || []).find(block => block.kind === 'agent') || null;
   }
 
-  function taskChainTail() {
-    const blocks = (S.conversation?.blocks || []).filter(block => block
-      && block.kind !== 'agent'
-      && block.kind !== 'background'
-      && block.kind !== 'compact'
-      && !block.inputMeta?.threadGroupId
-      && block.inputMeta?.optimistic !== true
-      && block.inputMeta?.virtual !== true);
-    blocks.sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
-    return blocks[blocks.length - 1] || null;
-  }
-
-  // New questions append to the end of the current task's flat O-W-O chain;
-  // branching into an independent task is done with the Block 「分叉」 action.
-  function selectedSpaceParent() {
-    return taskChainTail() || conversationAgentBlock();
-  }
-
-  function openSpace() {
-    if (!S.conversation) { toast('请先新建或选择一个任务'); return; }
-    const projectId = S.conversation.projectId || currentProjectId();
+  function updateComposerContext(chain = null) {
+    if (!spaceProject) return;
+    const conv = S.conversation;
+    if (!conv) {
+      spaceProject.textContent = '未选择任务';
+      if (spaceMode) spaceMode.textContent = '';
+      return;
+    }
+    const projectId = conv.projectId || currentProjectId();
     const project = (S.projects || []).find(item => item.id === projectId);
-    const parent = selectedSpaceParent();
-    spaceProjectId = projectId || null;
-    spaceParentId = parent?.id || null;
-    spaceSavedView = YAH.canvas.getView();
     spaceProject.textContent = project?.name || 'Dev';
-    if (spaceMode) spaceMode.textContent = '新问题';
-    spaceInput.placeholder = '输入新问题…';
-    spaceError.textContent = '';
-    spaceOverlay.classList.add('open');
-    spaceOverlay.setAttribute('aria-hidden', 'false');
-    document.body.classList.add('space-open');
-    createVirtualDraft(parent?.id || null, spaceInput.value || '');
-    if (virtualDraftId) YAH.canvas.selectChain?.(virtualDraftId);
-    else YAH.canvas.render();
-    if (virtualDraftId) YAH.canvas.focusBlock(virtualDraftId, { scale: 1.15 });
-    else if (parent?.id) YAH.canvas.focusBlock(parent.id, { scale: 1.15 });
+    const branch = chain?.branch || YAH.canvas?.getActiveChainBranch?.() || '';
+    if (spaceMode) spaceMode.textContent = branch || '当前链';
+  }
+
+  function focusComposer() {
+    if (!S.conversation) { toast('请先新建或选择一个任务'); return; }
+    updateComposerContext();
     autoGrowSpace();
     requestAnimationFrame(() => spaceInput.focus());
   }
 
-  function closeSpace() {
-    const hadVirtual = !!virtualDraftId;
-    removeVirtualDraft();
-    spaceOverlay.classList.remove('open');
-    spaceOverlay.setAttribute('aria-hidden', 'true');
-    document.body.classList.remove('space-open');
-    spaceError.textContent = '';
-    spaceParentId = null;
-    spaceInput.value = '';
-    autoGrowSpace();
-    if (hadVirtual) YAH.canvas.render();
-    if (spaceSavedView) {
-      const saved = spaceSavedView;
-      spaceSavedView = null;
-      YAH.canvas.restoreView(saved);
-    }
+  function openSpace() {
+    focusComposer();
   }
 
   async function submitSpace() {
@@ -652,18 +550,14 @@
     if (!text) { spaceInput.focus(); return; }
     const activeConv = S.conversation;
     if (!activeConv) { spaceError.textContent = '请先新建或选择一个任务'; return; }
-    const projectId = activeConv.projectId || spaceProjectId || currentProjectId();
-    const parentId = spaceParentId;
-    const firstRequirement = !(activeConv.blocks || []).some(block => block.kind === 'task' && !block.inputMeta?.virtual);
-    const agentRoot = (activeConv.blocks || []).find(block => block.kind === 'agent') || null;
-    const optimistic = createOptimisticBlock(activeConv, parentId || agentRoot?.id || null, text);
+    const projectId = activeConv.projectId || currentProjectId();
+    const parentId = YAH.canvas?.getActiveChainTailId?.() || conversationAgentBlock()?.id || null;
+    const firstRequirement = !(activeConv.blocks || []).some(block => block.kind === 'task' && block.inputMeta?.optimistic !== true);
+    const optimistic = createOptimisticBlock(activeConv, parentId, text);
     spaceSubmitting = true;
     spaceError.textContent = '';
-    // Instant feedback: close the input dock and show a skeleton node right away,
-    // then replace it with the real block once the server responds.
     spaceInput.value = '';
     autoGrowSpace();
-    closeSpace();
     YAH.state.upsertBlock(optimistic);
     if (firstRequirement) YAH.canvas.resetView();
     if (YAH.canvas.selectChain) YAH.canvas.selectChain(optimistic.id);
@@ -696,11 +590,11 @@
       YAH.canvas.render();
       spaceInput.value = text;
       autoGrowSpace();
-      openSpace();
+      updateComposerContext();
       spaceError.textContent = error.message || '提交失败';
     } finally {
       spaceSubmitting = false;
-      if (spaceOverlay.classList.contains('open')) spaceInput.focus();
+      requestAnimationFrame(() => spaceInput.focus());
     }
   }
 
@@ -1012,6 +906,7 @@
     onTaskForked: res => handleTaskForked(res),
     onNewQuestion: () => openSpace(),
     onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
+    onChainChanged: chain => updateComposerContext(chain),
   });
   YAH.board?.configure({
     onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
@@ -1024,17 +919,11 @@
 
   spaceInput.addEventListener('input', () => {
     autoGrowSpace();
-    updateVirtualDraft(spaceInput.value);
     if (spaceError.textContent) spaceError.textContent = '';
-  });
-  spaceOverlay.addEventListener('click', ev => {
-    if (!spaceOverlay.classList.contains('open')) return;
-    if (ev.target.closest?.('.space-dock')) return;
-    closeSpace();
   });
   spaceInput.addEventListener('keydown', ev => {
     if (ev.isComposing) return;
-    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeSpace(); return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); spaceInput.blur(); return; }
     if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitSpace(); }
   });
 
@@ -1076,18 +965,17 @@
   }
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
-      if (notifyPanel?.classList.contains('open')) { ev.preventDefault(); closeNotificationCenter(); return; }
-      if (spaceOverlay.classList.contains('open')) { ev.preventDefault(); closeSpace(); }
+      if (notifyPanel?.classList.contains('open')) { ev.preventDefault(); closeNotificationCenter(); }
       return;
     }
     if (ev.code !== 'Space' || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (spaceOverlay.classList.contains('open') || overlay.classList.contains('open')) return;
+    if (overlay.classList.contains('open')) return;
     if (document.body.classList.contains('context-menu-open')) return;
     const target = ev.target;
     const tag = target && target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
     ev.preventDefault();
-    openSpace();
+    focusComposer();
   });
 
   /* ---------- boot ---------- */
