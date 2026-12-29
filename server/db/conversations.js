@@ -29,13 +29,16 @@ function getConversationRow(id) {
   return getDb().prepare('SELECT * FROM conversations WHERE id = ?').get(id);
 }
 
-function getConversation(id) {
+function getConversation(id, options = {}) {
   const row = getConversationRow(id);
   if (!row) return null;
   const db = getDb();
   const blocksRepo = require('./blocks');
   const conv = conversationFromRow(row);
-  const blocks = blocksRepo.listBlocks(id);
+  // Compact by default: terminal Blocks ship without their historical process
+  // array (live running/waiting Blocks keep it for streaming UI updates).
+  const compact = options.compact !== false;
+  const blocks = blocksRepo.listBlocks(id, { compact });
   const skillMap = {};
   for (const block of blocks) {
     for (const ref of block.skills || []) {

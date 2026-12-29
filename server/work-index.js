@@ -264,6 +264,23 @@ function workFromRow(row, extra = {}) {
   };
 }
 
+// Lightweight Block metadata for work-index views: never deserialize the
+// historical process payload of every listed Block.
+function blockIndexMeta(db, blockId) {
+  return db.prepare('SELECT summary, summary_status, summary_tokens_estimated, summary_model, summary_generated_at, summary_error, archive_group_id FROM blocks WHERE id = ?').get(String(blockId || '')) || null;
+}
+
+function workExtraFromMeta(meta) {
+  return {
+    summaryStatus: meta?.summary_status || (meta?.summary ? 'ready' : ''),
+    summaryTokensEstimated: !!meta?.summary_tokens_estimated,
+    summaryModel: meta?.summary_model || '',
+    summaryGeneratedAt: meta?.summary_generated_at || null,
+    summaryError: meta?.summary_error || null,
+    archiveGroupId: meta?.archive_group_id || null,
+  };
+}
+
 function listWork(projectId, options = {}) {
   const includeArchived = options.includeArchived !== false;
   const limit = Math.max(1, Math.min(500, Number(options.limit) || 300));
@@ -274,16 +291,9 @@ function listWork(projectId, options = {}) {
   const out = [];
   for (const row of rows) {
     if (!includeArchived && row.archived_at) continue;
-    const block = store.getBlock(row.block_id);
-    if (!block) continue;
-    out.push(workFromRow(row, {
-      summaryStatus: block.summaryStatus || (block.summary ? 'ready' : ''),
-      summaryTokensEstimated: !!block.summaryTokensEstimated,
-      summaryModel: block.summaryModel || '',
-      summaryGeneratedAt: block.summaryGeneratedAt || null,
-      summaryError: block.summaryError || null,
-      archiveGroupId: block.archiveGroupId || null,
-    }));
+    const meta = blockIndexMeta(db, row.block_id);
+    if (!meta) continue;
+    out.push(workFromRow(row, workExtraFromMeta(meta)));
   }
   return out;
 }
@@ -352,15 +362,12 @@ function search(query, options = {}) {
     }
   }
   return top.map(item => {
-    const block = store.getBlock(item.row.block_id);
+    const meta = blockIndexMeta(db, item.row.block_id);
     return workFromRow(item.row, {
+      ...workExtraFromMeta(meta),
       score: Number(item.score.toFixed(4)),
       vectorScore: Number(item.vectorScore.toFixed(4)),
       keywordScore: Number(item.keywordScore.toFixed(4)),
-      summaryStatus: block?.summaryStatus || (block?.summary ? 'ready' : ''),
-      summaryTokensEstimated: !!block?.summaryTokensEstimated,
-      summaryModel: block?.summaryModel || '',
-      archiveGroupId: block?.archiveGroupId || null,
     });
   });
 }
@@ -437,7 +444,7 @@ function assertArchivable(block) {
 }
 
 function descendantTaskIds(rootBlock) {
-  const all = store.listBlocks(rootBlock.conversationId).filter(item => item.kind === 'task');
+  const all = store.listBlocks(rootBlock.conversationId, { compact: true }).filter(item => item.kind === 'task');
   const ids = new Set([rootBlock.id]);
   let changed = true;
   while (changed) {
@@ -516,18 +523,20 @@ function restoreArchive(options = {}) {
 // payload itself stays in SQLite; tiers are a usage hint for future cleanup.
 function updateTiers() {
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM work_index').all();
+  const rows = db.prepare('SELECT block_id, archived_at, ref_count_total, last_referenced_at FROM work_index').all();
   const timestamp = now();
   const countRefs = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(weight), 0) AS w FROM work_references WHERE target_block_id = ? AND created_at >= ?');
+  const payloadBytes = db.prepare("SELECT LENGTH(CAST(process AS BLOB)) AS n FROM blocks WHERE id = ?");
+  const del = db.prepare('DELETE FROM work_index WHERE block_id = ?');
   const upd = db.prepare('UPDATE work_index SET ref_count_recent = ?, ref_count_total = MAX(ref_count_total, ?), last_referenced_at = ?, payload_bytes = ?, storage_tier = ? WHERE block_id = ?');
   for (const row of rows) {
     const recent = countRefs.get(row.block_id, timestamp - RECENT_REF_WINDOW_MS);
     const totalRefs = Number(row.ref_count_total) || 0;
-    const block = store.getBlock(row.block_id);
-    if (!block) { try { db.prepare('DELETE FROM work_index WHERE block_id = ?').run(row.block_id); } catch (_) {} continue; }
+    const block = payloadBytes.get(row.block_id);
+    if (!block) { try { del.run(row.block_id); } catch (_) {} continue; }
     const total = Math.max(totalRefs, Math.ceil(Number(recent.w) / 3));
     const tier = tierFor(row.archived_at, total, row.last_referenced_at, timestamp);
-    upd.run(Number(recent.n) || 0, total, row.last_referenced_at, payloadBytesOf(block), tier, row.block_id);
+    upd.run(Number(recent.n) || 0, total, row.last_referenced_at, Number(block.n) || 0, tier, row.block_id);
   }
 }
 

@@ -83,7 +83,7 @@ function promptDocumentsForBlock(block) {
 // node's own content function plus compact ancestor nodes in chain order.
 function systemPromptDocsForBlock(block) {
   if (!block) return [];
-  const chain = block.id ? store.getChain(block.id) : [block];
+  const chain = block.id ? store.getChain(block.id, { compact: true }) : [block];
   const docs = nodeContent(block).promptDocs.slice();
   if (block.kind !== 'agent' && block.kind !== 'compact') {
     for (const node of chain) {
@@ -123,7 +123,7 @@ function runtimeContextForBlock(block) {
   const dirsText = dirs.length ? dirs.join('；') : workspace;
   const agentBlock = block?.kind === 'agent'
     ? block
-    : (block?.id ? store.getChain(block.id).find(item => item.kind === 'agent') : null);
+    : (block?.id ? store.getChain(block.id, { compact: true }).find(item => item.kind === 'agent') : null);
   const agentMeta = agentBlock?.inputMeta || {};
   const agentName = String(agentMeta.agentName || '');
   const agentId = String(agentMeta.agentId || '');
@@ -200,7 +200,7 @@ function inputMessagesFor(block) {
 // their own parent path, never sibling branches.
 function taskAncestorsFor(block) {
   if (!block?.id) return [];
-  const chain = store.getChain(block.id);
+  const chain = store.getChain(block.id, { compact: true });
   return chain.filter(item => item.id !== block.id && item.kind === 'task');
 }
 
@@ -223,14 +223,20 @@ function nodeContextMessages(node, options = {}) {
       content: `【历史工作摘要 · ${title}】\n${summary}`,
     }];
   }
-  return localTranscriptMessages(node);
+  // Chain queries are compact; load the full process only for the few recent
+  // (or summary-less) ancestors that actually contribute their local transcript.
+  let full = node;
+  if (!Array.isArray(node.process) || !node.process.length) {
+    try { full = store.getBlock(node.id) || node; } catch (_) { full = node; }
+  }
+  return localTranscriptMessages(full);
 }
 
 // Context is built by walking the Block's chain from head to tail and
 // concatenating each node's live content function result in order.
 function chainContextMessages(block) {
   if (!block?.id) return [];
-  const chain = store.getChain(block.id).filter(item => item.id !== block.id);
+  const chain = store.getChain(block.id, { compact: true }).filter(item => item.id !== block.id);
   const taskTotal = chain.filter(item => item.kind === 'task').length;
   const messages = [];
   let taskIndex = 0;
@@ -273,8 +279,7 @@ function buildInitialWorking(block) {
 }
 
 function buildWorkContinuationWorking(block) {
-  const calls = store.listCalls(block.id);
-  const lastCall = calls.length ? calls[calls.length - 1] : null;
+  const lastCall = store.getLastCall(block.id);
   const working = lastCall?.request && Array.isArray(lastCall.request.messages)
     ? cloneMessages(lastCall.request.messages)
     : buildInitialWorking(block);
@@ -321,8 +326,7 @@ function assistantMessageFromRound(process, round) {
  */
 function buildResumeRuntime(block, pending) {
   if (!pending) throw new Error('pending state is required');
-  const calls = store.listCalls(block.id);
-  const lastCall = calls.length ? calls[calls.length - 1] : null;
+  const lastCall = store.getLastCall(block.id);
   if (!lastCall || !lastCall.request || !Array.isArray(lastCall.request.messages)) {
     throw new Error('cannot rebuild paused block: missing recorded request');
   }
@@ -354,8 +358,7 @@ function buildResumeRuntime(block, pending) {
  */
 function buildRestartRuntime(block) {
   const process = Array.isArray(block.process) ? block.process.map(item => ({ ...item })) : [];
-  const calls = store.listCalls(block.id);
-  const lastCall = calls.length ? calls[calls.length - 1] : null;
+  const lastCall = store.getLastCall(block.id);
   if (!lastCall) return { working: buildInitialWorking(block), process, rewindCallId: null };
 
   const round = Number(lastCall.seq) || 0;

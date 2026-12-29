@@ -105,7 +105,7 @@ function hasThreadAncestor(task) {
 function missingChildBranches(task, ctx, groupId) {
   const head = gitOps.revParse(ctx.path, 'HEAD');
   if (!head) return [];
-  const children = store.listBlocks(task.conversationId, { includeCompacted: true })
+  const children = store.listBlocks(task.conversationId, { includeCompacted: true, compact: true })
     .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === groupId);
   const missing = [];
   for (const child of children) {

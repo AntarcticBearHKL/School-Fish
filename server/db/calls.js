@@ -16,8 +16,11 @@ function gunzipJson(buffer) {
   }
 }
 
-function callFromRow(row) {
+function callFromRow(row, options = {}) {
   if (!row) return null;
+  // Model request/response payloads are large gzipped blobs. UI and stats only
+  // need metadata, so callers opt in to payload decompression explicitly.
+  const includePayload = options.includePayload !== false;
   return {
     id: row.id,
     blockId: row.block_id,
@@ -27,9 +30,9 @@ function callFromRow(row) {
     model: row.model,
     provider: row.provider,
     route: parseObject(row.route, {}),
-    request: row.request ? gunzipJson(row.request) : null,
+    request: includePayload && row.request ? gunzipJson(row.request) : null,
     usage: row.usage ? parseObject(row.usage, {}) : null,
-    responseMeta: row.response_meta ? parseObject(row.response_meta, {}) : null,
+    responseMeta: includePayload && row.response_meta ? parseObject(row.response_meta, {}) : null,
     inputTokens: row.input_tokens,
     cacheHitTokens: row.cache_hit_tokens,
     outputTokens: row.output_tokens,
@@ -42,8 +45,8 @@ function callFromRow(row) {
   };
 }
 
-function getCall(id) {
-  return callFromRow(getDb().prepare('SELECT * FROM calls WHERE id = ?').get(id));
+function getCall(id, options = {}) {
+  return callFromRow(getDb().prepare('SELECT * FROM calls WHERE id = ?').get(id), options);
 }
 
 // Every call row gets the next global seq of its Block at insert time. Several
@@ -57,7 +60,7 @@ function createCall(blockId, _seq, data = {}) {
     INSERT INTO calls (id, block_id, seq, phase, status, model, provider, route, request, started_at)
     VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?)
   `).run(cid, blockId, seq, String(data.phase || 'work'), str(data.model), str(data.provider), JSON.stringify(data.route || {}), data.request ? gzipJson(data.request) : null, startedAt);
-  return getCall(cid);
+  return getCall(cid, { includePayload: false });
 }
 
 function updateCall(id, patch = {}) {
@@ -78,18 +81,24 @@ function updateCall(id, patch = {}) {
   if (patch.route !== undefined) set('route', JSON.stringify(patch.route || {}));
   if (patch.model !== undefined) set('model', str(patch.model));
   if (patch.provider !== undefined) set('provider', str(patch.provider));
-  if (!fields.length) return getCall(id);
+  if (!fields.length) return getCall(id, { includePayload: false });
   values.push(id);
   getDb().prepare(`UPDATE calls SET ${fields.join(', ')} WHERE id = ?`).run(...values);
-  return getCall(id);
+  return getCall(id, { includePayload: false });
 }
 
 function listCalls(blockId, options = {}) {
   const phase = options && Object.prototype.hasOwnProperty.call(options, 'phase') ? options.phase : 'work';
-  if (phase === 'all' || phase === null) {
-    return getDb().prepare('SELECT * FROM calls WHERE block_id = ? ORDER BY seq ASC').all(blockId).map(callFromRow);
-  }
-  return getDb().prepare('SELECT * FROM calls WHERE block_id = ? AND phase = ? ORDER BY seq ASC').all(blockId, String(phase)).map(callFromRow);
+  const includePayload = options.includePayload !== false;
+  const rows = (phase === 'all' || phase === null)
+    ? getDb().prepare('SELECT * FROM calls WHERE block_id = ? ORDER BY seq ASC').all(blockId)
+    : getDb().prepare('SELECT * FROM calls WHERE block_id = ? AND phase = ? ORDER BY seq ASC').all(blockId, String(phase));
+  return rows.map(row => callFromRow(row, { includePayload }));
+}
+
+function getLastCall(blockId, phase = 'work') {
+  const row = getDb().prepare('SELECT * FROM calls WHERE block_id = ? AND phase = ? ORDER BY seq DESC LIMIT 1').get(String(blockId || ''), String(phase || 'work'));
+  return callFromRow(row, { includePayload: true });
 }
 
 function countCalls(blockId, phase = 'work') {
@@ -107,7 +116,8 @@ function recomputeBlockStats(blockId) {
   const blocks = require('./blocks');
   const block = blocks.getBlock(blockId);
   if (!block) return null;
-  const calls = listCalls(blockId);
+  // Stats only read token/duration columns; never gunzip the request blobs.
+  const calls = listCalls(blockId, { phase: 'work', includePayload: false });
   const nowMs = now();
   let inputHit = 0, inputMiss = 0, outputTokens = 0, reasoningTokens = 0;
   let modelDurationMs = 0, firstTokenMsSum = 0, firstTokenRounds = 0;
@@ -161,7 +171,7 @@ function recomputeBlockStats(blockId) {
 
 function getChainStats(blockId) {
   const blocks = require('./blocks');
-  const chain = blocks.getChain(blockId);
+  const chain = blocks.getChain(blockId, { compact: true });
   const totals = {
     blocks: chain.length, rounds: 0, inputHit: 0, inputMiss: 0, outputTokens: 0, reasoningTokens: 0,
     durationMs: 0, modelDurationMs: 0, outputDurationMs: 0, toolDurationMs: 0,
@@ -180,6 +190,6 @@ function getChainStats(blockId) {
 }
 
 module.exports = {
-  gzipJson, gunzipJson, getCall, createCall, updateCall, listCalls, countCalls, deleteCall,
+  gzipJson, gunzipJson, getCall, createCall, updateCall, listCalls, getLastCall, countCalls, deleteCall,
   recomputeBlockStats, getChainStats,
 };

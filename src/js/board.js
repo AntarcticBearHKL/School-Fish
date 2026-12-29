@@ -326,7 +326,7 @@
     const seen = new Set();
     for (const item of visible) {
       seen.add(item.id);
-      const sig = JSON.stringify([item.id, item.updatedAt, item.data, selectedItemIds.has(item.id) ? 1 : 0]);
+      const sig = JSON.stringify([item.id, item.updatedAt, item.data]);
       const existing = itemEls.get(item.id);
       if (existing && existing.isConnected && itemSigs.get(item.id) === sig) continue;
       const html = item.kind === 'report' ? renderReportCard(item) : renderNote(item);
@@ -345,6 +345,7 @@
       itemEls.delete(id);
       itemSigs.delete(id);
     }
+    applySelection();
     renderStrokes();
     if (emptyEl) emptyEl.hidden = items.length > 0;
   }

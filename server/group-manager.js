@@ -86,7 +86,7 @@ function failedTaskIdsForGroup(group) {
 }
 
 function groupChildren(group) {
-  return childIdsOf(group).map(id => store.getBlock(id)).filter(Boolean);
+  return childIdsOf(group).map(id => store.getBlock(id, { compact: true })).filter(Boolean);
 }
 
 function isPaused(block) {
@@ -116,7 +116,7 @@ function branchState(task, seen = new Set()) {
   if (!groupId || seen.has(task.id)) return 'done';
   const nextSeen = new Set(seen);
   nextSeen.add(task.id);
-  const group = store.getBlock(groupId);
+  const group = store.getBlock(groupId, { compact: true });
   if (!group || group.kind !== 'group') return 'done';
   const kids = groupChildren(group);
   if (!kids.length) return group.status === 'error' ? 'failed' : 'running';
@@ -124,7 +124,7 @@ function branchState(task, seen = new Set()) {
   if (states.some(state => state === 'failed')) return 'failed';
   if (states.some(state => state !== 'done')) return 'running';
   const gm = groupMetaOf(group);
-  let next = gm.nextBlockId ? store.getBlock(gm.nextBlockId) : null;
+  let next = gm.nextBlockId ? store.getBlock(gm.nextBlockId, { compact: true }) : null;
   if (!next) next = findExistingNext(groupId, group.conversationId);
   if (!next) return group.status === 'error' ? 'failed' : 'running';
   return branchState(next, nextSeen);
@@ -162,7 +162,7 @@ function countChildren(children) {
 }
 
 function findExistingNext(groupId, conversationId) {
-  const blocks = store.listBlocks(conversationId);
+  const blocks = store.listBlocks(conversationId, { compact: true });
   return blocks.find(block => block.kind === 'task' && String(block.inputMeta?.groupResultOf || '') === String(groupId)) || null;
 }
 
@@ -251,7 +251,7 @@ function dispatchTasks(parentBlockId, args = {}) {
     const head = gitOps.revParse(ctx.path, 'HEAD');
     if (head) {
       const missing = [];
-      const previousThreads = store.listBlocks(parent.conversationId)
+      const previousThreads = store.listBlocks(parent.conversationId, { compact: true })
         .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === previousGroupId);
       for (const child of previousThreads) {
         const cm = child.inputMeta || {};
@@ -443,7 +443,7 @@ function cleanupMergedChildWorktrees(group, children) {
   const project = convRow ? store.getProject(convRow.project_id) : null;
   if (!project) return [];
   const projects = store.listProjects();
-  const blocks = store.listBlocks(group.conversationId, { includeCompacted: true });
+  const blocks = store.listBlocks(group.conversationId, { includeCompacted: true, compact: true });
   const removed = [];
   for (const child of children) {
     if (!child || branchState(child) !== 'done') continue;
@@ -635,7 +635,7 @@ async function completeGroup(groupId) {
 function ensureOrchestratorDone(group) {
   const gm = groupMetaOf(group);
   const orchId = String(gm.orchestratorBlockId || '');
-  const orch = orchId ? store.getBlock(orchId) : null;
+  const orch = orchId ? store.getBlock(orchId, { compact: true }) : null;
   if (!orch || orch.kind !== 'task' || orch.status === 'done') return;
   const blockRunner = require('./engine/block-runner');
   const lifecycle = require('./engine/lifecycle');
@@ -666,12 +666,18 @@ function recover() {
       const fresh = store.getBlock(group.id);
       const gm = groupMetaOf(fresh);
       const next = (gm.nextBlockId ? store.getBlock(gm.nextBlockId) : null) || findExistingNext(group.id, fresh.conversationId);
-      if (next && ['done', 'error', 'cancelled'].includes(next.status)) {
-        reconcileGroupBranches(group.id, next);
-      }
+      const terminalNext = !!(next && ['done', 'error', 'cancelled'].includes(next.status));
+      // Historical finished groups were already reconciled when they ended;
+      // only repair groups that are still active or lack a terminal next node.
+      const needsRepair = fresh.status !== 'done' || !terminalNext;
+      if (needsRepair && terminalNext) reconcileGroupBranches(group.id, next);
       const after = store.getBlock(group.id);
       const children = groupChildren(after);
-      if (!isTerminatedGroup(after) && children.length && children.every(child => branchState(child) === 'done')) {
+      const needsCleanup = children.some(child => {
+        const cm = child.inputMeta || {};
+        return cm.mergedMain && cm.worktreeCleaned !== true;
+      });
+      if (needsRepair && needsCleanup && !isTerminatedGroup(after) && children.length && children.every(child => branchState(child) === 'done')) {
         cleanupMergedChildWorktrees(after, children);
       }
     } catch (error) { console.error('parallel worktree cleanup recovery failed:', error); }
@@ -721,7 +727,12 @@ function init() {
     }
     for (const groupId of groupIds) scheduleGroupSync(groupId);
   });
-  recover();
+  // Group recovery runs git reconciliation / cleanup across every historical
+  // parallel group; keep it off the startup critical path so the HTTP server
+  // (and the Electron window) becomes available immediately.
+  setImmediate(() => {
+    try { recover(); } catch (error) { console.error('parallel group recovery failed:', error?.message || error); }
+  });
 }
 
 module.exports = {

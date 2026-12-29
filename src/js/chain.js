@@ -84,7 +84,10 @@
   let activeChain = null;
   let railScrub = null;
   let lastChainNotifyKey = '';
-  let lastListKey = '';
+  let lastListScope = '';
+  let chainEntryEls = new Map();
+  let chainEntrySigs = new Map();
+  let currentTaskTitle = '未命名任务';
   let auxSelectedId = '';
   let floatingToolbarSig = '';
   let backgroundDockSig = '';
@@ -356,6 +359,7 @@
       reqPopoverOpen = false;
       if (reqPopoverEl) reqPopoverEl.hidden = true;
       if (reqFilterBtn) reqFilterBtn.classList.remove('on');
+      renderChainPopover(currentChains, allBlocksOfActive(), currentChainId, currentTaskTitle);
     }
     chainPopoverOpen = next;
     if (chainPopoverEl) chainPopoverEl.hidden = !chainPopoverOpen;
@@ -482,7 +486,7 @@
     </button>`).join('');
   }
 
-  function cardClass(block, isQ, selectedSet, flashIds) {
+  function cardClass(block, isQ, flashIds) {
     const paused = block.status !== 'done' && !!block.inputMeta?.pausedAt;
     const optimistic = block.inputMeta?.optimistic === true;
     const virtual = block.inputMeta?.virtual === true;
@@ -495,31 +499,74 @@
       optimistic ? 'optimistic' : '',
       virtual ? 'virtual' : '',
       isQ ? 'qcard' : '',
-      selectedSet.has(block.id) ? 'selected' : '',
       flashIds?.has(block.id) ? 'flash' : '',
     ].filter(Boolean).join(' ');
   }
 
-  function renderCard(block, allBlocks, isQ, selectedSet) {
+  // Selection is intentionally NOT part of the card HTML signature. The list
+  // patches only changed cards and syncs `.selected` in place, so a single
+  // click never replaces the DOM node under the pointer and double-click
+  // reliably reaches the same card.
+  function renderCard(block, allBlocks, isQ) {
     const role = block.kind === 'group' ? 'group' : block.kind === 'compact' ? 'compact' : YAH.nodeCard.roleOf(block);
     const parts = YAH.nodeCard.chainParts
       ? YAH.nodeCard.chainParts(block, role, allBlocks, { question: isQ })
       : YAH.nodeCard.goalParts(block, role, allBlocks, { question: isQ });
     const inner = `${parts.status || ''}${parts.title || ''}${parts.body || ''}${parts.merge || ''}${parts.foot || ''}`;
     const draggable = !(block.inputMeta?.optimistic || block.inputMeta?.virtual);
-    const cls = cardClass(block, isQ, selectedSet, null);
+    const cls = cardClass(block, isQ, null);
     return `<div class="${cls}" data-block-id="${YAH.dom.esc(block.id)}"${draggable ? ' draggable="true"' : ''}>${inner}</div>`;
   }
 
-  function renderGroupChildren(group, allBlocks, selectedSet) {
+  function renderGroupChildren(group, allBlocks) {
     const threads = (allBlocks || [])
       .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === group.id)
       .sort((a, b) => (Number(a.inputMeta?.threadIndex) || 0) - (Number(b.inputMeta?.threadIndex) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
     const open = expandedGroups.has(group.id);
     const inner = threads.length
-      ? threads.map(thread => renderCard(thread, allBlocks, false, selectedSet)).join('')
+      ? threads.map(thread => renderCard(thread, allBlocks, false)).join('')
       : '<div class="chain-children-empty">暂无工作节点</div>';
     return `<div class="chain-children${open ? ' open' : ''}" data-group-children="${YAH.dom.esc(group.id)}"><div class="chain-children-inner"><div class="chain-children-list">${inner}</div></div></div>`;
+  }
+
+  function applyChainSelection(selectedSet) {
+    if (!listEl) return;
+    for (const el of listEl.querySelectorAll('.chain-card[data-block-id]')) {
+      const id = el.dataset.blockId || '';
+      el.classList.toggle('selected', !!selectedSet && selectedSet.has(id));
+    }
+  }
+
+  function applyChainEntries(entries, selectedSet) {
+    if (!listEl) return;
+    const seen = new Set();
+    let index = 0;
+    for (const entry of entries) {
+      seen.add(entry.key);
+      let el = chainEntryEls.get(entry.key);
+      const sig = entry.html;
+      if (!el || !el.isConnected || chainEntrySigs.get(entry.key) !== sig) {
+        const template = document.createElement('template');
+        template.innerHTML = sig.trim();
+        const next = template.content.firstElementChild;
+        if (!next) continue;
+        if (el && el.parentNode === listEl) el.replaceWith(next);
+        el = next;
+        chainEntryEls.set(entry.key, el);
+        chainEntrySigs.set(entry.key, sig);
+      }
+      const current = listEl.children[index];
+      if (current !== el) listEl.insertBefore(el, current || null);
+      index += 1;
+    }
+    for (const [key, el] of [...chainEntryEls.entries()]) {
+      if (seen.has(key)) continue;
+      el.remove();
+      chainEntryEls.delete(key);
+      chainEntrySigs.delete(key);
+    }
+    while (listEl.children.length > index) listEl.lastElementChild.remove();
+    applyChainSelection(selectedSet);
   }
 
   function toggleGroupExpanded(groupId) {
@@ -528,6 +575,8 @@
     else expandedGroups.add(groupId);
     const wrap = listEl?.querySelector(`.chain-children[data-group-children="${CSS.escape(groupId)}"]`);
     if (wrap) wrap.classList.toggle('open', expandedGroups.has(groupId));
+    const group = allBlocksOfActive().find(block => block.id === groupId);
+    if (group) chainEntrySigs.set(`children:${groupId}`, renderGroupChildren(group, allBlocksOfActive()));
   }
 
   function render(options = {}) {
@@ -609,32 +658,37 @@
       lastChainNotifyKey = chainNotifyKey;
       callbacks.onChainChanged?.(currentChain);
     }
-    renderChainPopover(chains, allBlocks, chainId, conv ? (conv.title || conv.requirementInput || '未命名任务') : '未命名任务');
+    currentTaskTitle = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未命名任务';
+    if (chainPopoverOpen) renderChainPopover(chains, allBlocks, chainId, currentTaskTitle);
     renderReqRail(reqs, reqId);
     if (reqPopoverOpen) renderReqPopover(reqs, reqId, reqSearchInput?.value || '');
 
     const byId = new Map(allBlocks.map(block => [block.id, block]));
     const selectedSet = new Set(selectedIds());
     const latestReqId = reqs[reqs.length - 1]?.id || '';
-    const backLatest = currentReq && reqId !== latestReqId
-      ? `<button class="back-latest" type="button" data-back-latest>‹ 回到最新 · 需求 ${reqs.length}</button>`
-      : '';
-    const listHtml = blocks.length
-      ? blocks.map(block => {
-        const card = renderCard(block, allBlocks, isQuestionStart(block, byId), selectedSet);
-        return block.kind === 'group' ? `${card}${renderGroupChildren(block, allBlocks, selectedSet)}` : card;
-      }).join('')
-      : `<div class="chain-empty">${conv ? '这个任务还没有 Block' : '从左栏选择一个任务'}</div>`;
-    const html = `${backLatest}${listHtml}`;
+    const entries = [];
+    if (currentReq && reqId !== latestReqId) {
+      entries.push({ key: 'back', html: `<button class="back-latest" type="button" data-back-latest>‹ 回到最新 · 需求 ${reqs.length}</button>` });
+    }
+    if (blocks.length) {
+      for (const block of blocks) {
+        entries.push({ key: `card:${block.id}`, html: renderCard(block, allBlocks, isQuestionStart(block, byId)) });
+        if (block.kind === 'group') entries.push({ key: `children:${block.id}`, html: renderGroupChildren(block, allBlocks) });
+      }
+    } else {
+      entries.push({ key: 'empty', html: `<div class="chain-empty">${conv ? '这个任务还没有 Block' : '从左栏选择一个任务'}</div>` });
+    }
 
     const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
     const previousScroll = scrollEl ? scrollEl.scrollTop : 0;
-    const listKey = `${convId}|${chainId}|${reqId}|${html}`;
-
-    if (listKey !== lastListKey) {
-      lastListKey = listKey;
-      if (listEl) listEl.innerHTML = html;
+    const listScope = `${convId}|${chainId}|${reqId}`;
+    if (listScope !== lastListScope) {
+      lastListScope = listScope;
+      chainEntryEls.clear();
+      chainEntrySigs.clear();
+      if (listEl) listEl.innerHTML = '';
     }
+    applyChainEntries(entries, selectedSet);
     lastConvId = convId;
     if (reqChanged) {
       closeFork();

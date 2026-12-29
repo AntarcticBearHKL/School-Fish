@@ -2,7 +2,7 @@
 
 (function () {
   const YAH = (window.YAH = window.YAH || {});
-  const HARD_BLOCK = 'button, a, input, textarea, select, option, label, [contenteditable="true"], [role="button"], [role="menuitem"], .project-row, .sidebar-resizer, .chain-resizer, .window-resize, .scroll-control, .space-dock';
+  const HARD_BLOCK = 'button, a, input, textarea, select, option, label, [contenteditable="true"], [role="button"], [role="menuitem"], .project-row, .root-item, .sidebar-resizer, .chain-resizer, .window-resize, .scroll-control, .space-dock';
   const SOFT_BLOCK = `${HARD_BLOCK}, .modal, .context-menu, .question-drawer, .node, .canvas-viewport, .pane`;
   const SURFACES = '.sidebar, .window-controls, .space-overlay, .subrail, .subcontent';
   const SCROLLERS = '.sidebar-scroll, .subrail, .subcontent, .tool-list, .skill-list, .skill-rules';

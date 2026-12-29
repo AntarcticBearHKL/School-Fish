@@ -221,11 +221,20 @@
       if (btn) setTab(btn.dataset.agentTab);
     });
 
+    function signalReady() {
+      try {
+        if (YAH.perf?.contentReady) YAH.perf.contentReady();
+        else window.yah?.contentReady?.({ page: 'agent-config' });
+      } catch (_) {}
+    }
+    YAH.perf?.mark?.('agent-config-init');
     api.getAgents().then(res => {
       agents = Array.isArray(res?.agents) ? res.agents : [];
       selectAgent(agents.some(agent => agent.id === requestedAgent) ? requestedAgent : (agents[0]?.id || ''));
+      signalReady();
     }).catch(() => {
       agentsEl.innerHTML = '<div class="cat-empty">—</div>';
+      signalReady();
     });
   }
 

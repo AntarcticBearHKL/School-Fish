@@ -79,15 +79,32 @@ function blockFromRow(row) {
   };
 }
 
-function getBlock(id) {
-  return blockFromRow(getDb().prepare('SELECT * FROM blocks WHERE id = ?').get(id));
+function getBlock(id, { compact = false } = {}) {
+  const columns = compact ? compactSelectColumns() : '*';
+  return blockFromRow(getDb().prepare(`SELECT ${columns} FROM blocks WHERE id = ?`).get(id));
 }
 
-function listBlocks(conversationId, { includeCompacted = false } = {}) {
+// Compact queries keep the live process only for Blocks that are still
+// running/waiting; terminal Blocks return an empty process array instead of
+// deserializing and shipping megabytes of historical process JSON.
+let compactColumnsCache = '';
+function compactSelectColumns() {
+  if (compactColumnsCache) return compactColumnsCache;
+  const cols = getDb().prepare('PRAGMA table_info(blocks)').all().map(col => col.name);
+  compactColumnsCache = cols.map(name => (
+    name === 'process'
+      ? "CASE WHEN status IN ('running','waiting') THEN process ELSE '[]' END AS process"
+      : `"${name}"`
+  )).join(', ');
+  return compactColumnsCache;
+}
+
+function listBlocks(conversationId, { includeCompacted = false, compact = false } = {}) {
   const where = includeCompacted
     ? 'conversation_id = ?'
     : "conversation_id = ? AND (compacted_into IS NULL OR compacted_into = '')";
-  return getDb().prepare(`SELECT * FROM blocks WHERE ${where} ORDER BY seq ASC`).all(conversationId).map(blockFromRow);
+  const columns = compact ? compactSelectColumns() : '*';
+  return getDb().prepare(`SELECT ${columns} FROM blocks WHERE ${where} ORDER BY seq ASC`).all(conversationId).map(blockFromRow);
 }
 
 function getAgentBlock(conversationId) {
@@ -96,7 +113,9 @@ function getAgentBlock(conversationId) {
 }
 
 function getCompactedBlocks(compactId) {
-  return getDb().prepare('SELECT * FROM blocks WHERE compacted_into = ? ORDER BY seq ASC').all(String(compactId || '')).map(blockFromRow);
+  // Archived/compacted Blocks are terminal; the compact graph view only needs
+  // their metadata and results, never their historical process payloads.
+  return getDb().prepare(`SELECT ${compactSelectColumns()} FROM blocks WHERE compacted_into = ? ORDER BY seq ASC`).all(String(compactId || '')).map(blockFromRow);
 }
 
 function countBlocks(conversationId) {
@@ -230,22 +249,30 @@ function cancelQueuedDescendants(blockId, reason = 'parent block did not complet
   return ids;
 }
 
-function getChain(blockId) {
+// The ancestor chain is metadata by default (compact): process payloads of
+// terminal ancestors are not parsed unless a caller explicitly asks for full
+// Blocks. One compact query of the conversation replaces N full row loads.
+function getChain(blockId, { compact = true } = {}) {
+  const db = getDb();
+  const seed = db.prepare('SELECT conversation_id FROM blocks WHERE id = ?').get(String(blockId || ''));
+  if (!seed) return [];
+  const all = listBlocks(seed.conversation_id, { includeCompacted: true, compact });
+  const byId = new Map(all.map(block => [block.id, block]));
   const chain = [];
-  let current = getBlock(blockId);
+  let current = byId.get(String(blockId)) || null;
   const seen = new Set();
   while (current && !seen.has(current.id)) {
     chain.unshift(current);
     seen.add(current.id);
-    current = current.parentBlockId ? getBlock(current.parentBlockId) : null;
+    current = current.parentBlockId ? byId.get(current.parentBlockId) : null;
   }
   return chain;
 }
 
 function getBlockDetail(id) {
-  const block = getBlock(id);
-  if (!block) return null;
-  return { ...block, chain: getChain(id) };
+  // The detail window only reads the Block itself; returning the whole ancestor
+  // chain used to ship every ancestor's process JSON and stall the window.
+  return getBlock(id);
 }
 
 // Returns the block plus every downstream block reachable through parent
@@ -255,7 +282,7 @@ function collectBlockCascade(blockId) {
   if (!block) return null;
   // Include archived blocks so their own children are cascaded together when
   // a compact node (or one of its ancestors) is deleted.
-  const blocks = listBlocks(block.conversationId, { includeCompacted: true });
+  const blocks = listBlocks(block.conversationId, { includeCompacted: true, compact: true });
   const dependents = new Map();
   const link = (key, value) => {
     if (!key) return;

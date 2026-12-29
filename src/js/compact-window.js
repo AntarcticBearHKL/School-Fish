@@ -256,8 +256,16 @@
   loadingEl.innerHTML = `<div class="sk-stack" style="width:min(340px, 70vw)"><div class="sk-card"><div class="sk-line lg" style="width:62%"></div><div class="sk-line" style="width:44%"></div><div class="sk-line sm" style="width:92%"></div><div class="sk-line sm" style="width:72%"></div></div><div class="sk-card"><div class="sk-line lg" style="width:52%"></div><div class="sk-line" style="width:38%"></div><div class="sk-line sm" style="width:88%"></div></div></div>`;
   document.getElementById('compact-canvas-wrap')?.appendChild(loadingEl);
 
+  function signalReady() {
+    try {
+      if (YAH.perf?.contentReady) YAH.perf.contentReady();
+      else window.yah?.contentReady?.({ page: 'compact' });
+    } catch (_) {}
+  }
   setupChrome();
-  load().finally(() => loadingEl.remove());
+  YAH.perf?.mark?.('compact-skeleton');
+  YAH.perf?.paint?.('first-paint');
+  load().finally(() => { loadingEl.remove(); signalReady(); });
   api.subscribeEvents(event => {
     if (!event) return;
     if (event.type === 'block' && event.block?.id === blockId) load();

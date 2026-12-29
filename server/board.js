@@ -187,7 +187,7 @@ function clearConversation(conversationId) {
 }
 
 function tailBlockForConversation(conversationId) {
-  const blocks = store.listBlocks(conversationId).filter(block => block
+  const blocks = store.listBlocks(conversationId, { compact: true }).filter(block => block
     && block.kind !== 'agent'
     && block.kind !== 'background'
     && block.kind !== 'compact'
@@ -208,7 +208,7 @@ function sendNote(itemId) {
   const convRow = store.getConversationRow(conversationId);
   if (!convRow) throw Object.assign(new Error('task not found'), { status: 404 });
   const tail = tailBlockForConversation(conversationId);
-  const agent = store.listBlocks(conversationId).find(block => block.kind === 'agent');
+  const agent = store.listBlocks(conversationId, { compact: true }).find(block => block.kind === 'agent');
   const parentBlockId = tail?.id || agent?.id || null;
   const block = require('./engine').submitBlock({
     conversationId,

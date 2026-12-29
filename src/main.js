@@ -24,6 +24,45 @@ const LOCAL_PORT = Number(process.env.YAH_LOCAL_PORT) || 3789;
 const LOCAL_URL = `http://127.0.0.1:${LOCAL_PORT}`;
 const WINDOW_STATE_FILE = path.join(DATA_DIR, 'window.json');
 const CHILD_SHADOW_PAD = 28;
+const PERF_LOG_FILE = path.join(DATA_DIR, 'logs', 'perf.log');
+const windowOpenPerf = new Map();
+
+function appendPerfLog(entry) {
+  try {
+    fs.mkdirSync(path.dirname(PERF_LOG_FILE), { recursive: true });
+    try {
+      if (fs.statSync(PERF_LOG_FILE).size > 1024 * 1024) fs.truncateSync(PERF_LOG_FILE, 0);
+    } catch (_) {}
+    fs.appendFileSync(PERF_LOG_FILE, `${JSON.stringify(entry)}\n`, 'utf8');
+  } catch (_) {}
+}
+
+function trackChildWindow(win, key, title, startedAt) {
+  const wcId = win.webContents.id;
+  const perf = { key, title, startedAt, shellMs: null, shownMs: null, contentMs: null };
+  windowOpenPerf.set(wcId, perf);
+  win.webContents.once('dom-ready', () => {
+    perf.shellMs = Date.now() - startedAt;
+    appendPerfLog({ ts: Date.now(), page: key, title, event: 'shell-ready', ms: perf.shellMs });
+  });
+  win.webContents.on('did-fail-load', (_event, code, desc, url) => {
+    appendPerfLog({ ts: Date.now(), page: key, title, event: 'load-failed', code, desc, url: String(url || '') });
+  });
+  let shown = false;
+  const show = () => {
+    if (shown || win.isDestroyed()) return;
+    shown = true;
+    win.show();
+    perf.shownMs = Date.now() - startedAt;
+  };
+  win.once('ready-to-show', show);
+  const fallback = setTimeout(show, 900);
+  win.once('closed', () => {
+    clearTimeout(fallback);
+    windowOpenPerf.delete(wcId);
+  });
+  return perf;
+}
 
 let mainWindow = null;
 let backendProcess = null;
@@ -162,6 +201,7 @@ function openChildWindow(key, query, options = {}) {
     existing.focus();
     return { ok: true, reused: true };
   }
+  const startedAt = Date.now();
   const display = screen.getPrimaryDisplay().workArea;
   const width = Math.min((options.width || 920) + CHILD_SHADOW_PAD * 2, display.width);
   const height = Math.min((options.height || 640) + CHILD_SHADOW_PAD * 2, display.height);
@@ -198,11 +238,12 @@ function openChildWindow(key, query, options = {}) {
     },
   });
   childWindows.set(key, win);
+  trackChildWindow(win, key, options.title || key, startedAt);
   const pageName = options.page || 'window.html';
   win.loadURL(`${LOCAL_URL}/${pageName}?${query}`);
-  // Open the window immediately; renderers paint a skeleton right away and
-  // fill real content asynchronously (never gate window display on content).
-  win.show();
+  // Show as soon as the page's first paint (window chrome + skeleton) is
+  // ready; a short fallback guarantees the window still appears if the event
+  // is missed. Content always fills in asynchronously.
   win.on('closed', () => { if (childWindows.get(key) === win) childWindows.delete(key); });
   for (const eventName of ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen']) {
     win.on(eventName, () => {
@@ -231,6 +272,7 @@ function openProviderWindow() {
     existing.focus();
     return { ok: true, reused: true };
   }
+  const startedAt = Date.now();
   const display = screen.getPrimaryDisplay().workArea;
   const width = Math.min(1100 + CHILD_SHADOW_PAD * 2, display.width);
   const height = Math.min(860 + CHILD_SHADOW_PAD * 2, display.height);
@@ -269,8 +311,11 @@ function openProviderWindow() {
     },
   });
   childWindows.set('provider', win);
+  trackChildWindow(win, 'provider', 'Provider', startedAt);
   win.loadURL(`${LOCAL_URL}/provider`);
-  win.show();
+  win.webContents.once('did-finish-load', () => {
+    appendPerfLog({ ts: Date.now(), page: 'provider', title: 'Provider', event: 'content-ready', ms: Date.now() - startedAt });
+  });
   win.on('closed', () => { if (childWindows.get('provider') === win) childWindows.delete('provider'); });
   for (const eventName of ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen']) {
     win.on(eventName, () => {
@@ -303,6 +348,40 @@ if (gotLock) {
       return;
     }
     createWindow();
+
+    ipcMain.on('window:content-ready', (event, payload) => {
+      const perf = windowOpenPerf.get(event.sender.id);
+      if (!perf) return;
+      const first = !perf.contentMs;
+      perf.contentMs = Date.now() - perf.startedAt;
+      appendPerfLog({
+        ts: Date.now(),
+        page: perf.key,
+        title: perf.title,
+        event: first ? 'content-ready' : 'content-refresh',
+        ms: perf.contentMs,
+        shellMs: perf.shellMs,
+        shownMs: perf.shownMs,
+        totalMs: payload?.totalMs ?? null,
+        marks: payload?.marks || null,
+      });
+      if (first) console.log(`[perf] ${perf.key} shell=${perf.shellMs ?? '?'}ms shown=${perf.shownMs ?? '?'}ms content=${perf.contentMs}ms`);
+    });
+    ipcMain.on('window:perf-report', (event, payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      const perf = windowOpenPerf.get(event.sender.id);
+      const entry = {
+        ts: Date.now(),
+        page: payload.page || perf?.key || 'unknown',
+        event: payload.event || 'page-report',
+        ms: payload.event ? payload.ms : payload.totalMs,
+        totalMs: payload.totalMs ?? null,
+        marks: payload.marks || null,
+        extra: payload.extra || null,
+      };
+      appendPerfLog(entry);
+      if (payload.event) console.log(`[perf] ${entry.page} ${payload.event} ${entry.ms ?? '?'}ms`);
+    });
 
     ipcMain.on('window:minimize', event => {
       const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;

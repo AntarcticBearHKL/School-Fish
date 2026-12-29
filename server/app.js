@@ -195,6 +195,19 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     return json(res, 200, { ok: true, name: 'yah', version: '0.4.0', runtime: process.versions.electron ? 'electron' : 'node' });
   }
 
+  // Page/window open performance samples appended by the Electron main process
+  // and server startup timings (data/logs/perf.log).
+  if (method === 'GET' && pathname === '/api/perf') {
+    const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit')) || 100));
+    let entries = [];
+    try {
+      const file = path.join(store.dataPath('logs'), 'perf.log');
+      const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).slice(-limit);
+      entries = lines.map(line => { try { return JSON.parse(line); } catch (_) { return null; } }).filter(Boolean);
+    } catch (_) {}
+    return json(res, 200, { entries });
+  }
+
   // Human-waiting items across every project/conversation (question, approval
   // and tool-timeout confirmation). Used by the titlebar notification badge.
   if (method === 'GET' && pathname === '/api/pending') {
@@ -324,7 +337,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'memory' && !segments[4] && method === 'GET') {
     const project = store.getProject(segments[2]);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-    const mem = memory.refreshProject(segments[2]) || memory.getMemory(segments[2]);
+    // Serve the cached memory immediately; only compute on demand for a fresh
+    // project that has never been materialized yet.
+    let mem = memory.getMemory(segments[2]);
+    if (!mem || !mem.version) mem = memory.computeProjectMemory(segments[2]) || mem;
     return json(res, 200, { memory: mem });
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'memory' && segments[4] === 'rescan' && method === 'POST') {
@@ -558,7 +574,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       const block = store.getBlockDetail(blockId);
       if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
       const prompt = require('./engine/prompt').renderedPromptForBlock(block);
-      return json(res, 200, { block, prompt, calls: store.listCalls(blockId, { phase: 'all' }), chainStats: store.getChainStats(blockId) });
+      return json(res, 200, { block, prompt, calls: store.listCalls(blockId, { phase: 'all', includePayload: false }), chainStats: store.getChainStats(blockId) });
     }
     if (segments[3] === 'work' && !segments[4] && method === 'GET') {
       const block = store.getBlock(blockId);
@@ -646,7 +662,9 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     }
     if (segments[3] === 'calls' && method === 'GET') {
       const phase = url.searchParams.get('phase') || 'work';
-      return json(res, 200, { calls: store.listCalls(blockId, { phase }) });
+      // Large model request blobs are only decompressed when explicitly asked.
+      const includePayload = url.searchParams.get('payload') === '1';
+      return json(res, 200, { calls: store.listCalls(blockId, { phase, includePayload }) });
     }
   }
 

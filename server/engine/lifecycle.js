@@ -39,7 +39,7 @@ function parentReady(block) {
 function requirementWorkflowDone(conversationId, rootId) {
   const root = String(rootId || '').trim();
   if (!root) return true;
-  const blocks = store.listBlocks(conversationId);
+  const blocks = store.listBlocks(conversationId, { compact: true });
   const byId = new Map(blocks.map(block => [block.id, block]));
   if (!byId.has(root)) return true;
   const children = new Map();
@@ -64,7 +64,7 @@ function requirementWorkflowDone(conversationId, rootId) {
 }
 
 function requirementTerminalLeafId(conversationId, rootId) {
-  const blocks = store.listBlocks(conversationId);
+  const blocks = store.listBlocks(conversationId, { compact: true });
   const byId = new Map(blocks.map(block => [block.id, block]));
   if (!byId.has(rootId)) return '';
   const children = new Map();
@@ -107,7 +107,7 @@ function relocateQueuedRequirement(block) {
 
 function wakeQueuedRequirements(conversationId) {
   if (!booted || !conversationId) return;
-  const blocks = store.listBlocks(conversationId);
+  const blocks = store.listBlocks(conversationId, { compact: true });
   for (const block of blocks) {
     if (block.kind !== 'task' || block.status !== 'queued') continue;
     if (!String(block.inputMeta?.queueAfterRequirementId || '').trim()) continue;
@@ -141,7 +141,7 @@ function isPausedBlock(block) {
 function updateConversationLifecycle(conversationId) {
   const conv = store.getConversationRow(conversationId);
   if (!conv) return null;
-  const blocks = store.listBlocks(conversationId).filter(block => block.kind === 'task' || block.kind === 'group');
+  const blocks = store.listBlocks(conversationId, { compact: true }).filter(block => block.kind === 'task' || block.kind === 'group');
   let status = 'done';
   // Paused tasks are stored as cancelled + paused metadata; they still keep
   // the conversation in progress until resumed and finished / cancelled.
@@ -462,7 +462,7 @@ async function terminateGroup(blockId) {
     publishProjects();
     return fin || group;
   }
-  const blocks = store.listBlocks(group.conversationId, { includeCompacted: true });
+  const blocks = store.listBlocks(group.conversationId, { includeCompacted: true, compact: true });
   const { groups, tasks } = collectGroupTerminationTargets(group, blocks);
   const flaggedAt = Date.now();
   // Flag every affected group first so parallel completion/recovery cannot
@@ -677,7 +677,7 @@ async function redispatchBlock(blockId) {
   const meta = { ...(block.inputMeta || {}) };
   const currentGroupId = String(meta.dispatchGroupId || '').trim();
   if (currentGroupId) throw Object.assign(new Error('该 Orchestrator 已分派过后续并行任务'), { status: 409 });
-  const childGroup = store.listBlocks(block.conversationId)
+  const childGroup = store.listBlocks(block.conversationId, { compact: true })
     .find(item => item && item.kind === 'group' && item.parentBlockId === block.id);
   if (childGroup) throw Object.assign(new Error('该 Orchestrator 已分派过后续并行任务'), { status: 409 });
   delete meta.pausedAt;
@@ -795,11 +795,13 @@ function init() {
   for (const block of resumable) resumeRunning(block.id);
   for (const block of store.listBlocksWithStatus('queued')) startIfReady(block.id);
   // Rebuild the work index for existing terminal Blocks, refresh archive
-  // tiers, and resume summary jobs that were pending when the app closed.
-  try { workIndex.backfill(); workIndex.updateTiers(); } catch (error) {
-    console.error('work index init failed:', error?.message || error);
-  }
-  try { summaryJobs.recoverPending(); } catch (_) {}
+  // tiers, and resume summary jobs in the background so startup is instant.
+  setImmediate(() => {
+    try { workIndex.backfill(); workIndex.updateTiers(); } catch (error) {
+      console.error('work index init failed:', error?.message || error);
+    }
+    try { summaryJobs.recoverPending(); } catch (_) {}
+  });
 }
 
 module.exports = {

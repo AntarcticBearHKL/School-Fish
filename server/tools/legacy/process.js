@@ -699,7 +699,7 @@ function reconcileBackgroundBlocks() {
     const store = require('../../store');
     for (const project of store.listProjects()) {
       for (const conv of store.listConversations(project.id)) {
-        for (const block of store.listBlocks(conv.id, { includeCompacted: true })) {
+        for (const block of store.listBlocks(conv.id, { includeCompacted: true, compact: true })) {
           if (block.kind !== 'background') continue;
           const meta = block.inputMeta || {};
           const jobId = String(meta.background?.id || '').trim();

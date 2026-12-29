@@ -565,7 +565,7 @@ async function handleExecutionError(blockId, runtime, signal, error) {
   const status = signal?.aborted || error?.name === 'AbortError' ? 'cancelled' : 'error';
   // Close any in-flight call rows.
   try {
-    const calls = store.listCalls(blockId, { phase: 'all' });
+    const calls = store.listCalls(blockId, { phase: 'all', includePayload: false });
     for (const call of calls) {
       if (call.status !== 'running') continue;
       store.updateCall(call.id, {

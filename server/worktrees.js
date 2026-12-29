@@ -245,7 +245,7 @@ function canvasWorktreeForBlock(block, project, projects = store.listProjects())
   if (!block || !project) return null;
   const conversationId = block.conversationId || '';
   if (!conversationId) return null;
-  const blocks = store.listBlocks(conversationId, { includeCompacted: true });
+  const blocks = store.listBlocks(conversationId, { includeCompacted: true, compact: true });
   const agent = blocks.find(item => item && item.kind === 'agent' && !item.parentBlockId && item.inputMeta?.worktreeId)
     || blocks.find(item => item && item.kind === 'agent' && item.inputMeta?.worktreeId);
   if (!agent) return null;
@@ -323,7 +323,7 @@ function ensureProjectWorktrees(project, projects = []) {
   let changed = 0;
   const conversations = store.listConversations(project.id);
   for (const conv of conversations) {
-    const blocks = store.listBlocks(conv.id, { includeCompacted: true });
+    const blocks = store.listBlocks(conv.id, { includeCompacted: true, compact: true });
     if (!blocks.length) continue;
     const childrenByParent = new Map();
     for (const block of blocks) {
@@ -462,7 +462,7 @@ function parseInputMeta(raw) {
 function conversationWorktreeEntries(conversationId, project, projects = store.listProjects()) {
   const convId = String(conversationId || '').trim();
   if (!convId || !project) return [];
-  const blocks = store.listBlocks(convId, { includeCompacted: true });
+  const blocks = store.listBlocks(convId, { includeCompacted: true, compact: true });
   const entries = new Map();
   for (const block of blocks) {
     const meta = block.inputMeta || {};

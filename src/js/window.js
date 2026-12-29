@@ -7,6 +7,7 @@
   const esc = dom.esc;
   const params = new URLSearchParams(location.search);
   const mode = params.get('window');
+  YAH.perf?.mark?.('window-js-start');
 
   const subrail = document.getElementById('subrail');
   const subcontent = document.getElementById('subcontent');
@@ -30,8 +31,11 @@
     } catch (_) {}
   }
 
-  function signalWindowReady() {
-    try { window.yah?.contentReady?.(); } catch (_) {}
+  function signalWindowReady(extra = {}) {
+    try {
+      if (YAH.perf?.contentReady) { YAH.perf.contentReady(extra); return; }
+      window.yah?.contentReady?.({ page: mode || 'window', extra });
+    } catch (_) {}
   }
 
   function iconSvg(section) {
@@ -924,8 +928,10 @@
         memory = memRes.memory || null;
         project = (projRes.projects || []).find(item => item.id === projectId) || null;
         render(true);
+        signalWindowReady();
       } catch (_) {
         renderEmpty('—');
+        signalWindowReady();
       }
     }
 
@@ -948,7 +954,9 @@
   // shows work_get result / paginated process (+ archive / restore).
   function initWorkMemoryWindow() {
     const projectId = params.get('projectId') || '';
-    if (!projectId) { renderEmpty('—'); return; }
+    if (!projectId) { renderEmpty('—'); signalWindowReady(); return; }
+    let readySignaled = false;
+    const markReady = () => { if (!readySignaled) { readySignaled = true; signalWindowReady(); } };
     let items = [];
     let searchResults = [];
     let searching = false;
@@ -1266,9 +1274,11 @@
         if (!keepDetail) { detail = null; detailError = ''; detailMode = 'summary'; }
         if (!activeId && listItems().length) activeId = listItems()[0].blockId;
         render();
+        markReady();
         if (activeId && !detail && !detailLoading && detailMode !== 'ask') loadDetail(activeId, detailMode || 'summary');
       } catch (_) {
         if (!items.length) renderEmpty('—');
+        markReady();
       }
     }
 
@@ -1434,7 +1444,7 @@
   /* ================= Project env window ================= */
   function initEnvWindow() {
     const projectId = params.get('projectId') || '';
-    if (!projectId) { renderEmpty('—'); return; }
+    if (!projectId) { renderEmpty('—'); signalWindowReady(); return; }
     const TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
     const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
     let project = null;
@@ -1628,7 +1638,7 @@
       try {
         const res = await api.listProjects();
         project = (res.projects || []).find(item => item.id === projectId) || null;
-        if (!project) { renderEmpty('—'); return; }
+        if (!project) { renderEmpty('—'); signalWindowReady(); return; }
         rows = normalizeRows(project.env);
         subcontent.innerHTML = `
           <div class="env-pane" data-window-drag>
@@ -1650,8 +1660,10 @@
           setError('');
           renderRows();
         });
+        signalWindowReady();
       } catch (_) {
         renderEmpty('—');
+        signalWindowReady();
       }
     }
 
@@ -1678,7 +1690,7 @@
     document.title = agentId ? `${agentName} · Tools` : 'Tools';
     api.getTools({ agentId: agentId || undefined }).then(res => {
       const tools = Array.isArray(res?.tools) ? res.tools : [];
-      if (!tools.length) { renderEmpty('—'); return; }
+      if (!tools.length) { renderEmpty('—'); signalWindowReady(); return; }
       const groups = Array.isArray(res?.groups) && res.groups.length
         ? res.groups
         : [{ id: 'all', label: 'All', count: tools.length }];
@@ -1754,7 +1766,8 @@
 
       renderCategories();
       renderTools();
-    }).catch(() => renderEmpty('—'));
+      signalWindowReady();
+    }).catch(() => { renderEmpty('—'); signalWindowReady(); });
   }
 
   /* ================= Settings window ================= */
@@ -1765,6 +1778,7 @@
       data = await api.getSettings();
     } catch (_) {
       renderEmpty('—');
+      signalWindowReady();
       return;
     }
     let settings = data.settings || {};
@@ -1884,6 +1898,7 @@
         if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); saveBtn.click(); }
       });
     }
+    signalWindowReady();
   }
 
   /* ================= Provider window ================= */
@@ -1893,6 +1908,7 @@
       data = await api.getSettings();
     } catch (_) {
       renderEmpty('—');
+      signalWindowReady();
       return;
     }
     const settings = data.settings || {};
@@ -1949,17 +1965,20 @@
         saveBtn.disabled = false;
       }
     });
+    signalWindowReady();
   }
 
   setupChrome();
   renderSkeleton();
+  YAH.perf?.mark?.('skeleton-rendered');
+  YAH.perf?.paint?.('first-paint');
   if (mode === 'block') initBlockWindow();
   else if (mode === 'memory') initMemoryWindow();
   else if (mode === 'work-memory') initWorkMemoryWindow();
   else if (mode === 'agent-config') {
     document.title = 'Agent';
     if (YAH.agentConfigWindow) YAH.agentConfigWindow.init();
-    else renderEmpty('?');
+    else { renderEmpty('?'); signalWindowReady(); }
   } else if (mode === 'tools') initToolsWindow();
   else if (mode === 'settings') initSettingsWindow();
   else if (mode === 'provider') initProviderWindow();

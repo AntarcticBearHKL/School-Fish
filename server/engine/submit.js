@@ -45,7 +45,7 @@ function ensureAgentBlock(conversationId, agentId) {
   const existing = store.getAgentBlock(conversationId);
   if (existing) return existing;
   const created = createAgentBlock(conversationId, agentId || 'worker');
-  for (const block of store.listBlocks(conversationId)) {
+  for (const block of store.listBlocks(conversationId, { compact: true })) {
     if (block.id === created.id || block.parentBlockId) continue;
     store.updateBlock(block.id, { parentBlockId: created.id });
   }
@@ -222,7 +222,7 @@ function submitBlock(input = {}) {
       }
     }
     if (baseRequirement) {
-      const allBlocks = store.listBlocks(parentBlock.conversationId);
+      const allBlocks = store.listBlocks(parentBlock.conversationId, { compact: true });
       const queueAfter = new Map();
       for (const item of allBlocks) {
         if (item.kind !== 'task' || item.inputMeta?.requirement !== true) continue;

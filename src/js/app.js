@@ -20,6 +20,7 @@
   let notificationsLoaded = false;
   let notificationsLoading = false;
   let spaceSubmitting = false;
+  let conversationSelectSeq = 0;
   let optimisticSeq = 0;
   let pendingItems = [];
   let pendingRefreshTimer = 0;
@@ -275,9 +276,13 @@
   /* ---------- conversation selection ---------- */
   async function selectConversation(conversationId) {
     if (!conversationId) return;
+    const seq = ++conversationSelectSeq;
     closeAutomationView();
+    const startedAt = performance.now();
     try {
       const res = await api.getConversation(conversationId);
+      // A newer click won the race; never let an older response overwrite it.
+      if (seq !== conversationSelectSeq) return;
       const conv = res.conversation;
       S.activeConversationId = conversationId;
       S.activeProjectId = conv.projectId;
@@ -287,7 +292,12 @@
       YAH.canvas.resetView();
       YAH.canvas.render();
       YAH.questionDrawer.render();
+      YAH.perf?.event?.('task-open', performance.now() - startedAt, {
+        conversationId,
+        blocks: Array.isArray(conv.blocks) ? conv.blocks.length : 0,
+      });
     } catch (error) {
+      if (seq !== conversationSelectSeq) return;
       toast(error.message || '加载对话失败');
     }
   }
@@ -310,6 +320,7 @@
 
   function handleTaskForked(res) {
     if (!res?.conversation) return;
+    conversationSelectSeq += 1;
     closeAutomationView();
     if (Array.isArray(res.projects)) S.projects = res.projects;
     S.activeConversationId = res.conversation.id;
@@ -376,7 +387,8 @@
       blockId,
       conversationId,
       projectId,
-      // Never block window open on fetching a huge conversation snapshot.
+      // Terminal Blocks get an immediate seed (process stripped) for first
+      // paint; live Blocks show the skeleton and receive their detail shortly.
       seed: block && conv && ['done', 'error', 'cancelled'].includes(block.status) ? {
         block: compactBlockSeed(block),
         conversation: { id: conv.id, projectId: conv.projectId || null, title: conv.title || '', status: conv.status || '', skillVersions: conv.skillVersions || {} },
@@ -480,9 +492,11 @@
   async function createTask(projectId, agentId = '', agentName = '') {
     const pid = projectId || currentProjectId();
     if (!pid) { toast('请先创建或选择一个项目'); return; }
+    const seq = ++conversationSelectSeq;
     closeAutomationView();
     try {
       const res = await api.createTask(pid, agentId ? { agentId } : {});
+      if (seq !== conversationSelectSeq) { refreshProjects(); return; }
       S.projects = res.projects || S.projects;
       S.activeProjectId = res.conversation.projectId;
       S.activeConversationId = res.conversation.id;
@@ -549,6 +563,7 @@
     if (!text) { spaceInput.focus(); return; }
     const activeConv = S.conversation;
     if (!activeConv) { spaceError.textContent = '请先新建或选择一个任务'; return; }
+    conversationSelectSeq += 1;
     closeAutomationView();
     const projectId = activeConv.projectId || currentProjectId();
     const parentId = YAH.canvas?.getActiveChainTailId?.() || conversationAgentBlock()?.id || null;
@@ -987,11 +1002,19 @@
 
   /* ---------- boot ---------- */
   async function boot() {
+    const bootStart = performance.now();
+    const finishBootPerf = (extra = {}) => {
+      YAH.perf?.mark?.('boot-done');
+      YAH.perf?.paint?.('first-paint');
+      YAH.perf?.report?.({ bootMs: Math.round(performance.now() - bootStart), ...extra });
+    };
+    YAH.perf?.mark?.('boot-start');
     bindWindowControls();
     refreshPending();
     setInterval(refreshPending, 8000);
     try {
       const bootData = await api.bootstrap();
+      YAH.perf?.mark?.('bootstrap-done');
       S.projects = bootData.projects || [];
       S.agents = bootData.agents || [];
       S.skills = bootData.skills || [];
@@ -1008,6 +1031,7 @@
       const saved = savedConversation ? findRootInProjects(savedConversation) : null;
       if (saved) {
         await selectConversation(savedConversation);
+        finishBootPerf({ conversationId: savedConversation });
         return;
       }
       let project = savedProject ? S.projects.find(item => item.id === savedProject) : null;
@@ -1020,6 +1044,7 @@
         const pick = pickPreferredRoot(project);
         if (pick) {
           await selectConversation(pick.id);
+          finishBootPerf({ conversationId: pick.id });
           return;
         }
       }
@@ -1027,6 +1052,7 @@
       YAH.canvas.resetView();
       YAH.canvas.render();
       YAH.questionDrawer.render();
+      finishBootPerf();
     } catch (error) {
       console.error(error);
       toast(error.message || '启动失败');
