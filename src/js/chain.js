@@ -14,13 +14,16 @@
   const chainHeadBtn = document.getElementById('chain-head');
   const chainBranchEl = document.getElementById('chain-branch');
   const chainRunDotEl = document.getElementById('chain-run-dot');
+  const chainContextEl = document.getElementById('chain-context');
   const chainPopoverEl = document.getElementById('chain-popover');
   const chainPopoverListEl = document.getElementById('chain-popover-list');
   const reqPopoverEl = document.getElementById('req-popover');
   const reqPopoverListEl = document.getElementById('req-popover-list');
   const reqSearchInput = document.getElementById('req-search-input');
   const reqFilterBtn = document.getElementById('req-filter');
+  const reqRailEl = document.getElementById('req-rail');
   const reqTrackEl = document.getElementById('req-track');
+  const railPreviewEl = document.getElementById('rail-preview');
   const forkOriginBtn = document.getElementById('chain-fork-origin');
   const forkBoxEl = document.getElementById('chain-fork-box');
   const forkChipEl = document.getElementById('chain-fork-chip');
@@ -79,6 +82,7 @@
   let currentChainId = '';
   let currentReqId = '';
   let activeChain = null;
+  let railScrub = null;
   let lastChainNotifyKey = '';
   let lastListKey = '';
   let auxSelectedId = '';
@@ -270,6 +274,21 @@
     return null;
   }
 
+  function formatContextLabel(total) {
+    const pct = Math.max(0, (Number(total) || 0) / 1000000 * 100);
+    const label = total <= 0
+      ? '0%'
+      : pct < 0.1
+        ? '<0.1%'
+        : pct < 10
+          ? `${pct.toFixed(1).replace(/\.0$/, '')}%`
+          : `${Math.round(pct)}%`;
+    const tokens = total >= 1000000 ? `${(total / 1000000).toFixed(total >= 10000000 ? 0 : 1)}M`
+      : total >= 1000 ? `${(total / 1000).toFixed(total >= 100000 ? 0 : 1)}k`
+        : String(Math.round(total));
+    return { label, title: `上下文 ${tokens} / 1M（${pct.toFixed(1)}%）` };
+  }
+
   function setHeader(conv, allBlocks, currentChain) {
     if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未选择任务';
     if (chainBranchEl) {
@@ -277,6 +296,29 @@
       chainBranchEl.style.color = currentChain?.branchColor || '';
     }
     if (chainRunDotEl) chainRunDotEl.hidden = !(currentChain && currentChain.status === 'running');
+    if (chainContextEl) {
+      if (!conv) {
+        chainContextEl.textContent = '—';
+        chainContextEl.title = '';
+      } else {
+        let total = 0;
+        const chainBlocks = currentChain?.blocks || [];
+        for (let i = chainBlocks.length - 1; i >= 0; i -= 1) {
+          const value = Number(chainBlocks[i]?.stats?.contextTokens) || 0;
+          if (value > 0) { total = value; break; }
+        }
+        if (!total) {
+          const all = allBlocks || [];
+          for (let i = all.length - 1; i >= 0; i -= 1) {
+            const value = Number(all[i]?.stats?.contextTokens) || 0;
+            if (value > 0) { total = value; break; }
+          }
+        }
+        const info = formatContextLabel(total);
+        chainContextEl.textContent = info.label;
+        chainContextEl.title = info.title;
+      }
+    }
     if (!conv) {
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
@@ -340,13 +382,14 @@
     if (reqFilterBtn) reqFilterBtn.classList.toggle('on', reqPopoverOpen);
   }
 
-  function renderChainPopover(chains, allBlocks, chainId) {
+  function renderChainPopover(chains, allBlocks, chainId, taskTitle) {
     if (!chainPopoverListEl) return;
     if (!chains.length) {
       chainPopoverListEl.innerHTML = '<div class="chain-popover-empty">暂无链</div>';
       return;
     }
     const { esc } = YAH.dom;
+    const title = taskTitle || '未命名任务';
     chainPopoverListEl.innerHTML = chains.map(chain => {
       const reqCount = requirementsOfChain(chain, allBlocks).length;
       const active = chain.id === chainId;
@@ -354,28 +397,71 @@
       const branch = chain.branch || '未命名分支';
       const colorStyle = !running && chain.branchColor ? ` style="color:${esc(chain.branchColor)}"` : '';
       return `<button class="chain-row${active ? ' active' : ''}${running ? ' run' : ''}" type="button" data-chain-id="${esc(chain.id)}">
-        <span class="branch-glyph" aria-hidden="true"><i></i></span>
-        <b${colorStyle}>${esc(branch)}</b>
-        <em>${reqCount} 个需求</em>
+        <span class="chain-row-title">${esc(title)}</span>
+        <span class="chain-row-sub"><b${colorStyle}>${esc(branch)}</b><em>${reqCount} 个需求</em></span>
       </button>`;
     }).join('');
   }
 
+  function railPositionPct(index) {
+    const count = currentReqs.length;
+    if (count <= 1) return 50;
+    return count > 12
+      ? 2 + (index / (count - 1)) * 96
+      : 6 + (index / (count - 1)) * 88;
+  }
+
+  function hideRailPreview() {
+    if (railPreviewEl) railPreviewEl.hidden = true;
+    if (reqTrackEl) {
+      for (const el of reqTrackEl.querySelectorAll('.rail-tick.hover')) el.classList.remove('hover');
+    }
+  }
+
+  function showRailPreview(index) {
+    const req = currentReqs[index];
+    if (!req || !railPreviewEl || !reqTrackEl) return;
+    const { esc } = YAH.dom;
+    const running = req.status === 'running';
+    const label = running ? '运行中' : req.status === 'error' ? '失败' : '已完成';
+    railPreviewEl.innerHTML = `<small><i class="${running ? 'run' : ''}"></i>需求 ${index + 1} / ${currentReqs.length} · ${label}</small><b>${esc(req.title)}</b>`;
+    railPreviewEl.hidden = false;
+    for (const el of reqTrackEl.querySelectorAll('.rail-tick')) {
+      el.classList.toggle('hover', Number(el.dataset.index) === index);
+    }
+    const railRect = reqRailEl?.getBoundingClientRect();
+    const trackRect = reqTrackEl.getBoundingClientRect();
+    if (railRect && trackRect) {
+      const y = (trackRect.top - railRect.top) + (railPositionPct(index) / 100) * trackRect.height;
+      railPreviewEl.style.top = `${Math.max(34, Math.min(railRect.height - 34, y))}px`;
+    }
+  }
+
+  function railIndexFromEvent(ev) {
+    const count = currentReqs.length;
+    if (!count || !reqTrackEl) return -1;
+    const rect = reqTrackEl.getBoundingClientRect();
+    if (!rect.height) return -1;
+    const ratio = Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height));
+    if (count === 1) return 0;
+    if (count > 12) return Math.min(count - 1, Math.max(0, Math.round(ratio * (count - 1))));
+    const pct = ratio * 100;
+    return Math.min(count - 1, Math.max(0, Math.round(((pct - 6) / 88) * (count - 1))));
+  }
+
   function renderReqRail(reqs, reqId) {
     if (!reqTrackEl) return;
+    hideRailPreview();
+    reqTrackEl.classList.toggle('dense', reqs.length > 12);
     if (!reqs.length) {
       reqTrackEl.innerHTML = '';
       return;
     }
-    const { esc } = YAH.dom;
     reqTrackEl.innerHTML = reqs.map((req, index) => {
       const active = req.id === reqId;
       const latest = index === reqs.length - 1;
       const running = req.status === 'running';
-      const label = running ? '运行中' : req.status === 'error' ? '失败' : '已完成';
-      return `<button class="tick${active ? ' active' : ''}${latest ? ' latest' : ''}${running ? ' run' : ''}" type="button" data-req-id="${esc(req.id)}" aria-label="需求 ${index + 1} / ${reqs.length}">
-        <span class="tick-tip"><small><i class="${running ? 'run' : ''}"></i>需求 ${index + 1} / ${reqs.length} · ${label}</small><b>${esc(req.title)}</b></span>
-      </button>`;
+      return `<span class="rail-tick${active ? ' active' : ''}${latest ? ' latest' : ''}${running ? ' run' : ''}" style="top:${railPositionPct(index).toFixed(2)}%" data-index="${index}"></span>`;
     }).join('');
   }
 
@@ -523,7 +609,7 @@
       lastChainNotifyKey = chainNotifyKey;
       callbacks.onChainChanged?.(currentChain);
     }
-    renderChainPopover(chains, allBlocks, chainId);
+    renderChainPopover(chains, allBlocks, chainId, conv ? (conv.title || conv.requirementInput || '未命名任务') : '未命名任务');
     renderReqRail(reqs, reqId);
     if (reqPopoverOpen) renderReqPopover(reqs, reqId, reqSearchInput?.value || '');
 
@@ -902,13 +988,50 @@
     selectReq(row.dataset.reqId);
   });
   reqSearchInput?.addEventListener('input', () => renderReqPopover(currentReqs, currentReqId, reqSearchInput.value || ''));
-  reqTrackEl?.addEventListener('click', ev => {
-    const tick = ev.target.closest('[data-req-id]');
-    if (!tick) return;
-    ev.stopPropagation();
-    closePopovers();
-    selectReq(tick.dataset.reqId);
+  reqTrackEl?.addEventListener('pointermove', ev => {
+    if (railScrub && ev.pointerId !== railScrub.pointerId) return;
+    const index = railIndexFromEvent(ev);
+    if (index < 0) return;
+    if (railScrub) railScrub.index = index;
+    showRailPreview(index);
   });
+  reqTrackEl?.addEventListener('pointerleave', () => {
+    if (!railScrub) hideRailPreview();
+  });
+  reqTrackEl?.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0) return;
+    const index = railIndexFromEvent(ev);
+    if (index < 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    railScrub = { pointerId: ev.pointerId, index };
+    try { reqTrackEl.setPointerCapture(ev.pointerId); } catch (_) {}
+    showRailPreview(index);
+  });
+  function endRailScrub(ev, commit) {
+    if (!railScrub) return;
+    const scrub = railScrub;
+    railScrub = null;
+    try { reqTrackEl.releasePointerCapture(ev.pointerId); } catch (_) {}
+    hideRailPreview();
+    if (!commit) return;
+    const index = ev ? railIndexFromEvent(ev) : scrub.index;
+    const req = currentReqs[index >= 0 ? index : scrub.index];
+    if (req) {
+      closePopovers();
+      selectReq(req.id);
+    }
+  }
+  reqTrackEl?.addEventListener('pointerup', ev => {
+    if (!railScrub || ev.pointerId !== railScrub.pointerId) return;
+    ev.stopPropagation();
+    endRailScrub(ev, true);
+  });
+  reqTrackEl?.addEventListener('pointercancel', ev => {
+    if (!railScrub || ev.pointerId !== railScrub.pointerId) return;
+    endRailScrub(ev, false);
+  });
+  reqTrackEl?.addEventListener('click', ev => ev.stopPropagation());
   document.addEventListener('click', ev => {
     if (!chainPopoverOpen && !reqPopoverOpen) return;
     if (ev.target.closest?.('#chain-popover') || ev.target.closest?.('#req-popover') || ev.target.closest?.('#chain-head') || ev.target.closest?.('#req-filter')) return;
