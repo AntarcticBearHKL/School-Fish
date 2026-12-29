@@ -862,6 +862,15 @@ function openAiChatMessages(messages) {
     const copy = { role };
     const content = m.content;
     copy.content = (content === undefined || content === null) ? '' : content;
+    if (role === 'assistant') {
+      // Keep the model's own prior reasoning in the upstream conversation.
+      // Dropping it makes reasoning models re-derive (and re-verify) earlier
+      // conclusions from scratch on every tool-call round.
+      const reasoning = (typeof m.reasoning_content === 'string' && m.reasoning_content)
+        ? m.reasoning_content
+        : (typeof m.reasoning === 'string' ? m.reasoning : '');
+      if (reasoning) copy.reasoning_content = reasoning;
+    }
     if (role === 'assistant' && Array.isArray(m.tool_calls)) copy.tool_calls = m.tool_calls;
     if (role === 'tool') copy.tool_call_id = optString(m, 'tool_call_id', '');
     out.push(copy);
