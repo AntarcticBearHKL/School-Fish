@@ -5,6 +5,13 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell } = require('electron');
 
+// A GUI Electron process can outlive the stdout/stderr pipe of whatever
+// launched it (terminal, shell wrapper, script). Swallow broken-pipe errors so
+// logging can never crash the main process.
+for (const stream of [process.stdout, process.stderr]) {
+  try { stream?.on?.('error', () => {}); } catch (_) {}
+}
+
 app.setName('YAH - Yet Another Harness');
 const INSTALL_ROOT = path.join(__dirname, '..');
 const DATA_DIR = process.env.YAH_DATA_DIR ? path.resolve(process.env.YAH_DATA_DIR) : path.join(INSTALL_ROOT, 'data');
@@ -129,7 +136,9 @@ async function ensureBackend() {
     windowsHide: true,
   });
   spawnedBackend = true;
-  backendProcess.on('error', error => console.error('backend spawn failed', error));
+  backendProcess.on('error', error => {
+    appendPerfLog({ ts: Date.now(), page: 'main', event: 'backend-spawn-error', message: String(error?.message || error) });
+  });
   for (let i = 0; i < 80; i += 1) {
     await new Promise(resolve => setTimeout(resolve, 200));
     if (await backendHealthy()) return;
@@ -365,7 +374,6 @@ if (gotLock) {
         totalMs: payload?.totalMs ?? null,
         marks: payload?.marks || null,
       });
-      if (first) console.log(`[perf] ${perf.key} shell=${perf.shellMs ?? '?'}ms shown=${perf.shownMs ?? '?'}ms content=${perf.contentMs}ms`);
     });
     ipcMain.on('window:perf-report', (event, payload) => {
       if (!payload || typeof payload !== 'object') return;
@@ -380,7 +388,6 @@ if (gotLock) {
         extra: payload.extra || null,
       };
       appendPerfLog(entry);
-      if (payload.event) console.log(`[perf] ${entry.page} ${payload.event} ${entry.ms ?? '?'}ms`);
     });
 
     ipcMain.on('window:minimize', event => {
@@ -528,7 +535,9 @@ if (gotLock) {
 
     app.on('activate', async () => {
       if (BrowserWindow.getAllWindows().length) return;
-      try { await ensureBackend(); createWindow(); } catch (error) { console.error(error); }
+      try { await ensureBackend(); createWindow(); } catch (error) {
+        appendPerfLog({ ts: Date.now(), page: 'main', event: 'activate-error', message: String(error?.message || error) });
+      }
     });
   });
 
