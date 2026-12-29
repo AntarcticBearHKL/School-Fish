@@ -289,14 +289,6 @@ body.sidebar-resizing, body.sidebar-resizing * { cursor: col-resize !important; 
 }
 
 
+
 /* ---------- RHSI section in sidebar ---------- */
-.rhsi-groups { display: flex; flex-direction: column; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid #eef0f3; }
-.rhsi-group .project-row.rhsi-row { height: 34px; gap: 7px; color: #2f3742; }
-.rhsi-row .project-name { color: #2f3742; font-size: 13.5px; font-weight: 500; }
-.rhsi-mark { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid #d5d9e0; border-radius: 5px; color: #8a97a8; font-family: ui-monospace, Consolas, monospace; font-size: 9px; font-weight: 600; line-height: 1; }
-.rhsi-row-sub { flex: none; color: #b0b7c1; font-family: ui-monospace, Consolas, monospace; font-size: 9px; }
-.rhsi-group .root-row { padding-left: 10px; gap: 6px; }
-.rhsi-auto-row svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; color: #b98a6a; }
-.rhsi-auto-item.active .rhsi-auto-row svg { color: var(--accent); }
-.rhsi-auto-count { margin-left: auto; color: #b98a6a; font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
-.rhsi-scope-tag { max-width: 72px; margin-left: auto; }
+.rhsi-groups { display: flex; flex-direction: column; gap: 1px; }

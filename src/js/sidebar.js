@@ -202,11 +202,6 @@
 
   function configure(next) { callbacks = { ...callbacks, ...(next || {}) }; }
 
-  function rhsiScopeLabel(scope, projects) {
-    if (!scope || scope === 'global') return '全局';
-    return (projects || []).find(project => project.id === scope)?.name || '项目';
-  }
-
   function renderRhsi(projects) {
     if (!rhsiEl) return;
     const state = YAH.state.state;
@@ -223,41 +218,25 @@
     const rows = roots.map(root => {
       const active = !automationActive && root.id === state.activeConversationId;
       const title = root.title || '未命名';
-      const source = root.rhsiMeta?.source || '';
-      const scope = root.rhsiScope || '';
-      let tag = '';
-      if (source === 'paired') tag = '↔';
-      else if (source === 'automation') tag = rhsiScopeLabel(scope, projects);
-      else if (scope === 'global') tag = '全局';
-      const tipLines = [title];
-      if (source === 'automation') tipLines.push('自动触发');
-      if (tag && tag !== '↔') tipLines.push(`范围：${tag}`);
-      const tip = tipLines.join('\n');
-      return `<div class="root-item rhsi-root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
-        <button class="root-row" type="button" data-conversation="${esc(root.id)}" title="${esc(tip)}">
+      return `<div class="root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
+        <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(title)}">
           <span class="root-title">${esc(title)}</span>
-          ${tag ? `<span class="root-branch rhsi-scope-tag">${esc(tag)}</span>` : ''}
         </button>
       </div>`;
     }).join('');
-    rhsiEl.innerHTML = `<section class="project-group rhsi-group${collapsed ? ' collapsed' : ''}" data-project="${esc(rhsiProject.id)}">
-      <div class="project-row rhsi-row" data-open-project="${esc(rhsiProject.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="RHSI · ${esc(rhsiProject.directories?.[0] || '')}">
-        <span class="rhsi-mark">R</span>
+    rhsiEl.innerHTML = `<section class="project-group${collapsed ? ' collapsed' : ''}" data-project="${esc(rhsiProject.id)}">
+      <div class="project-row" data-open-project="${esc(rhsiProject.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(rhsiProject.directories?.join(' · ') || rhsiProject.name)}">
         <span class="project-name">${esc(rhsiProject.name)}</span>
-        <span class="rhsi-row-sub">self</span>
       </div>
       <div class="project-roots">
-        <div class="root-item rhsi-auto-item${automationActive ? ' active' : ''}">
-          <button class="root-row rhsi-auto-row" type="button" data-open-automation title="自动化">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6Z"/></svg>
+        <div class="root-item${automationActive ? ' active' : ''}">
+          <button class="root-row${automationActive ? ' active' : ''}" type="button" data-open-automation title="自动化">
             <span class="root-title">自动化</span>
-            <span class="root-branch rhsi-auto-count" id="rhsi-auto-count"></span>
           </button>
         </div>
         ${rows}
       </div>
     </section>`;
-    YAH.automation?.updateSidebarCount?.();
   }
 
   function render() {
