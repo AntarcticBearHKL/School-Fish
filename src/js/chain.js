@@ -12,13 +12,6 @@
   const listEl = document.getElementById('chain-list');
   const taskTitleEl = document.getElementById('chain-task-title');
   const taskBtn = document.getElementById('chain-task-btn');
-  const pagerEl = document.getElementById('chain-pager');
-  const qJumpBtn = document.getElementById('chain-question-jump');
-  const qJumpEl = document.getElementById('chain-qjump');
-  const qJumpListEl = document.getElementById('chain-qjump-list');
-  const prevChainBtn = document.getElementById('chain-prev');
-  const nextChainBtn = document.getElementById('chain-next');
-  const newQuestionBtn = document.getElementById('chain-new-question');
   const forkOriginBtn = document.getElementById('chain-fork-origin');
   const forkBoxEl = document.getElementById('chain-fork-box');
   const forkChipEl = document.getElementById('chain-fork-chip');
@@ -165,18 +158,8 @@
     return chains;
   }
 
-  function setHeader(conv, allBlocks, chains, currentChainId) {
+  function setHeader(conv, allBlocks) {
     if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未选择任务';
-    const chainIndex = chains.findIndex(chain => chain.id === currentChainId);
-    const currentChain = chainIndex >= 0 ? chains[chainIndex] : null;
-    if (pagerEl) pagerEl.hidden = !conv;
-    if (qJumpBtn) {
-      qJumpBtn.textContent = chains.length ? `链 ${chainIndex + 1}/${chains.length}` : '链 0';
-      qJumpBtn.disabled = !chains.length;
-      qJumpBtn.title = currentChain ? `切换链 · ${currentChain.title}` : '切换链';
-    }
-    if (prevChainBtn) prevChainBtn.disabled = !chains.length || chainIndex <= 0;
-    if (nextChainBtn) nextChainBtn.disabled = !chains.length || chainIndex < 0 || chainIndex >= chains.length - 1;
     if (!conv) {
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
@@ -261,7 +244,7 @@
 
     const currentChain = chains.find(chain => chain.id === chainId) || null;
     const blocks = currentChain ? currentChain.blocks : [];
-    setHeader(conv, allBlocks, chains, chainId);
+    setHeader(conv, allBlocks);
 
     const byId = new Map(allBlocks.map(block => [block.id, block]));
     const selectedSet = new Set(selectedIds());
@@ -281,7 +264,6 @@
     lastConvId = convId;
     if (chainChanged) {
       closeFork();
-      if (convChanged) closeQuestionJump();
       const saved = scrollPositions.get(`${convId}:${chainId}`);
       if (scrollEl) scrollEl.scrollTop = Number.isFinite(saved) ? saved : 0;
     } else if (scrollEl && wasNearBottom && !options.keepScroll) {
@@ -299,7 +281,6 @@
 
     renderBackgroundDock((allBlocks || []).filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running'), selectedSet);
     updateFloatingToolbar();
-    if (!qJumpEl?.hidden) renderQuestionJump();
     try { YAH.board?.render?.(); } catch (_) {}
   }
 
@@ -314,14 +295,7 @@
     return true;
   }
 
-  function stepChain(delta) {
-    const conv = YAH.state.state.conversation;
-    if (!conv) return;
-    const chains = chainsOf(visibleChainBlocks(conv.blocks || []), conv.blocks || []);
-    const index = chains.findIndex(chain => chain.id === selectedChainId);
-    const next = chains[index + delta];
-    if (next) selectChain(next.id);
-  }
+
 
   /* ---------------- selection / toolbar ---------------- */
   function clearAuxSelection() {
@@ -487,52 +461,6 @@
     callbacks.onSelect(card.dataset.backgroundId, { additive: false });
   });
 
-  /* ---------------- chain switcher ---------------- */
-  function renderQuestionJump() {
-    if (!qJumpListEl) return;
-    const allBlocks = allBlocksOfActive();
-    const chains = chainsOf(visibleChainBlocks(allBlocks), allBlocks);
-    qJumpListEl.innerHTML = chains.map(chain => {
-      const dot = chain.virtual || chain.optimistic
-        ? 'idle'
-        : chain.status === 'running' || chain.status === 'waiting'
-          ? 'run'
-          : chain.status === 'error'
-            ? 'error'
-            : 'done';
-      const active = chain.id === selectedChainId;
-      return `<button class="chain-qjump-item${dot === 'run' ? ' run' : ''}${active ? ' active' : ''}" type="button" data-qblock="${YAH.dom.esc(chain.id)}"><i class="${dot}"></i><span>${YAH.dom.esc(chain.title)}</span><em>O${chain.o}·W${chain.w}</em></button>`;
-    }).join('');
-  }
-  function closeQuestionJump() {
-    if (qJumpEl) qJumpEl.hidden = true;
-  }
-  qJumpBtn?.addEventListener('click', ev => {
-    ev.stopPropagation();
-    if (!qJumpEl) return;
-    if (!qJumpEl.hidden) { closeQuestionJump(); return; }
-    renderQuestionJump();
-    qJumpEl.hidden = false;
-  });
-  qJumpListEl?.addEventListener('click', ev => {
-    const item = ev.target.closest('[data-qblock]');
-    if (!item) return;
-    closeQuestionJump();
-    selectChain(item.dataset.qblock);
-    highlightBlock(item.dataset.qblock, { scroll: true, center: false });
-  });
-  prevChainBtn?.addEventListener('click', ev => {
-    ev.stopPropagation();
-    stepChain(-1);
-  });
-  nextChainBtn?.addEventListener('click', ev => {
-    ev.stopPropagation();
-    stepChain(1);
-  });
-  document.addEventListener('click', ev => {
-    if (!ev.target.closest?.('#chain-qjump') && !ev.target.closest?.('#chain-question-jump')) closeQuestionJump();
-  });
-
   /* ---------------- fork composer ---------------- */
   function openFork(blockId) {
     const block = allBlocksOfActive().find(item => item.id === blockId) || YAH.state.blockById(blockId);
@@ -542,7 +470,6 @@
     forkChipEl.textContent = `来源：${YAH.nodeCard.cleanInline(block.inputMeta?.question || block.inputMeta?.title || block.input || '') || block.id}${branch ? ` · ${branch}` : ''}`;
     forkInputEl.value = '';
     forkBoxEl.hidden = false;
-    closeQuestionJump();
     setTimeout(() => forkInputEl.focus(), 20);
   }
   function closeFork() {
@@ -640,7 +567,6 @@
   });
 
   taskBtn?.addEventListener('click', () => callbacks.onOpenTaskSwitcher?.());
-  newQuestionBtn?.addEventListener('click', () => callbacks.onNewQuestion?.());
   forkOriginBtn?.addEventListener('click', () => {
     if (!forkOrigin) return;
     callbacks.onSwitchTask?.(forkOrigin.conversationId, forkOrigin.blockId);
@@ -725,6 +651,5 @@
     openReport: openReportFor,
     openFork,
     selectChain,
-    stepChain,
   };
 })();

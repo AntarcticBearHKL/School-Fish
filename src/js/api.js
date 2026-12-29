@@ -83,6 +83,7 @@
     getAgents: () => request('GET', '/api/agents'),
     getBoard: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/board`),
     createBoardItem: (projectId, payload) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/board/items`, payload),
+    clearBoardItems: (projectId, kinds) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/board/clear`, { kinds }),
     updateBoardItem: (itemId, payload) => request('PATCH', `/api/board/items/${encodeURIComponent(itemId)}`, payload),
     deleteBoardItem: (itemId) => request('DELETE', `/api/board/items/${encodeURIComponent(itemId)}`),
     sendBoardNote: (itemId) => request('POST', `/api/board/items/${encodeURIComponent(itemId)}/send`, {}),

@@ -153,6 +153,18 @@ function clearProject(projectId) {
   for (const row of rows) publishBoard(row.project_id);
 }
 
+function clearItems(projectId, kinds) {
+  const project = store.getProject(String(projectId || ''));
+  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+  const requested = (Array.isArray(kinds) ? kinds : []).map(kind => String(kind || '')).filter(kind => ITEM_KINDS.has(kind));
+  if (!requested.length) return 0;
+  const marks = requested.map(() => '?').join(',');
+  const result = getDb().prepare(`DELETE FROM board_items WHERE project_id = ? AND kind IN (${marks})`).run(project.id, ...requested);
+  const changes = Number(result.changes) || 0;
+  if (changes) publishBoard(project.id);
+  return changes;
+}
+
 function clearBlocks(blockIds) {
   const ids = (Array.isArray(blockIds) ? blockIds : []).map(id => String(id || '')).filter(Boolean);
   if (!ids.length) return 0;
@@ -224,6 +236,7 @@ module.exports = {
   deleteItem,
   sendNote,
   clearProject,
+  clearItems,
   clearConversation,
   clearBlocks,
   snapshotForBlock,

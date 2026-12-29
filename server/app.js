@@ -338,6 +338,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (segments[4] === 'items' && !segments[5] && method === 'POST') {
       return json(res, 201, { item: board.createItem(segments[2], body || {}) });
     }
+    if (segments[4] === 'clear' && !segments[5] && method === 'POST') {
+      const cleared = board.clearItems(segments[2], body?.kinds);
+      return json(res, 200, { ok: true, cleared, items: board.listItems(segments[2]) });
+    }
   }
   if (segments[1] === 'board' && segments[2] === 'items' && segments[3]) {
     const itemId = segments[3];

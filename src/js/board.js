@@ -17,7 +17,8 @@
   const marqueeEl = document.getElementById('board-marquee');
   const zoomBtn = document.getElementById('board-zoom');
   const toastEl = document.getElementById('board-toast');
-  const toolBtns = document.querySelectorAll('.board-tool');
+  const toolBtns = document.querySelectorAll('.board-tool[data-board-tool]');
+  const actionBtns = document.querySelectorAll('.board-tool[data-board-action]');
 
   const MIN_SCALE = 0.12;
   const MAX_SCALE = 2.5;
@@ -40,6 +41,7 @@
   let refreshTimer = 0;
   let toastTimer = 0;
   let pendingRerender = false;
+  let clearing = false;
   let noteSaveTimers = new Map();
   let noteSavePromises = new Map();
 
@@ -418,6 +420,45 @@
     btn.addEventListener('click', ev => {
       ev.stopPropagation();
       setTool(btn.dataset.boardTool || 'select');
+    });
+  });
+  const CLEAR_ACTIONS = {
+    'clear-strokes': { kinds: ['stroke'], message: '已清空画笔' },
+    'clear-notes': { kinds: ['note'], message: '已删除用户的笔记和文字' },
+    'clear-reports': { kinds: ['report'], message: '已清空所有报告节点' },
+    'clear-all': { kinds: ['report', 'note', 'stroke'], message: '已清空画板' },
+  };
+  async function clearBoardItems(kinds, message) {
+    const pid = projectId || currentProjectId();
+    if (!pid || clearing) return;
+    if (!items.some(item => kinds.includes(item.kind))) {
+      toast('画布上没有可清除的内容', 'info');
+      return;
+    }
+    if (isEditingNote()) document.activeElement?.blur?.();
+    clearing = true;
+    try {
+      const res = await api.clearBoardItems(pid, kinds);
+      if (currentProjectId() !== pid) return;
+      items = Array.isArray(res?.items) ? res.items : items.filter(item => !kinds.includes(item.kind));
+      for (const id of [...selectedItemIds]) {
+        if (!items.some(item => item.id === id)) selectedItemIds.delete(id);
+      }
+      listSig = '';
+      renderItems();
+      toast(message, 'success');
+    } catch (error) {
+      toast(error.message || '清空失败');
+    } finally {
+      clearing = false;
+    }
+  }
+  actionBtns.forEach(btn => {
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      const action = CLEAR_ACTIONS[btn.dataset.boardAction || ''];
+      if (action) clearBoardItems(action.kinds, action.message);
     });
   });
 
