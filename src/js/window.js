@@ -310,11 +310,30 @@
       return `<article class="skill-doc"><h2 class="skill-doc-title">${esc(title)}</h2><div class="skill-doc-body">${esc(content)}</div></article>`;
     }
 
+    // Building markdown for every tab up front made opening large blocks slow.
+    // Tab HTML is now created lazily the first time that tab is shown.
+    function lazyTabHtml(tab, build) {
+      let cached = '';
+      let ready = false;
+      Object.defineProperty(tab, 'html', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          if (!ready) {
+            cached = build();
+            ready = true;
+          }
+          return cached;
+        },
+      });
+      return tab;
+    }
+
     function buildTabs(block, conv) {
       const out = [];
       const process = dom.processItemsForDisplay ? dom.processItemsForDisplay(block.process) : (Array.isArray(block.process) ? block.process : []);
       const overviewInfo = nodeInfo(block);
-      out.push({ key: 'node', label: 'NODE', html: nodeTabHtml(block), info: overviewInfo });
+      out.push(lazyTabHtml({ key: 'node', label: 'NODE', info: overviewInfo }, () => nodeTabHtml(block)));
 
       // Own work summary of this Block (never inherited ancestor context).
       if (block.kind === 'task') {
@@ -322,22 +341,20 @@
         const summaryState = block.summaryStatus || (summaryText ? 'ready' : '');
         const tokens = Number(block.summaryTokens) || 0;
         const tokenNote = tokens ? ` (${formatNumber(tokens)}${block.summaryTokensEstimated ? '≈' : ''})` : '';
-        let summaryHtml;
-        if (summaryText) {
-          const meta = [`Summary tokens: ${formatNumber(tokens)} (${block.summaryTokensEstimated ? 'estimated' : 'actual'})`];
-          if (block.summaryModel) meta.push(`Model: ${block.summaryModel}`);
-          if (block.summaryAgentId) meta.push(`Agent: ${block.summaryAgentId}`);
-          if (block.summarySkillId) meta.push(`Skill: ${block.summarySkillId}${block.summarySkillVersion ? ` v${block.summarySkillVersion}` : ''}`);
-          if (block.summaryGeneratedAt) meta.push(`Generated: ${formatDateTime(block.summaryGeneratedAt)}`);
-          summaryHtml = `<div class="work-detail-meta">${esc(meta.join(' · '))}</div><div class="work-summary" style="margin-top:10px">${dom.rich(summaryText)}</div>`;
-        } else if (summaryState === 'pending') {
-          summaryHtml = '<div class="pane-empty">Generating summary…</div>';
-        } else if (summaryState === 'failed') {
-          summaryHtml = `<div class="pane-text tool-error">Summary generation failed: ${esc(block.summaryError || 'unknown error')}</div><div class="pending-actions"><button class="subbtn primary" type="button" data-summary-retry>Retry summary</button></div>`;
-        } else {
-          summaryHtml = '<div class="pane-empty">No summary</div>';
-        }
-        out.push({ key: 'summary', label: `Summary${tokenNote}`, html: `<div class="pane-rich">${summaryHtml}</div>`, info: overviewInfo });
+        const meta = [`Summary tokens: ${formatNumber(tokens)} (${block.summaryTokensEstimated ? 'estimated' : 'actual'})`];
+        if (block.summaryModel) meta.push(`Model: ${block.summaryModel}`);
+        if (block.summaryAgentId) meta.push(`Agent: ${block.summaryAgentId}`);
+        if (block.summarySkillId) meta.push(`Skill: ${block.summarySkillId}${block.summarySkillVersion ? ` v${block.summarySkillVersion}` : ''}`);
+        if (block.summaryGeneratedAt) meta.push(`Generated: ${formatDateTime(block.summaryGeneratedAt)}`);
+        const buildSummary = () => {
+          if (summaryText) {
+            return `<div class="work-detail-meta">${esc(meta.join(' · '))}</div><div class="work-summary" style="margin-top:10px">${dom.rich(summaryText)}</div>`;
+          }
+          if (summaryState === 'pending') return '<div class="pane-empty">Generating summary…</div>';
+          if (summaryState === 'failed') return `<div class="pane-text tool-error">Summary generation failed: ${esc(block.summaryError || 'unknown error')}</div><div class="pending-actions"><button class="subbtn primary" type="button" data-summary-retry>Retry summary</button></div>`;
+          return '<div class="pane-empty">No summary</div>';
+        };
+        out.push(lazyTabHtml({ key: 'summary', label: `Summary${tokenNote}`, info: overviewInfo }, () => `<div class="pane-rich">${buildSummary()}</div>`));
       }
 
       // One prompt document = one row in the left rail: NODE first, then every
@@ -348,37 +365,34 @@
       if (promptDocs && promptDocs.length) {
         promptDocs.forEach((doc, index) => {
           const name = String(doc.name || doc.id || '提示词');
-          out.push({
+          out.push(lazyTabHtml({
             key: `prompt:${doc.id || index}:${index}`,
             label: name,
             skill: true,
-            html: skillDocHtml({ name, content: doc.content || '' }, doc.id),
             info: overviewInfo,
-          });
+          }, () => skillDocHtml({ name, content: doc.content || '' }, doc.id)));
         });
       } else {
         const workRefs = Array.isArray(block.skills) ? block.skills : [];
         workRefs.forEach((ref, index) => {
           const skill = resolveSkill(ref);
           const name = String(skill?.name || ref.id || 'Skill');
-          out.push({
+          out.push(lazyTabHtml({
             key: `skill:${ref.id}:${index}`,
             label: name,
             skill: true,
-            html: skillDocHtml(skill, ref.id),
             info: overviewInfo,
-          });
+          }, () => skillDocHtml(resolveSkill(ref), ref.id)));
         });
         if (block.kind === 'compact') {
           (Array.isArray(block.compactSkills) ? block.compactSkills : []).forEach((row, index) => {
             const name = String(row?.name || '压缩 Skill');
-            out.push({
+            out.push(lazyTabHtml({
               key: `compact-skill:${block.id}:${index}`,
               label: name,
               skill: true,
-              html: skillDocHtml({ name, content: row?.content || '' }),
               info: overviewInfo,
-            });
+            }, () => skillDocHtml({ name, content: row?.content || '' })));
           });
         }
       }
@@ -390,11 +404,11 @@
         groupInputs.forEach((item, index) => {
           const number = String(item.index || index + 1);
           const title = String(item.title || item.blockId || '');
-          const html = `<div class="pane-rich group-input-lines"><div class="group-input-line"><div class="group-input-line-head">输入 ${esc(number)}${title ? ` · ${esc(title)}` : ''}</div><div class="group-input-line-body">${dom.rich(String(item.text || ''))}</div></div></div>`;
-          out.push({ key: `input:${index}`, label: `输入 ${number}`, html, info: overviewInfo });
+          out.push(lazyTabHtml({ key: `input:${index}`, label: `输入 ${number}`, info: overviewInfo }, () =>
+            `<div class="pane-rich group-input-lines"><div class="group-input-line"><div class="group-input-line-head">输入 ${esc(number)}${title ? ` · ${esc(title)}` : ''}</div><div class="group-input-line-body">${dom.rich(String(item.text || ''))}</div></div></div>`));
         });
       } else if (String(block.input || '').trim()) {
-        out.push({ key: 'input', label: '输入', html: `<div class="pane-rich">${dom.rich(block.input)}</div>`, info: overviewInfo });
+        out.push(lazyTabHtml({ key: 'input', label: '输入', info: overviewInfo }, () => `<div class="pane-rich">${dom.rich(block.input)}</div>`));
       }
 
       const pendingBlock = block.status === 'waiting' && block.pending ? block : null;
@@ -414,64 +428,65 @@
           const item = list[pi];
           if (!item) continue;
           if (item.kind === 'thinking') {
-            const label = '思考';
-            const body = item.streaming
-              ? `<div class="pane-text">${esc(item.text || '')}<span class="caret" aria-hidden="true"></span></div>`
-              : `<div class="pane-text">${esc(item.text || '')}</div>`;
-            out.push({ key: `${keyPrefix}thinking:${pi}`, label, html: body, streaming: !!item.streaming, info: infoForRound(item.round, block) });
+            out.push(lazyTabHtml({ key: `${keyPrefix}thinking:${pi}`, label: '思考', streaming: !!item.streaming, info: infoForRound(item.round, block) }, () => (
+              item.streaming
+                ? `<div class="pane-text">${esc(item.text || '')}<span class="caret" aria-hidden="true"></span></div>`
+                : `<div class="pane-text">${esc(item.text || '')}</div>`
+            )));
           } else if (item.kind === 'feedback') {
             const text = String(item.text || '').trim();
             if (!text) continue;
-            out.push({ key: `${keyPrefix}feedback:${pi}`, label: '系统反馈', html: `<div class="pane-rich">${dom.rich(text)}</div>`, info: infoForRound(item.round, block) });
+            out.push(lazyTabHtml({ key: `${keyPrefix}feedback:${pi}`, label: '系统反馈', info: infoForRound(item.round, block) }, () => `<div class="pane-rich">${dom.rich(text)}</div>`));
           } else if (item.kind === 'text') {
             const text = String(item.text || '').trim();
             if (!text) continue;
             if (!keyPrefix && block.status === 'done' && text === resultPlain) continue;
             if (skipText && text === String(skipText).trim()) continue;
-            const label = '自言自语';
-            const body = item.streaming
-              ? `<div class="pane-text">${esc(item.text || '')}<span class="caret" aria-hidden="true"></span></div>`
-              : `<div class="pane-rich">${dom.rich(item.text || '')}</div>`;
-            out.push({ key: `${keyPrefix}text:${pi}`, label, html: body, streaming: !!item.streaming, info: infoForRound(item.round, block) });
+            out.push(lazyTabHtml({ key: `${keyPrefix}text:${pi}`, label: '自言自语', streaming: !!item.streaming, info: infoForRound(item.round, block) }, () => (
+              item.streaming
+                ? `<div class="pane-text">${esc(item.text || '')}<span class="caret" aria-hidden="true"></span></div>`
+                : `<div class="pane-rich">${dom.rich(item.text || '')}</div>`
+            )));
           } else if (item.kind === 'tool_call') {
             const name = String(item.name || 'tool');
             const args = item.arguments;
-            const label = name;
-            const argsText = typeof args === 'string' ? args : JSON.stringify(args ?? {}, null, 2);
             const paired = item.callId ? resultByCallId.get(item.callId) : null;
             const duration = paired ? dom.formatDuration(Number(paired.durationMs) || 0) : '';
             if (paired && item.callId) renderedResults.add(item.callId);
             const pendingCallId = item.pendingCallId || item.callId;
             const pendingMatch = !!(pendingBlock && pendingBlock.pending?.toolCallId === pendingCallId);
             const primaryPending = item.virtualShellIndex === undefined || item.virtualShellIndex === 0;
-            let resultHtml;
-            if (paired) {
-              if (paired.ok === false) resultHtml = plain(paired.error || paired.output || 'Failed', 'tool-error');
-              else resultHtml = plain(paired.output || '—');
-            } else if (pendingMatch) {
-              if (primaryPending) pendingRendered = true;
-              if (pendingBlock.pending.type === 'approval') {
-                const timedOut = !!pendingBlock.pending.payload?.timeout;
-                resultHtml = primaryPending
-                  ? `<div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? 'Keep waiting' : 'Allow'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? 'Stop tool' : 'Deny'}</button></div>`
-                  : plain('Waiting for approval');
+            if (pendingMatch && primaryPending) pendingRendered = true;
+            const pendingApproval = !!(pendingMatch && primaryPending && pendingBlock.pending.type === 'approval');
+            out.push(lazyTabHtml({ key: `${keyPrefix}call:${item.callId || pi}`, label: name, duration, pendingApproval, info: infoForRound(item.round, block) }, () => {
+              const argsText = typeof args === 'string' ? args : JSON.stringify(args ?? {}, null, 2);
+              let resultHtml;
+              if (paired) {
+                if (paired.ok === false) resultHtml = plain(paired.error || paired.output || 'Failed', 'tool-error');
+                else resultHtml = plain(paired.output || '—');
+              } else if (pendingMatch) {
+                if (pendingBlock.pending.type === 'approval') {
+                  const timedOut = !!pendingBlock.pending.payload?.timeout;
+                  resultHtml = primaryPending
+                    ? `<div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? 'Keep waiting' : 'Allow'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? 'Stop tool' : 'Deny'}</button></div>`
+                    : plain('Waiting for approval');
+                } else {
+                  resultHtml = '<div class="pane-empty">Waiting for answer</div>';
+                }
               } else {
-                resultHtml = '<div class="pane-empty">Waiting for answer</div>';
+                const waitingText = block.status === 'running' || block.status === 'queued' ? 'Running' : '—';
+                resultHtml = plain(waitingText);
               }
-            } else {
-              const waitingText = block.status === 'running' || block.status === 'queued' ? 'Running' : '—';
-              resultHtml = plain(waitingText);
-            }
-            const html = `<section class="tool-section"><h3 class="tool-title">Arguments</h3>${plain(argsText)}</section><section class="tool-section"><h3 class="tool-title">Result</h3>${resultHtml}</section>`;
-            out.push({ key: `${keyPrefix}call:${item.callId || pi}`, label, duration, html, pendingApproval: !!(pendingMatch && primaryPending && pendingBlock.pending.type === 'approval'), info: infoForRound(item.round, block) });
+              return `<section class="tool-section"><h3 class="tool-title">Arguments</h3>${plain(argsText)}</section><section class="tool-section"><h3 class="tool-title">Result</h3>${resultHtml}</section>`;
+            }));
           } else if (item.kind === 'tool_result') {
             if (item.callId && renderedResults.has(item.callId)) continue;
             if (item.callId) renderedResults.add(item.callId);
-            const html = `<section class="tool-section"><h3 class="tool-title">Result</h3>${item.ok === false ? plain(item.error || item.output || 'Failed', 'tool-error') : plain(item.output || '—')}</section>`;
             const callItem = item.callId ? list.find(p => p && p.kind === 'tool_call' && p.callId === item.callId) : null;
             const duration = dom.formatDuration(Number(item.durationMs) || 0);
             const label = String(item.name || 'tool');
-            out.push({ key: `${keyPrefix}result:${item.callId || pi}`, label, duration, html, info: infoForRound(callItem?.round, block) });
+            out.push(lazyTabHtml({ key: `${keyPrefix}result:${item.callId || pi}`, label, duration, info: infoForRound(callItem?.round, block) }, () =>
+              `<section class="tool-section"><h3 class="tool-title">Result</h3>${item.ok === false ? plain(item.error || item.output || 'Failed', 'tool-error') : plain(item.output || '—')}</section>`));
           }
         }
       }
@@ -483,16 +498,17 @@
       if (pendingBlock && !pendingRendered) {
         const isApproval = pendingBlock.pending?.type === 'approval';
         const timedOut = !!pendingBlock.pending?.payload?.timeout;
-        const html = isApproval
-          ? `<section class="tool-section"><h3 class="tool-title">${timedOut ? 'Timed out' : 'Approval'}</h3><div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? 'Keep waiting' : 'Allow'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? 'Stop tool' : 'Deny'}</button></div></section>`
-          : '<div class="pane-empty">Waiting for answer</div>';
-        out.push({ key: `pending:${pendingBlock.pending?.id || 'pending'}`, label: timedOut ? 'Timed out' : (isApproval ? 'Approval' : 'Answer'), html, pendingApproval: isApproval, info: overviewInfo });
+        out.push(lazyTabHtml({ key: `pending:${pendingBlock.pending?.id || 'pending'}`, label: timedOut ? 'Timed out' : (isApproval ? 'Approval' : 'Answer'), pendingApproval: isApproval, info: overviewInfo }, () => (
+          isApproval
+            ? `<section class="tool-section"><h3 class="tool-title">${timedOut ? 'Timed out' : 'Approval'}</h3><div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? 'Keep waiting' : 'Allow'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? 'Stop tool' : 'Deny'}</button></div></section>`
+            : '<div class="pane-empty">Waiting for answer</div>'
+        )));
       }
       if (out.length > workStartIndex) out[workStartIndex].groupTitle = '工作 loop';
 
       // Work result comes after the work loop tabs.
       if (block.status === 'done' && block.result) {
-        out.push({ key: 'result', label: '结果', html: `<div class="pane-rich">${dom.rich(block.result)}</div>`, info: overviewInfo });
+        out.push(lazyTabHtml({ key: 'result', label: '结果', info: overviewInfo }, () => `<div class="pane-rich">${dom.rich(block.result)}</div>`));
       } else if (block.status === 'done' && block.inputMeta?.terminated) {
         out.push({ key: 'result', label: '结果', html: '<div class="pane-empty">已终止，输出为空</div>', info: overviewInfo });
       } else if (block.status === 'error') {
@@ -664,17 +680,23 @@
         chainStats = detail.chainStats || null;
         promptPreview = detail.prompt || null;
         conversationId = block.conversationId || conversationId;
-        const convRes = await api.getConversation(block.conversationId).catch(() => null);
-        if (convRes?.conversation) {
-          conv = convRes.conversation;
-          projectId = conv.projectId || projectId;
-        } else if (!conv) {
-          conv = null;
-        }
         const nextTabs = buildTabs(block, conv);
         if (!nextTabs.some(tab => tab.key === activeKey)) activeKey = defaultKey(block, nextTabs);
         rebuild({ keepScroll: seeded });
         signalWindowReady();
+        // Conversation skill versions are only needed when rendered prompt docs
+        // are unavailable; fetch them in the background instead of blocking open.
+        const needsConv = !conv || (!promptPreview?.docs?.length && ((Array.isArray(block.skills) && block.skills.length) || block.kind === 'compact'));
+        if (needsConv && block.conversationId) {
+          api.getConversation(block.conversationId).then(convRes => {
+            if (!convRes?.conversation || !block) return;
+            conv = convRes.conversation;
+            projectId = conv.projectId || projectId;
+            const refreshedTabs = buildTabs(block, conv);
+            if (!refreshedTabs.some(tab => tab.key === activeKey)) activeKey = defaultKey(block, refreshedTabs);
+            rebuild({ keepScroll: true });
+          }).catch(() => {});
+        }
       } catch (_) {
         if (!seeded) { renderEmpty('—'); signalWindowReady(); }
       }

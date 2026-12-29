@@ -28,7 +28,9 @@
   let projectId = '';
   let loaded = false;
   let items = [];
-  let listSig = '';
+  const itemEls = new Map();
+  const itemSigs = new Map();
+  let strokeSig = '';
   let activeTool = 'select';
   let dragState = null;
   let panState = null;
@@ -110,12 +112,23 @@
   function renderStrokes() {
     if (!drawLayer) return;
     const strokes = items.filter(item => item.kind === 'stroke');
+    const sig = JSON.stringify(strokes.map(item => [item.id, item.updatedAt, item.data]));
+    if (sig === strokeSig) return;
+    strokeSig = sig;
     drawLayer.innerHTML = strokes.map(item => {
       const data = item.data || {};
       const d = strokePath(data.points);
       if (!d) return '';
       return `<path d="${d}" fill="none" stroke="${esc(data.color || '#d97757')}" stroke-width="${Number(data.width) || 2}" stroke-linecap="round" stroke-linejoin="round" data-stroke-id="${esc(item.id)}"/>`;
     }).join('');
+  }
+
+  function resetItemDom() {
+    itemEls.clear();
+    itemSigs.clear();
+    strokeSig = '';
+    if (itemsEl) itemsEl.innerHTML = '';
+    if (drawLayer) drawLayer.innerHTML = '';
   }
 
   /* ---------------- viewport (pan / zoom) + selection ---------------- */
@@ -310,12 +323,27 @@
       if (!items.some(item => item.id === id)) selectedItemIds.delete(id);
     }
     const visible = items.filter(item => item.kind === 'report' || item.kind === 'note');
-    const html = visible.map(item => item.kind === 'report' ? renderReportCard(item) : renderNote(item)).join('');
-    const sig = JSON.stringify(visible.map(item => [item.id, item.updatedAt, item.data, selectedItemIds.has(item.id) ? 1 : 0]));
-    if (sig !== listSig) {
-      listSig = sig;
-      itemsEl.innerHTML = html;
-      applySelection();
+    const seen = new Set();
+    for (const item of visible) {
+      seen.add(item.id);
+      const sig = JSON.stringify([item.id, item.updatedAt, item.data, selectedItemIds.has(item.id) ? 1 : 0]);
+      const existing = itemEls.get(item.id);
+      if (existing && existing.isConnected && itemSigs.get(item.id) === sig) continue;
+      const html = item.kind === 'report' ? renderReportCard(item) : renderNote(item);
+      const template = document.createElement('template');
+      template.innerHTML = html.trim();
+      const next = template.content.firstElementChild;
+      if (!next) continue;
+      if (existing && existing.parentNode === itemsEl) existing.replaceWith(next);
+      else itemsEl.appendChild(next);
+      itemEls.set(item.id, next);
+      itemSigs.set(item.id, sig);
+    }
+    for (const [id, el] of [...itemEls.entries()]) {
+      if (seen.has(id)) continue;
+      el.remove();
+      itemEls.delete(id);
+      itemSigs.delete(id);
     }
     renderStrokes();
     if (emptyEl) emptyEl.hidden = items.length > 0;
@@ -327,11 +355,9 @@
       projectId = '';
       loaded = false;
       items = [];
-      listSig = '';
       selectedItemIds.clear();
       if (viewProjectId) loadView('');
-      if (itemsEl) itemsEl.innerHTML = '';
-      renderStrokes();
+      resetItemDom();
       if (emptyEl) emptyEl.hidden = true;
       return;
     }
@@ -341,7 +367,6 @@
       projectId = pid;
       loaded = false;
       items = [];
-      listSig = '';
       selectedItemIds.clear();
       dragState = null;
       panState = null;
@@ -350,8 +375,7 @@
       surface?.classList.remove('panning', 'selecting');
       if (marqueeEl) marqueeEl.classList.remove('active');
       loadView(pid);
-      if (itemsEl) itemsEl.innerHTML = '';
-      renderStrokes();
+      resetItemDom();
       if (emptyEl) emptyEl.hidden = true;
     }
     try {
@@ -360,7 +384,6 @@
       projectId = pid;
       loaded = true;
       items = Array.isArray(res?.items) ? res.items : [];
-      listSig = '';
       renderItems();
       if (!viewFromStorage) {
         if (items.length) fitView();
@@ -444,7 +467,6 @@
       for (const id of [...selectedItemIds]) {
         if (!items.some(item => item.id === id)) selectedItemIds.delete(id);
       }
-      listSig = '';
       renderItems();
       toast(message, 'success');
     } catch (error) {
@@ -721,7 +743,6 @@
       item.data = { ...(item.data || {}), x, y };
       updates.push({ id: item.id, x, y });
     }
-    listSig = '';
     try { await Promise.all(updates.map(update => api.updateBoardItem(update.id, { data: { x: update.x, y: update.y } }))); } catch (_) {}
     renderItems();
   });
@@ -758,7 +779,6 @@
       await api.deleteBoardItem(itemId);
       items = items.filter(it => it.id !== itemId);
       selectedItemIds.delete(itemId);
-      listSig = '';
       renderItems();
       toast(item.kind === 'note' ? '批注已删除' : '已从画布移除卡片（Block 保留）', 'info');
     } catch (error) {
@@ -778,7 +798,6 @@
       if (!res?.item) return;
       items.push(res.item);
       selectedItemIds = new Set([res.item.id]);
-      listSig = '';
       renderItems();
       const textEl = itemsEl.querySelector(`.board-note-text[data-note-id="${CSS.escape(res.item.id)}"]`);
       if (textEl) textEl.focus();
@@ -797,7 +816,6 @@
       return;
     }
     item.data = { ...(item.data || {}), text: value };
-    listSig = '';
     const promise = api.updateBoardItem(item.id, { data: { text: value } })
       .catch(() => {})
       .finally(() => { if (noteSavePromises.get(itemId) === promise) noteSavePromises.delete(itemId); });
@@ -852,7 +870,6 @@
         const idx = items.findIndex(it => it.id === itemId);
         if (idx >= 0) items[idx] = res.item;
       }
-      listSig = '';
       renderItems();
       toast('已发给 Orchestrator，已加入任务链', 'success');
       callbacks.onNoteSent?.(res);
@@ -897,7 +914,6 @@
       if (res?.item) {
         items.push(res.item);
         selectedItemIds = new Set([res.item.id]);
-        listSig = '';
         renderItems();
         toast('已生成报告卡', 'success');
       }

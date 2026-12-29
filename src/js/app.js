@@ -339,34 +339,35 @@
     window.open(`/compact.html?${q}`, '_blank', 'popup=yes,width=1080,height=720');
   }
 
-  async function openBlockWindow(blockId, conversationIdOverride = '') {
+  function compactBlockSeed(block) {
+    if (!block) return null;
+    // The live conversation snapshot carries the whole work process array; the
+    // detail window only needs the lightweight fields for first paint and
+    // fetches the full block/calls from the local API right after.
+    return { ...block, process: [] };
+  }
+
+  function openBlockWindow(blockId, conversationIdOverride = '') {
     if (!blockId) return;
     const activeConv = S.conversation;
     let conv = activeConv && (!conversationIdOverride || activeConv.id === conversationIdOverride) ? activeConv : null;
     let block = conv ? (conv.blocks || []).find(item => item.id === blockId) || null : null;
-    if (!conv && conversationIdOverride) {
-      try {
-        const res = await api.getConversation(conversationIdOverride);
-        conv = res?.conversation || null;
-        block = conv ? (conv.blocks || []).find(item => item.id === blockId) || null : null;
-      } catch (_) { conv = null; block = null; }
-    }
     if (!block && activeConv && activeConv.id === (conversationIdOverride || activeConv.id)) {
       block = YAH.state.blockById(blockId) || null;
       if (block) conv = conv || activeConv;
     }
     if (block?.kind === 'compact') { openCompactWindow(blockId); return; }
-    if (!block || !conv) return;
+    const conversationId = conv?.id || conversationIdOverride || activeConv?.id || '';
+    const projectId = conv?.projectId || S.activeProjectId || '';
     const payload = {
       blockId,
-      conversationId: conv.id,
-      projectId: conv.projectId || S.activeProjectId || '',
-      // First-paint snapshot: the detail window renders immediately and only
-      // refreshes calls/conversation from the API in the background.
-      seed: {
-        block,
+      conversationId,
+      projectId,
+      // Never block window open on fetching a huge conversation snapshot.
+      seed: block && conv && ['done', 'error', 'cancelled'].includes(block.status) ? {
+        block: compactBlockSeed(block),
         conversation: { id: conv.id, projectId: conv.projectId || null, title: conv.title || '', status: conv.status || '', skillVersions: conv.skillVersions || {} },
-      },
+      } : null,
     };
     if (window.yah?.openBlockWindow) {
       window.yah.openBlockWindow(payload).catch(() => {});
@@ -394,7 +395,7 @@
   function openReportWindow(blockId) {
     if (!blockId) return;
     const block = YAH.state.blockById(blockId);
-    const payload = { blockId, seed: block ? { block } : null };
+    const payload = { blockId, seed: block ? { block: { id: block.id, result: block.result || '' } } : null };
     if (window.yah?.openReportWindow) {
       window.yah.openReportWindow(payload).catch(() => {});
       return;
