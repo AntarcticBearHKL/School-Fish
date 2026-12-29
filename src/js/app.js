@@ -562,10 +562,17 @@
 
   function selectedSpaceParent() {
     const state = YAH.state.state;
+    const blocks = S.conversation?.blocks || [];
+    // A selected goal header forks from the tail of that task group.
+    if (state.selectedGoalId) {
+      const tailId = YAH.layout.goalTailForUnit(blocks, state.selectedGoalId);
+      const tail = tailId ? YAH.state.blockById(tailId) : null;
+      if (tail) return tail;
+    }
     const ids = Array.isArray(state.selectedBlockIds) ? state.selectedBlockIds : [];
     const id = state.selectedBlockId || ids[ids.length - 1] || null;
     const selected = id ? YAH.state.blockById(id) : null;
-      if (selected) {
+    if (selected) {
       let base = selected;
       // Background process nodes are not chain nodes: continue from their
       // creator's main chain instead.
@@ -581,6 +588,12 @@
         const next = nextId ? YAH.state.blockById(nextId) : null;
         if (next) base = next;
       }
+      // Agent root selected -> branch a new top-level goal from the Agent.
+      if (base.kind === 'agent') return base;
+      // Branching is on the task group: any inner node forks from the tail of
+      // its goal frame as a whole instead of walking into later groups.
+      const goalTailId = YAH.layout.goalTailForBlock(blocks, base.id);
+      if (goalTailId) return YAH.state.blockById(goalTailId) || base;
       return lastChainNode(base);
     }
     // Nothing selected: new requirements branch directly from the Agent root.
@@ -592,13 +605,17 @@
     const projectId = S.conversation.projectId || currentProjectId();
     const project = (S.projects || []).find(item => item.id === projectId);
     const parent = selectedSpaceParent();
+    const blocks = S.conversation?.blocks || [];
     const chainAfter = parent && parent.kind !== 'agent';
+    const goalFork = !!(YAH.state.state.selectedGoalId) || !!(parent && YAH.layout.goalTailForBlock(blocks, parent.id));
     spaceProjectId = projectId || null;
     spaceParentId = parent?.id || null;
     spaceSavedView = YAH.canvas.getView();
     spaceProject.textContent = project?.name || 'Dev';
-    if (spaceMode) spaceMode.textContent = chainAfter ? '队列需求' : '新需求';
-    spaceInput.placeholder = chainAfter ? '输入要加入链尾队列的新需求…' : '输入新需求…';
+    if (spaceMode) spaceMode.textContent = chainAfter ? (goalFork ? '分叉任务组' : '队列需求') : '新需求';
+    spaceInput.placeholder = chainAfter
+      ? (goalFork ? '输入要从该任务组分叉的新需求…' : '输入要加入链尾队列的新需求…')
+      : '输入新需求…';
     spaceError.textContent = '';
     spaceOverlay.classList.add('open');
     spaceOverlay.setAttribute('aria-hidden', 'false');
@@ -703,7 +720,7 @@
   }
 
   function clearSelection() {
-    YAH.state.setSelection([], null);
+    YAH.state.clearSelection();
     YAH.canvas.render();
   }
 

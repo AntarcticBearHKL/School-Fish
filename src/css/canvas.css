@@ -351,21 +351,27 @@ body.node-dragging-active, body.node-dragging-active * { user-select: none !impo
   box-shadow: 0 0 0 3px rgba(185, 111, 61, 0.045), 0 4px 14px rgba(15, 23, 42, 0.045);
 }
 .goal-box.goal-error { border-color: #ecd3cf; }
+.goal-box.selected {
+  border-color: var(--accent);
+  background: #fffaf6;
+  box-shadow: 0 0 0 2px rgba(185, 111, 61, 0.16), 0 4px 14px rgba(15, 23, 42, 0.05);
+}
 .goal-box.collapsed { padding-bottom: 0; }
 .goal-head {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
+  flex-direction: column;
+  gap: 2px;
   margin: 0 -14px;
-  padding: 0 8px 0 10px;
+  padding: 6px 8px 4px 10px;
   border-bottom: 1px solid #f0f1f3;
-  cursor: default;
+  cursor: pointer;
   user-select: none;
 }
 .goal-box.collapsed .goal-head { border-bottom-color: transparent; }
+.goal-head-main { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.goal-head-sub { display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; }
 .goal-grip { flex: none; color: #c3c9d2; font-size: 11px; line-height: 1; letter-spacing: -1px; }
-.goal-label { flex: none; color: #5f6b7a; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; }
+.goal-question { flex: 1; min-width: 0; overflow: hidden; color: #2f3742; font-size: 11px; font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .goal-dot { flex: none; width: 5px; height: 5px; margin-left: 1px; border-radius: 50%; background: #4f8a60; }
 .goal-box.goal-running .goal-dot { background: #b96f3d; animation: nodeProgressPulse 1.2s ease-in-out infinite; }
 .goal-box.goal-paused .goal-dot { background: #c08a3e; }
@@ -406,6 +412,8 @@ body.node-dragging-active, body.node-dragging-active * { user-select: none !impo
 
 /* Connectors between cards inside a goal frame (above the frame background,
    below the cards). */
+.edge-arrow { fill: none; stroke: var(--edge-color, #c9ced6); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; opacity: 0.85; pointer-events: none; }
+.edge-arrow.active { stroke: var(--edge-color, var(--accent)); opacity: 1; }
 .goal-wires { position: absolute; left: 0; top: 0; z-index: 0; overflow: visible; pointer-events: none; }
 .goal-wire { fill: none; stroke: var(--goal-link-color, #c3c9d2); stroke-width: 1.4; stroke-linecap: round; opacity: 0.9; }
 .goal-wire.active { stroke: var(--goal-link-color, var(--accent)); stroke-width: 2; opacity: 1; }

@@ -55,9 +55,9 @@
     return drillLayers[drillLayers.length - 1] || null;
   }
   const stackOpenIds = new Set();
-  // Goal frames (one O/W/O... chain per requirement) fold in place without
-  // hiding their content permanently: only the header stays while collapsed.
-  const goalCollapsed = new Set();
+  // Goal frames (one O/W/O... chain per question) are collapsed by default;
+  // the header (question + O/W counts + status) stays visible and connected.
+  const goalExpanded = new Set();
   // Small gap between fully visible sheets in a stack. Cards never overlap;
   // long chains still fold older entries into the count circle.
   const STACK_GAP = 10;
@@ -256,7 +256,9 @@
       const d = roundedPath(points, edge.type === 'main' ? 0 : 8);
       const color = YAH.worktreeColors ? YAH.worktreeColors.edgeColor({ from: edge.fromBlockId, to: edge.toBlockId }, byId, colors) : '';
       const style = color ? ` style="--edge-color:${color}"` : '';
-      return `<path class="edge-path ${edge.type || 'main'}${isActive ? ' active' : ''}" d="${d}"${style} />`;
+      const end = points[points.length - 1];
+      const arrow = `M ${(end.x - 3.1).toFixed(2)} ${(end.y - 4).toFixed(2)} L ${end.x.toFixed(2)} ${end.y.toFixed(2)} L ${(end.x + 3.1).toFixed(2)} ${(end.y - 4).toFixed(2)}`;
+      return `<path class="edge-path ${edge.type || 'main'}${isActive ? ' active' : ''}" d="${d}"${style} /><path class="edge-arrow${isActive ? ' active' : ''}" d="${arrow}"${style} />`;
     };
     // Collapsed long chain: the count circle is the visible top of the stack,
     // so it needs its own vertical connector down to the first visible sheet.
@@ -478,7 +480,7 @@
     if (!el) return false;
     const ownerGoal = el.closest?.('.goal-box');
     if (ownerGoal && ownerGoal.classList.contains('collapsed')) {
-      goalCollapsed.delete(ownerGoal.dataset.unitId || '');
+      goalExpanded.add(ownerGoal.dataset.unitId || '');
       render({ preserveView: true });
       el = nodeEls.get(blockId);
     }
@@ -876,18 +878,25 @@
     if (members.some(block => block.inputMeta?.terminated)) return 'terminated';
     return 'done';
   }
+  function goalQuestionOf(members) {
+    const firstOrch = members.find(block => block && block.kind === 'task');
+    if (!firstOrch) return '任务组';
+    const raw = String(firstOrch.input || firstOrch.inputMeta?.title || '').trim();
+    if (!raw) return '（空提问）';
+    return YAH.nodeCard?.cleanInline ? YAH.nodeCard.cleanInline(raw) : raw.replace(/\s+/g, ' ');
+  }
   function goalHeaderHtml(info) {
     const { esc } = YAH.dom;
-    const toggleTitle = info.collapsed ? '展开目标' : '收起目标';
+    const toggleTitle = info.collapsed ? '展开任务组' : '收起任务组';
     const toggleSvg = info.collapsed
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>'
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
     const focusSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M9 20H4v-5"/><path d="M15 20h5v-5"/></svg>';
     const stopSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
     const stop = info.canTerminate
-      ? `<button class="goal-btn goal-btn-stop" type="button" data-goal-action="terminate" title="终止目标" aria-label="终止目标">${stopSvg}</button>`
+      ? `<button class="goal-btn goal-btn-stop" type="button" data-goal-action="terminate" title="终止任务组" aria-label="终止任务组">${stopSvg}</button>`
       : '';
-    return `<span class="goal-grip" aria-hidden="true">⋮⋮</span><span class="goal-label">目标</span><span class="goal-dot" aria-hidden="true"></span><span class="goal-meta">O${info.orchCount} · W${info.groupCount}</span><div class="goal-actions"><button class="goal-btn" type="button" data-goal-action="toggle" title="${esc(toggleTitle)}" aria-label="${esc(toggleTitle)}">${toggleSvg}</button><button class="goal-btn" type="button" data-goal-action="focus" title="聚焦目标" aria-label="聚焦目标">${focusSvg}</button>${stop}</div>`;
+    return `<div class="goal-head-main"><span class="goal-grip" aria-hidden="true">⋮⋮</span><span class="goal-question" title="${esc(info.questionTitle)}">${esc(info.question)}</span></div><div class="goal-head-sub"><span class="goal-dot" aria-hidden="true"></span><span class="goal-meta">O${info.orchCount} · W${info.groupCount}</span><div class="goal-actions"><button class="goal-btn" type="button" data-goal-action="toggle" title="${esc(toggleTitle)}" aria-label="${esc(toggleTitle)}">${toggleSvg}</button><button class="goal-btn" type="button" data-goal-action="focus" title="聚焦任务组" aria-label="聚焦任务组">${focusSvg}</button>${stop}</div></div>`;
   }
   function focusGoal(unitId) {
     const pos = layoutData?.positions?.get(unitId);
@@ -924,23 +933,37 @@
   });
   nodesEl.addEventListener('click', ev => {
     const btn = ev.target.closest?.('[data-goal-action]');
-    if (!btn) return;
-    const wrapper = btn.closest?.('.goal-box');
+    if (btn) {
+      const wrapper = btn.closest?.('.goal-box');
+      const unitId = wrapper?.dataset.unitId || '';
+      if (!unitId) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const action = btn.dataset.goalAction || '';
+      if (action === 'toggle') {
+        if (goalExpanded.has(unitId)) goalExpanded.delete(unitId);
+        else goalExpanded.add(unitId);
+        render({ preserveView: true });
+        scheduleDrawEdges();
+      } else if (action === 'focus') {
+        focusGoal(unitId);
+      } else if (action === 'terminate') {
+        terminateGoal(unitId);
+      }
+      return;
+    }
+    // Clicking the goal header (outside its buttons) selects the task group so
+    // Space forks from this group rather than from an individual inner Block.
+    const head = ev.target.closest?.('.goal-head');
+    if (!head) return;
+    const wrapper = head.closest?.('.goal-box');
     const unitId = wrapper?.dataset.unitId || '';
     if (!unitId) return;
     ev.preventDefault();
     ev.stopPropagation();
-    const action = btn.dataset.goalAction || '';
-    if (action === 'toggle') {
-      if (goalCollapsed.has(unitId)) goalCollapsed.delete(unitId);
-      else goalCollapsed.add(unitId);
-      render({ preserveView: true });
-      scheduleDrawEdges();
-    } else if (action === 'focus') {
-      focusGoal(unitId);
-    } else if (action === 'terminate') {
-      terminateGoal(unitId);
-    }
+    clearAuxSelection();
+    YAH.state.setGoalSelection?.(unitId);
+    render({ preserveView: true });
   });
 
   function render(options = {}) {
@@ -991,7 +1014,7 @@
       lastConversationId = conv?.id || '';
       userMovedView = false;
       auxSelectedId = '';
-      goalCollapsed.clear();
+      goalExpanded.clear();
     }
     if (!blocks.length) {
       layoutData = null;
@@ -1094,15 +1117,21 @@
       const wrapper = unitEls.get(unit.id);
       if (!wrapper) continue;
       const members = unit.blockIds.map(id => byId.get(id)).filter(Boolean);
-      const collapsed = goalCollapsed.has(unit.id);
+      // Composing a new requirement (virtual/optimistic draft) opens its goal.
+      if (members.some(block => block.inputMeta?.virtual || block.inputMeta?.optimistic)) goalExpanded.add(unit.id);
+      const collapsed = !goalExpanded.has(unit.id);
+      const questionRaw = goalQuestionOf(members);
       const info = {
         members,
         collapsed,
+        question: questionRaw,
+        questionTitle: questionRaw.length > 400 ? `${questionRaw.slice(0, 399)}…` : questionRaw,
         orchCount: members.filter(block => block.kind === 'task').length,
         groupCount: members.filter(block => block.kind === 'group').length,
         canTerminate: members.some(isActiveGoalBlock),
       };
-      wrapper.className = `goal-box goal-${goalStatusOf(members)}${collapsed ? ' collapsed' : ''}`;
+      const goalSelected = YAH.state.state.selectedGoalId === unit.id;
+      wrapper.className = `goal-box goal-${goalStatusOf(members)}${collapsed ? ' collapsed' : ''}${goalSelected ? ' selected' : ''}`;
       const head = wrapper._goalHead;
       if (head) {
         const html = goalHeaderHtml(info);

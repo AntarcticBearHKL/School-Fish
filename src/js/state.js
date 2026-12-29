@@ -15,6 +15,7 @@
     conversation: null, // { id, title, projectId, status, requirementInput, blocks, skillVersions }
     selectedBlockId: null,
     selectedBlockIds: [],
+    selectedGoalId: null,
   };
 
   function projectOfConversation(conversationId) {
@@ -33,6 +34,12 @@
   function clearSelection() {
     state.selectedBlockIds = [];
     state.selectedBlockId = null;
+    state.selectedGoalId = null;
+  }
+  function setGoalSelection(goalId) {
+    state.selectedBlockIds = [];
+    state.selectedBlockId = null;
+    state.selectedGoalId = goalId ? String(goalId) : null;
   }
   function setSelection(ids, primaryId = null) {
     const valid = new Set((state.conversation?.blocks || []).map(b => b.id));
@@ -41,6 +48,7 @@
       if (valid.has(id) && !next.includes(id)) next.push(id);
     }
     state.selectedBlockIds = next;
+    if (next.length) state.selectedGoalId = null;
     if (primaryId && next.includes(primaryId)) state.selectedBlockId = primaryId;
     else if (state.selectedBlockId && next.includes(state.selectedBlockId)) { /* keep primary */ }
     else state.selectedBlockId = next[next.length - 1] || null;
@@ -71,7 +79,10 @@
     const kept = (state.selectedBlockIds || []).filter(id => valid.has(id));
     const primaryValid = !!(state.selectedBlockId && valid.has(state.selectedBlockId));
     if (kept.length) setSelection(kept, primaryValid ? state.selectedBlockId : null);
-    else clearSelection();
+    else if (state.selectedGoalId) {
+      const rootId = String(state.selectedGoalId).replace(/^goal:/, '');
+      if (!valid.has(rootId)) state.selectedGoalId = null;
+    } else clearSelection();
   }
   function upsertBlock(block) {
     if (!state.conversation || !block || block.conversationId !== state.conversation.id) return false;
@@ -91,5 +102,5 @@
     return { id: ref.id, version: ref.version, name: skill?.name || ref.id, content: [] };
   }
 
-  YAH.state = { state, projectOfConversation, currentRoot, blockById, replaceProjectList, setConversation, upsertBlock, resolveSkill, clearSelection, setSelection };
+  YAH.state = { state, projectOfConversation, currentRoot, blockById, replaceProjectList, setConversation, upsertBlock, resolveSkill, clearSelection, setSelection, setGoalSelection };
 })();

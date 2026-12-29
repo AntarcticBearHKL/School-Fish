@@ -13,9 +13,9 @@
   const Y0 = 24;
   const MARGIN = 36;
   const BOTTOM_HEIGHT = 220;
-  // Vertical connector distance between connected units: tight, so the
-  // canvas chain reads as one compact column with only a hairline connector.
-  const EDGE_GAP = 10;
+  // Vertical connector distance between connected units: compact chain with
+  // room for a visible hairline + arrowhead.
+  const EDGE_GAP = 16;
 
   function unitWidth(unit) {
     return unit?.type === 'goal' ? GOAL_WIDTH : NODE_W;
@@ -310,5 +310,23 @@
     };
   }
 
-  YAH.layout = { compute, buildUnits, placeUnits, unitWidth, NODE_W, GOAL_WIDTH, ROW_GAP, EDGE_GAP, Y0 };
+  // Tail Block of the goal frame containing a Block / matching a goal unit id.
+  // New requirement branching attaches to this tail so the fork happens on the
+  // task group as a whole.
+  function goalTailForBlock(blocks, blockId) {
+    if (!blockId) return '';
+    const model = buildUnits(blocks || []);
+    const unit = model.unitByBlock.get(blockId);
+    if (!unit || unit.type !== 'goal') return '';
+    return unit.blockIds[unit.blockIds.length - 1] || '';
+  }
+  function goalTailForUnit(blocks, unitId) {
+    if (!unitId) return '';
+    const model = buildUnits(blocks || []);
+    const unit = model.unitById.get(unitId);
+    if (!unit || unit.type !== 'goal') return '';
+    return unit.blockIds[unit.blockIds.length - 1] || '';
+  }
+
+  YAH.layout = { compute, buildUnits, placeUnits, unitWidth, goalTailForBlock, goalTailForUnit, NODE_W, GOAL_WIDTH, ROW_GAP, EDGE_GAP, Y0 };
 })();
