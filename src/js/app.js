@@ -10,8 +10,6 @@
   const toastStack = document.getElementById('toast-stack');
   const spaceOverlay = document.getElementById('space-overlay');
   const spaceInput = document.getElementById('space-input');
-  const spaceProject = document.getElementById('space-project');
-  const spaceMode = document.getElementById('space-mode');
   const spaceError = document.getElementById('space-error');
   const notifyPanel = document.getElementById('notify-panel');
   const notifyBody = document.getElementById('notify-body');
@@ -519,24 +517,8 @@
     return (S.conversation?.blocks || []).find(block => block.kind === 'agent') || null;
   }
 
-  function updateComposerContext(chain = null) {
-    if (!spaceProject) return;
-    const conv = S.conversation;
-    if (!conv) {
-      spaceProject.textContent = '未选择任务';
-      if (spaceMode) spaceMode.textContent = '';
-      return;
-    }
-    const projectId = conv.projectId || currentProjectId();
-    const project = (S.projects || []).find(item => item.id === projectId);
-    spaceProject.textContent = project?.name || 'Dev';
-    const branch = chain?.branch || YAH.canvas?.getActiveChainBranch?.() || '';
-    if (spaceMode) spaceMode.textContent = branch || '当前链';
-  }
-
   function focusComposer() {
     if (!S.conversation) { toast('请先新建或选择一个任务'); return; }
-    updateComposerContext();
     autoGrowSpace();
     requestAnimationFrame(() => spaceInput.focus());
   }
@@ -591,7 +573,6 @@
       YAH.canvas.render();
       spaceInput.value = text;
       autoGrowSpace();
-      updateComposerContext();
       spaceError.textContent = error.message || '提交失败';
     } finally {
       spaceSubmitting = false;
@@ -907,7 +888,6 @@
     onTaskForked: res => handleTaskForked(res),
     onNewQuestion: () => openSpace(),
     onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
-    onChainChanged: chain => updateComposerContext(chain),
   });
   YAH.board?.configure({
     onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
