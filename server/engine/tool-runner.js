@@ -82,6 +82,14 @@ function normalizeToolOutcome(value, startedAt) {
   if (value && typeof value === 'object' && value.__timeout) {
     return { ok: false, errorKind: 'timeout', error: value.error || 'tool timed out', output: '', durationMs };
   }
+  if (value && typeof value === 'object' && value.__yahShellBatch === true) {
+    return {
+      ok: true,
+      output: tools.truncate(String(value.text || '')),
+      durationMs: Math.max(durationMs, Number(value.durationMs) || 0),
+      subResults: Array.isArray(value.subResults) ? value.subResults : [],
+    };
+  }
   const output = tools.truncate(value == null ? '' : (typeof value === 'string' ? value : JSON.stringify(value)));
   return { ok: true, output, durationMs };
 }
@@ -204,6 +212,7 @@ function resultItem(call, outcome) {
     item.errorKind = outcome.errorKind || 'tool_error';
     item.error = outcome.error || 'tool failed';
   }
+  if (Array.isArray(outcome.subResults)) item.subResults = outcome.subResults;
   return item;
 }
 

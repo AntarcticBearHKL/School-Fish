@@ -8,7 +8,7 @@ const { StringDecoder } = require('node:string_decoder');
 const store = require('../store');
 const shellConfig = require('../shell-config');
 const githubAuth = require('../github-token');
-const { MAX_OUTPUT, text, workspace, resolvePath, assertInside, truncate } = require('./common');
+const { MAX_OUTPUT, workspace, resolvePath, assertInside, truncate } = require('./common');
 const { needsApproval } = require('./shell-approval');
 const processGuard = require('./process-guard');
 
@@ -65,29 +65,140 @@ function shellInvocation() {
   return resolved;
 }
 
+function shellCommands(args = {}) {
+  const raw = args && args.commands !== undefined ? args.commands : args?.command;
+  if (Array.isArray(raw)) return raw.map(value => String(value ?? ''));
+  if (typeof raw === 'string') return [raw];
+  return [];
+}
+
+function runOneShellCommand(command, { cwd, resolved, isWin, signal, blockId }) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { resolve('command cancelled'); return; }
+    let invocation;
+    try {
+      invocation = prepareInvocation(resolved, command, isWin);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    let child;
+    try {
+      child = spawn(invocation.command, invocation.args, {
+        cwd,
+        env: commandEnvironment(),
+        windowsHide: true,
+      });
+    } catch (error) {
+      removeDir(invocation.temp?.dir);
+      reject(new Error(`Failed to start shell (${resolved.label} · ${resolved.path}): ${error.message}`));
+      return;
+    }
+    processGuard.trackProcess(blockId, child.pid, { kind: 'shell' });
+    const releaseRoot = () => {
+      if (blockId && child.pid) processGuard.forgetProcess(blockId, child.pid);
+    };
+    const snapshotChildren = () => {
+      if (!blockId || !child.pid) { releaseRoot(); return; }
+      processGuard.captureDescendants(blockId, child.pid)
+        .catch(() => {})
+        .finally(releaseRoot);
+    };
+    const killTree = () => {
+      if (blockId && child.pid) {
+        processGuard.killPidTree(child.pid);
+        releaseRoot();
+      } else {
+        try { child.kill(); } catch (_) {}
+      }
+    };
+    let output = '';
+    let settled = false;
+    let onAbort = null;
+    const decoders = { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') };
+    const append = (chunk, stream) => {
+      const piece = decoders[stream].write(chunk);
+      if (!piece) return;
+      output += piece;
+      if (output.length > MAX_OUTPUT * 2) output = output.slice(0, MAX_OUTPUT * 2);
+    };
+    child.stdout.on('data', chunk => append(chunk, 'out'));
+    child.stderr.on('data', chunk => append(chunk, 'err'));
+    const cleanup = () => {
+      if (signal && onAbort) {
+        try { signal.removeEventListener('abort', onAbort); } catch (_) {}
+        onAbort = null;
+      }
+      if (!invocation.temp) return;
+      const dir = invocation.temp.dir;
+      invocation.temp = null;
+      removeDir(dir);
+    };
+    if (signal) {
+      onAbort = () => {
+        if (settled) return;
+        settled = true;
+        killTree();
+        resolve(truncate(`command cancelled\n${output}`));
+        cleanup();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    child.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      releaseRoot();
+      cleanup();
+      reject(new Error(`Failed to start shell (${resolved.label} · ${resolved.path}): ${error.message}`));
+    });
+    child.on('close', (code) => {
+      if (settled) { cleanup(); return; }
+      settled = true;
+      output += decoders.out.end() + decoders.err.end();
+      snapshotChildren();
+      resolve(truncate(`exit ${code}\n${output}`));
+      cleanup();
+    });
+  });
+}
+
+function cancelledBatch(commands) {
+  const list = commands.length ? commands : [''];
+  const subResults = list.map(command => ({ command, ok: true, output: 'command cancelled', durationMs: 0 }));
+  const text = subResults.map((result, index) => `[${index + 1}/${subResults.length}] ${result.command}\n${result.output}`).join('\n\n');
+  return { __yahShellBatch: true, text: truncate(text), subResults, durationMs: 0 };
+}
+
 const shell = {
   name: 'shell',
-  description: 'Run a shell command in the project workspace and return its stdout, stderr and exit code unchanged. Leftover processes are killed when the Block reaches any terminal state; when timeoutMs elapses, ask the user whether to continue waiting.',
+  description: 'Execute one or more shell commands in parallel in the project workspace and return each command\'s stdout, stderr and exit code unchanged. Put multiple independent commands in the `commands` array of one call; they run concurrently and behave like separate shell calls. Leftover processes are killed when the Block reaches any terminal state; when timeoutMs elapses, ask the user whether to continue waiting.',
   parameters: {
     type: 'object',
     properties: {
-      command: { type: 'string' },
-      cwd: { type: 'string', description: 'Optional working directory, relative to the project directory' },
+      commands: {
+        type: 'array',
+        items: { type: 'string' },
+        minItems: 1,
+        description: 'Shell command strings to execute in parallel',
+      },
+      workdir: { type: 'string', description: 'Optional working directory, relative to the project directory' },
       timeoutMs: { type: 'integer', description: 'Milliseconds to wait before asking whether to continue (default 120000; 0 disables)' },
     },
-    required: ['command'],
+    required: ['commands'],
   },
-  parallelSafe: false,
+  parallelSafe: true,
   requiresApproval(args, ctx = null) {
-    const cmd = text(args.command);
+    const commands = shellCommands(args).filter(cmd => String(cmd).trim());
+    if (!commands.length) return false;
     let cwd = '';
     try {
-      cwd = args.cwd ? resolvePath(ctx, args.cwd) : workspace(ctx);
+      const dirArg = args?.workdir || args?.cwd;
+      cwd = dirArg ? resolvePath(ctx, dirArg) : workspace(ctx);
     } catch (_) { cwd = ''; }
     const roots = Array.isArray(ctx?.workspaceDirs)
       ? ctx.workspaceDirs.map(dir => String(dir || '').trim()).filter(Boolean)
       : (cwd ? [cwd] : []);
-    return needsApproval(cmd, { workspaceDirs: roots, cwd: cwd || undefined });
+    return commands.some(cmd => needsApproval(cmd, { workspaceDirs: roots, cwd: cwd || undefined }));
   },
   timeoutMs: 0,
   timeoutFor(args = {}) {
@@ -103,87 +214,52 @@ const shell = {
     return 120000;
   },
   async execute(args, ctx) {
-    const cwd = args.cwd ? resolvePath(ctx, args.cwd) : workspace(ctx);
+    const dirArg = args?.workdir || args?.cwd;
+    const cwd = dirArg ? resolvePath(ctx, dirArg) : workspace(ctx);
     assertInside(ctx, cwd);
-    const command = String(args.command ?? '');
+    const commands = shellCommands(args);
+    if (!commands.length) throw new Error('commands must contain at least one shell command');
     const signal = ctx?.signal && typeof ctx.signal.addEventListener === 'function' ? ctx.signal : null;
-    if (signal?.aborted) return 'command cancelled';
+    if (signal?.aborted) return commands.length === 1 ? 'command cancelled' : cancelledBatch(commands);
     const resolved = shellInvocation();
     const isWin = process.platform === 'win32';
-    const invocation = prepareInvocation(resolved, command, isWin);
-    return await new Promise((resolve, reject) => {
-      const child = spawn(invocation.command, invocation.args, {
-        cwd,
-        env: commandEnvironment(),
-        windowsHide: true,
-      });
-      const blockId = String(ctx?.blockId || '').trim();
-      processGuard.trackProcess(blockId, child.pid, { kind: 'shell' });
-      const releaseRoot = () => {
-        if (blockId && child.pid) processGuard.forgetProcess(blockId, child.pid);
-      };
-      const snapshotChildren = () => {
-        if (!blockId || !child.pid) { releaseRoot(); return; }
-        processGuard.captureDescendants(blockId, child.pid)
-          .catch(() => {})
-          .finally(releaseRoot);
-      };
-      const killTree = () => {
-        if (blockId && child.pid) {
-          processGuard.killPidTree(child.pid);
-          releaseRoot();
-        } else {
-          try { child.kill(); } catch (_) {}
-        }
-      };
-      let output = '';
-      let settled = false;
-      let onAbort = null;
-      const decoders = { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') };
-      const append = (chunk, stream) => {
-        const piece = decoders[stream].write(chunk);
-        if (!piece) return;
-        output += piece;
-        if (output.length > MAX_OUTPUT * 2) output = output.slice(0, MAX_OUTPUT * 2);
-      };
-      child.stdout.on('data', chunk => append(chunk, 'out'));
-      child.stderr.on('data', chunk => append(chunk, 'err'));
-      const cleanup = () => {
-        if (signal && onAbort) {
-          try { signal.removeEventListener('abort', onAbort); } catch (_) {}
-          onAbort = null;
-        }
-        if (!invocation.temp) return;
-        const dir = invocation.temp.dir;
-        invocation.temp = null;
-        removeDir(dir);
-      };
-      if (signal) {
-        onAbort = () => {
-          if (settled) return;
-          settled = true;
-          killTree();
-          resolve(truncate(`command cancelled\n${output}`));
-          cleanup();
+    const blockId = String(ctx?.blockId || '').trim();
+    if (commands.length === 1) {
+      return await runOneShellCommand(commands[0], { cwd, resolved, isWin, signal, blockId });
+    }
+    const startedAt = Date.now();
+    const results = await Promise.all(commands.map(async (command, index) => {
+      const commandStartedAt = Date.now();
+      try {
+        const output = await runOneShellCommand(command, { cwd, resolved, isWin, signal, blockId });
+        return { index, command, ok: true, output, durationMs: Math.max(0, Date.now() - commandStartedAt) };
+      } catch (error) {
+        return {
+          index,
+          command,
+          ok: false,
+          output: '',
+          error: String(error?.message || error || 'shell failed'),
+          durationMs: Math.max(0, Date.now() - commandStartedAt),
         };
-        signal.addEventListener('abort', onAbort, { once: true });
       }
-      child.on('error', (error) => {
-        if (settled) return;
-        settled = true;
-        releaseRoot();
-        cleanup();
-        reject(new Error(`Failed to start shell (${resolved.label} · ${resolved.path}): ${error.message}`));
-      });
-      child.on('close', (code) => {
-        if (settled) { cleanup(); return; }
-        settled = true;
-        output += decoders.out.end() + decoders.err.end();
-        snapshotChildren();
-        resolve(truncate(`exit ${code}\n${output}`));
-        cleanup();
-      });
-    });
+    }));
+    const text = results.map((result, index) => {
+      const head = `[${index + 1}/${results.length}] ${result.command}`;
+      return `${head}\n${result.ok !== false ? result.output : `shell error: ${result.error}`}`;
+    }).join('\n\n');
+    return {
+      __yahShellBatch: true,
+      text: truncate(text),
+      subResults: results.map(result => ({
+        command: result.command,
+        ok: result.ok !== false,
+        output: result.ok !== false ? truncate(result.output) : '',
+        ...(result.ok === false ? { error: result.error, errorKind: 'tool_error' } : {}),
+        durationMs: Math.max(0, Number(result.durationMs) || 0),
+      })),
+      durationMs: Math.max(0, Date.now() - startedAt),
+    };
   },
 };
 
@@ -277,4 +353,4 @@ function runShellCommand(command, cwd, options = {}) {
   });
 }
 
-module.exports = { shell, runShellCommand };
+module.exports = { shell, shellCommands, runShellCommand };

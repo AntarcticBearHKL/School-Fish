@@ -320,7 +320,7 @@
 
     function buildTabs(block, conv) {
       const out = [];
-      const process = Array.isArray(block.process) ? block.process : [];
+      const process = dom.processItemsForDisplay ? dom.processItemsForDisplay(block.process) : (Array.isArray(block.process) ? block.process : []);
       const overviewInfo = nodeInfo(block);
       out.push({ key: 'node', label: 'NODE', html: nodeTabHtml(block), info: overviewInfo });
 
@@ -449,15 +449,20 @@
             const paired = item.callId ? resultByCallId.get(item.callId) : null;
             const duration = paired ? dom.formatDuration(Number(paired.durationMs) || 0) : '';
             if (paired && item.callId) renderedResults.add(item.callId);
+            const pendingCallId = item.pendingCallId || item.callId;
+            const pendingMatch = !!(pendingBlock && pendingBlock.pending?.toolCallId === pendingCallId);
+            const primaryPending = item.virtualShellIndex === undefined || item.virtualShellIndex === 0;
             let resultHtml;
             if (paired) {
               if (paired.ok === false) resultHtml = plain(paired.error || paired.output || 'Failed', 'tool-error');
               else resultHtml = plain(paired.output || '—');
-            } else if (pendingBlock && pendingBlock.pending?.toolCallId === item.callId) {
-              pendingRendered = true;
+            } else if (pendingMatch) {
+              if (primaryPending) pendingRendered = true;
               if (pendingBlock.pending.type === 'approval') {
                 const timedOut = !!pendingBlock.pending.payload?.timeout;
-                resultHtml = `<div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? 'Keep waiting' : 'Allow'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? 'Stop tool' : 'Deny'}</button></div>`;
+                resultHtml = primaryPending
+                  ? `<div class="pending-actions"><button class="subbtn primary" type="button" data-pending-action="allow">${timedOut ? 'Keep waiting' : 'Allow'}</button><button class="subbtn danger" type="button" data-pending-action="deny">${timedOut ? 'Stop tool' : 'Deny'}</button></div>`
+                  : plain('Waiting for approval');
               } else {
                 resultHtml = '<div class="pane-empty">Waiting for answer</div>';
               }
@@ -466,7 +471,7 @@
               resultHtml = plain(waitingText);
             }
             const html = `<section class="tool-section"><h3 class="tool-title">Arguments</h3>${plain(argsText)}</section><section class="tool-section"><h3 class="tool-title">Result</h3>${resultHtml}</section>`;
-            out.push({ key: `${keyPrefix}call:${item.callId || pi}`, label, duration, html, pendingApproval: !!(pendingBlock && pendingBlock.pending?.toolCallId === item.callId && pendingBlock.pending.type === 'approval'), info: infoForRound(item.round, block) });
+            out.push({ key: `${keyPrefix}call:${item.callId || pi}`, label, duration, html, pendingApproval: !!(pendingMatch && primaryPending && pendingBlock.pending.type === 'approval'), info: infoForRound(item.round, block) });
           } else if (item.kind === 'tool_result') {
             if (item.callId && renderedResults.has(item.callId)) continue;
             if (item.callId) renderedResults.add(item.callId);

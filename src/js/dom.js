@@ -179,6 +179,84 @@
     }
     return rest.slice(0, 140);
   }
+  function shellCommandList(item) {
+    if (!item || item.kind !== 'tool_call' || String(item.name || '') !== 'shell') return [];
+    const args = item.arguments;
+    if (!args || typeof args !== 'object') return [];
+    if (Array.isArray(args.commands)) return args.commands.map(value => String(value ?? ''));
+    if (typeof args.commands === 'string') return [args.commands];
+    if (typeof args.command === 'string') return [args.command];
+    return [];
+  }
+  function shellDisplayArgs(args, command) {
+    const next = args && typeof args === 'object' ? { ...args } : {};
+    delete next.commands;
+    next.command = command;
+    return next;
+  }
+  // The model-facing shell tool accepts a commands array in one call, but the
+  // UI presents each command as its own ordinary shell tool call/result.
+  function processItemsForDisplay(items) {
+    const list = Array.isArray(items) ? items : [];
+    const results = new Map();
+    for (const item of list) {
+      if (item && item.kind === 'tool_result' && item.callId) results.set(item.callId, item);
+    }
+    const expandedCallIds = new Set();
+    for (const item of list) {
+      if (!item || item.kind !== 'tool_call' || !item.callId) continue;
+      if (shellCommandList(item).length > 1) expandedCallIds.add(item.callId);
+    }
+    const out = [];
+    for (const item of list) {
+      if (!item) continue;
+      if (item.kind === 'tool_call' && String(item.name || '') === 'shell') {
+        const commands = shellCommandList(item);
+        if (commands.length === 1) {
+          out.push({ ...item, arguments: shellDisplayArgs(item.arguments, commands[0]) });
+          continue;
+        }
+        if (commands.length > 1 && item.callId) {
+          const paired = results.get(item.callId) || null;
+          const subResults = Array.isArray(paired?.subResults) ? paired.subResults : [];
+          for (let i = 0; i < commands.length; i += 1) {
+            const virtualId = `${item.callId}#${i + 1}`;
+            out.push({
+              ...item,
+              callId: virtualId,
+              originalCallId: item.callId,
+              pendingCallId: item.callId,
+              virtualShellIndex: i,
+              arguments: shellDisplayArgs(item.arguments, commands[i]),
+            });
+            if (!paired) continue;
+            const sub = subResults[i] || null;
+            const ok = sub ? sub.ok !== false : paired.ok !== false;
+            const result = {
+              kind: 'tool_result',
+              callId: virtualId,
+              originalCallId: item.callId,
+              name: 'shell',
+              ok,
+              output: sub ? String(sub.output || '') : String(paired.output || ''),
+              durationMs: sub && sub.durationMs != null ? Math.max(0, Number(sub.durationMs) || 0) : Math.max(0, Number(paired.durationMs) || 0),
+              at: sub?.at || paired.at || Date.now(),
+            };
+            if (!ok) {
+              result.errorKind = sub?.errorKind || paired.errorKind || 'tool_error';
+              result.error = sub?.error || paired.error || 'tool failed';
+            }
+            out.push(result);
+          }
+          continue;
+        }
+      }
+      if (item.kind === 'tool_result' && item.callId && expandedCallIds.has(item.callId)) continue;
+      out.push(item);
+    }
+    return out;
+  }
+
   function liveText(block) {
     if (!block) return '';
     if (block.status !== 'done' && block.inputMeta?.pausedAt) return '已暂停';
@@ -187,7 +265,7 @@
       if (block.pending?.type === 'approval') return `等待审批 · ${block.pending.payload?.tool || '工具'}`;
       return '等待用户回答';
     }
-    const process = Array.isArray(block.process) ? block.process : [];
+    const process = processItemsForDisplay(block.process);
     for (let i = process.length - 1; i >= 0; i -= 1) {
       const item = process[i];
       if (item.kind === 'thinking' && item.streaming) return '思考中…';
@@ -210,5 +288,5 @@
     }
     return ({ queued: '排队中', running: '运行中', done: '完成', error: '失败', cancelled: '已取消', paused: '已暂停' })[status] || status;
   }
-  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel };
+  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay };
 })();

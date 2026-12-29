@@ -16,6 +16,7 @@ const PARAM_I18N = {
   button: 'Mouse button (default left)',
   category: 'Category',
   channel: 'Browser to launch (default chrome)',
+  commands: 'Shell commands to execute in parallel',
   clear: 'Clear recorded console/network entries or the input first',
   clickCount: 'Click count, 1-3 (default 1)',
   content: 'Content',

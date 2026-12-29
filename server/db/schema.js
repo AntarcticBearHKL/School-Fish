@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 35;
+const SCHEMA_VERSION = 36;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -1144,6 +1144,58 @@ function ensureSchema() {
             changed = true;
           }
           if (changed) db.prepare('UPDATE blocks SET tools = ? WHERE id = ?').run(JSON.stringify(tools), row.id);
+        }
+      }
+      if (version > 0 && version < 36) {
+        // v36: stronger parallel tool-call instructions and shell commands
+        // array guidance in both Agent prompts.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const { WORKER_REQUIRED_SKILLS, ORCH_REQUIRED_SKILLS } = require('../agent-defaults');
+        const workerDef = WORKER_REQUIRED_SKILLS.find(skill => skill.id === 'agent.worker');
+        const orchDef = ORCH_REQUIRED_SKILLS.find(skill => skill.id === 'agent.orch');
+        const oldWorkerSeed = [
+          '你是叫作Worker的Agent',
+          '## 执行约定',
+          '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
+          '## 工具调用',
+          '- 所有工具都支持并行调用；请自行判断调用之间的依赖关系与冲突风险。',
+          '- 彼此独立的只读、搜索、抓取或分析类调用，应尽量放在同一次回复中批量发起；有先后依赖或可能互相影响的操作保持顺序。',
+          '## 文件操作',
+          '- 使用 `read` 查看文件内容，不要用 cat 或 sed 代替。',
+          '- 修改现有文件优先使用 `edit` 做精确文本替换，同一文件的多个修改尽量合并在一次 `edit` 调用中；每个 `oldText` 必须唯一且互不重叠。',
+          '- 只有新建文件或明确整文件重写时才使用 `write`。',
+          '## 输出格式',
+          '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
+          '- 不要输出纯文本流水账或空泛客套。',
+        ];
+        const oldOrchSeed = [
+          '你是叫作Orchestrator的Agent',
+          '## 执行约定',
+          '- 你是 Orchestrator：所有新需求都先由你处理。你不允许亲自解决任何问题，只负责分析需求、拆分任务、发布并行任务和汇报结果。',
+          '- 每次必须调用 `dispatch_tasks` 发布至少一个执行任务；即使是简单任务也要发布一个执行节点，不能由你自己完成。',
+          '- 拆分任务时尽可能最大化并行。',
+          '- 收到并行结果后负责汇总并向用户汇报；发现缺失或失败可以继续调用 `dispatch_tasks` 分派后续任务。',
+          '## 工具调用',
+          '- 所有工具都支持并行调用；请自行判断调用之间的依赖关系与冲突风险。',
+          '- 彼此独立的只读、搜索、抓取或分析类调用，应尽量放在同一次回复中批量发起；有先后依赖或可能互相影响的操作保持顺序。',
+          '## 文件操作',
+          '- 使用 `read` 查看文件内容，不要用 cat 或 sed 代替。',
+          '- 修改现有文件优先使用 `edit` 做精确文本替换，同一文件的多个修改尽量合并在一次 `edit` 调用中；每个 `oldText` 必须唯一且互不重叠。',
+          '- 只有新建文件或明确整文件重写时才使用 `write`。',
+          '## 输出格式',
+          '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
+          '- 不要输出纯文本流水账或空泛客套。',
+        ];
+        for (const [skillId, def, oldSeed] of [['agent.worker', workerDef, oldWorkerSeed], ['agent.orch', orchDef, oldOrchSeed]]) {
+          if (!def) continue;
+          const skillRow = db.prepare('SELECT latest_version FROM skills WHERE id = ?').get(skillId);
+          if (!skillRow) continue;
+          const versionRow = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(skillId, skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : null;
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldSeed)) {
+            db.prepare('UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = ? AND version = ?')
+              .run(serializeSkillItems(def.content), hashSkillItems(def.content), skillId, skillRow.latest_version);
+          }
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

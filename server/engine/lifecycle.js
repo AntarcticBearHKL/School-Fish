@@ -280,9 +280,13 @@ async function resumeBlock(blockId, pending, resolution) {
 
 function approvalCommandFor(tool, args) {
   if (tool === 'shell' && args && typeof args === 'object') {
-    const command = String(args.command || '');
+    const list = Array.isArray(args.commands) ? args.commands : [args.command || ''];
+    const commands = list.map(item => String(item ?? ''));
+    const body = commands.length > 1
+      ? commands.map((command, index) => `# commands[${index + 1}]\n${command}`).join('\n\n')
+      : (commands[0] || '');
     const workdir = String(args.workdir || args.cwd || '').trim();
-    return workdir ? `${command}\n# workdir: ${workdir}` : command;
+    return workdir ? `${body}\n# workdir: ${workdir}` : body;
   }
   try {
     return JSON.stringify(args ?? {}, null, 2);

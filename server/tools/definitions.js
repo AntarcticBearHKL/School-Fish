@@ -29,15 +29,22 @@ const arr = (description, items) => ({
 
 const SHELL = fn(
   'shell',
-  'Execute a shell command in the project workspace and return stdout, stderr, and exit code unchanged. On Windows commands run through the configured shell (default Git Bash; cmd.exe / PowerShell / custom can be selected in Settings). ' +
+  'Execute one or more shell commands in parallel in the project workspace and return each command\'s stdout, stderr, and exit code unchanged. ' +
+    'Put all independent commands into `commands` in one call: they run concurrently and are equivalent to separate shell calls. Commands in the same call must be independent; keep dependent commands sequential. ' +
+    'On Windows commands run through the configured shell (default Git Bash; cmd.exe / PowerShell / custom can be selected in Settings). ' +
     'Every process tree still running from a shell command is tracked per Block and automatically terminated when the Block reaches any terminal state (done, error, cancelled, paused or deleted); only background_start / background_adopt services are exempt. If a service must outlive the Block, start it with background_start. ' +
-    'When the command runs longer than timeoutMs (default 120000; 0 disables), execution pauses and asks the user whether to continue waiting instead of failing or killing the command. There is no hardcoded maximum timeout. Supports workdir and timeoutMs.',
+    'When the commands run longer than timeoutMs (default 120000; 0 disables), execution pauses and asks the user whether to continue waiting instead of failing or killing the commands. There is no hardcoded maximum timeout. workdir and timeoutMs apply to every command in the call.',
   {
-    command: str('Shell command string to execute'),
-    workdir: str('Working directory'),
-    timeoutMs: num('Timeout in milliseconds before asking whether to continue waiting (default 120000; 0 disables)'),
+    commands: {
+      type: 'array',
+      items: { type: 'string' },
+      minItems: 1,
+      description: 'Shell command strings to execute in parallel. Pass all independent commands in this array in one call; each command runs like a separate shell call.',
+    },
+    workdir: str('Working directory (applies to every command)'),
+    timeoutMs: num('Timeout in milliseconds before asking whether to continue waiting (applies to all commands; default 120000; 0 disables)'),
   },
-  ['command']
+  ['commands']
 );
 
 const DELETE_PATHS = fn(

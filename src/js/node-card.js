@@ -347,7 +347,7 @@
       if (phase === 'pending-merge') return { text: '等待合回…', kind: 'step', streaming: true };
     }
 
-    const process = Array.isArray(block.process) ? block.process : [];
+    const process = YAH.dom?.processItemsForDisplay ? YAH.dom.processItemsForDisplay(block.process) : (Array.isArray(block.process) ? block.process : []);
     const resultIds = new Set(process.filter(item => item && item.kind === 'tool_result' && item.callId).map(item => item.callId));
     for (let i = process.length - 1; i >= 0; i -= 1) {
       const item = process[i];
