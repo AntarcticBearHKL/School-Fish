@@ -8,15 +8,11 @@
   const YAH = (window.YAH = window.YAH || {});
 
   const chainPanel = document.getElementById('chain-panel');
-  const chainHeadEl = chainPanel?.querySelector('.chain-head') || null;
   const scrollEl = document.getElementById('chain-scroll');
   const listEl = document.getElementById('chain-list');
   const taskTitleEl = document.getElementById('chain-task-title');
   const taskBtn = document.getElementById('chain-task-btn');
-  const switchHint = document.getElementById('chain-switch-hint');
-  const statusEl = document.getElementById('chain-status');
-  const branchEl = document.getElementById('chain-branch');
-  const dotEl = document.getElementById('chain-dot');
+  const pagerEl = document.getElementById('chain-pager');
   const qJumpBtn = document.getElementById('chain-question-jump');
   const qJumpEl = document.getElementById('chain-qjump');
   const qJumpListEl = document.getElementById('chain-qjump-list');
@@ -173,6 +169,7 @@
     if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未选择任务';
     const chainIndex = chains.findIndex(chain => chain.id === currentChainId);
     const currentChain = chainIndex >= 0 ? chains[chainIndex] : null;
+    if (pagerEl) pagerEl.hidden = !conv;
     if (qJumpBtn) {
       qJumpBtn.textContent = chains.length ? `链 ${chainIndex + 1}/${chains.length}` : '链 0';
       qJumpBtn.disabled = !chains.length;
@@ -181,32 +178,9 @@
     if (prevChainBtn) prevChainBtn.disabled = !chains.length || chainIndex <= 0;
     if (nextChainBtn) nextChainBtn.disabled = !chains.length || chainIndex < 0 || chainIndex >= chains.length - 1;
     if (!conv) {
-      if (statusEl) statusEl.textContent = '—';
-      if (branchEl) branchEl.textContent = '';
-      if (dotEl) dotEl.className = 'chain-dot';
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
       return;
-    }
-    const blocks = visibleChainBlocks(allBlocks);
-    const active = blocks.some(b => ['running', 'waiting', 'queued'].includes(b.status) && !b.inputMeta?.pausedAt);
-    const paused = blocks.some(b => b.inputMeta?.pausedAt && b.status !== 'done');
-    const error = blocks.some(b => b.status === 'error' || (b.status === 'cancelled' && !b.inputMeta?.pausedAt));
-    const queued = blocks.some(b => b.status === 'queued');
-    let label = '已完成';
-    let dotClass = 'done';
-    if (active) { label = '进行中'; dotClass = 'run'; }
-    else if (paused) { label = '已暂停'; dotClass = 'paused'; }
-    else if (error) { label = '有异常'; dotClass = 'error'; }
-    else if (queued) { label = '排队中'; dotClass = 'idle'; }
-    else if (!blocks.length) { label = '空白'; dotClass = 'idle'; }
-    if (statusEl) statusEl.textContent = label;
-    if (dotEl) dotEl.className = `chain-dot ${dotClass}`;
-    const agent = (allBlocks || []).find(b => b.kind === 'agent');
-    const branch = String(agent?.inputMeta?.worktreeBranch || blocks[0]?.inputMeta?.worktreeBranch || '').trim();
-    if (branchEl) {
-      branchEl.textContent = branch;
-      branchEl.title = branch ? `画布分支 ${branch}` : '';
     }
     const forked = (allBlocks || []).find(b => b && b.inputMeta?.forkedFrom);
     if (forked && forkOriginBtn) {
@@ -538,7 +512,6 @@
     if (!qJumpEl) return;
     if (!qJumpEl.hidden) { closeQuestionJump(); return; }
     renderQuestionJump();
-    qJumpEl.style.top = `${(chainHeadEl?.offsetHeight || 74) + 4}px`;
     qJumpEl.hidden = false;
   });
   qJumpListEl?.addEventListener('click', ev => {
@@ -667,7 +640,6 @@
   });
 
   taskBtn?.addEventListener('click', () => callbacks.onOpenTaskSwitcher?.());
-  switchHint?.addEventListener('click', () => callbacks.onOpenTaskSwitcher?.());
   newQuestionBtn?.addEventListener('click', () => callbacks.onNewQuestion?.());
   forkOriginBtn?.addEventListener('click', () => {
     if (!forkOrigin) return;
