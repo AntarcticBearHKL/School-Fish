@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/css/base.css" />
   <link rel="stylesheet" href="/css/canvas.css" />
   <link rel="stylesheet" href="/css/modals.css" />
+  <link rel="stylesheet" href="/css/workspace.css" />
 </head>
 <body>
   <div id="app">
@@ -47,14 +48,72 @@
       </aside>
       <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整左边栏宽度"></div>
 
-      <main class="canvas-wrap" id="canvas-wrap">
-        <div class="canvas-viewport" id="viewport">
-          <div class="canvas-world" id="world">
-            <svg class="edges" id="edges" aria-hidden="true"></svg>
-            <div class="nodes" id="nodes"></div>
+      <main class="workspace" id="canvas-wrap">
+        <section class="chain-panel" id="chain-panel">
+          <header class="chain-head">
+            <div class="chain-head-top">
+              <button class="chain-task-btn" id="chain-task-btn" type="button" title="切换任务">
+                <span id="chain-task-title">—</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="chain-head-actions">
+                <button class="chain-soft-btn" id="chain-question-jump" type="button" title="跳转到问题">问题 0</button>
+                <button class="chain-icon-btn" id="chain-new-question" type="button" title="新建问题" aria-label="新建问题">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="chain-sub">
+              <span class="chain-dot" id="chain-dot"></span>
+              <span id="chain-status">—</span>
+              <span class="chain-sep">·</span>
+              <span class="chain-branch" id="chain-branch"></span>
+              <button class="chain-kbd" id="chain-switch-hint" type="button" title="搜索并切换任务">⌘K 切换</button>
+            </div>
+            <button class="chain-fork-origin" id="chain-fork-origin" type="button" hidden></button>
+          </header>
+          <div class="chain-fade" aria-hidden="true"></div>
+          <div class="chain-scroll" id="chain-scroll">
+            <div class="chain-list" id="chain-list"></div>
           </div>
-          <div class="marquee-box" id="marquee-box" aria-hidden="true"></div>
-        </div>
+          <div class="chain-qjump" id="chain-qjump" hidden>
+            <div class="chain-qjump-head">跳转到问题</div>
+            <div id="chain-qjump-list"></div>
+          </div>
+          <div class="chain-fork-box" id="chain-fork-box" hidden>
+            <div class="chain-fork-head">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10"/><path d="M6 12c0-3 3-5 6-5h4"/></svg>
+              <span>从 Block 分叉新任务</span>
+              <button class="chain-icon-btn" id="chain-fork-close" type="button" title="关闭" aria-label="关闭">×</button>
+            </div>
+            <div class="chain-fork-chip" id="chain-fork-chip"></div>
+            <textarea class="chain-fork-input" id="chain-fork-input" rows="2" placeholder="新任务要做什么？" spellcheck="false"></textarea>
+            <div class="chain-fork-foot">
+              <span class="chain-fork-hint">新任务从该 Block 的快照开始，不污染原任务</span>
+              <button class="chain-btn" id="chain-fork-cancel" type="button">取消</button>
+              <button class="chain-btn primary" id="chain-fork-create" type="button">创建任务</button>
+            </div>
+          </div>
+        </section>
+        <section class="board-panel" id="board-panel">
+          <div class="board-surface" id="board-surface">
+            <div class="board-tools" id="board-tools">
+              <button class="board-tool active" type="button" data-board-tool="select" title="选择" aria-label="选择">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6.5 1.6L9.5 19Z"/></svg>
+              </button>
+              <button class="board-tool" type="button" data-board-tool="draw" title="圈注" aria-label="圈注">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c2.5-1 3.2-2.3 2.2-3.4C4.7 15 7.5 11.8 10 10c3-2.2 7-3.5 9.6-2 2 1.2 1.4 4.2-1.5 6.2-2.8 2-7.2 2.8-9.8 1.8"/></svg>
+              </button>
+              <button class="board-tool" type="button" data-board-tool="text" title="文本" aria-label="文本">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M9 19h6"/></svg>
+              </button>
+            </div>
+            <svg class="board-draw-layer" id="board-draw-layer" aria-hidden="true"></svg>
+            <div class="board-items" id="board-items"></div>
+            <div class="board-empty" id="board-empty" hidden>从中间拖入 Block 到画布，或圈注 / 写下批注</div>
+            <div class="board-toast" id="board-toast" role="status"></div>
+          </div>
+        </section>
 
         <section class="space-overlay" id="space-overlay" aria-hidden="true">
           <div class="space-dock">
@@ -130,6 +189,18 @@
       </section>
     </div>
 
+    <div class="task-switcher-mask" id="task-switcher-mask" hidden>
+      <div class="task-switcher" role="dialog" aria-modal="true" aria-label="切换任务">
+        <div class="task-switcher-input-row">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <input class="task-switcher-input" id="task-switcher-input" type="text" placeholder="搜索或切换任务…" autocomplete="off" spellcheck="false" />
+          <kbd>Esc</kbd>
+        </div>
+        <div class="task-switcher-list" id="task-switcher-list"></div>
+        <div class="task-switcher-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 切换</span><span class="task-switcher-hint">⌘K 打开</span></div>
+      </div>
+    </div>
+
     <div class="toast-stack" id="toast-stack"></div>
     <div class="context-menu hidden" id="context-menu" role="menu" aria-hidden="true"></div>
   </div>
@@ -142,7 +213,9 @@
   <script src="/js/worktree-colors.js"></script>
   <script src="/js/node-card.js"></script>
   <script src="/js/group-ui.js"></script>
-  <script src="/js/canvas.js"></script>
+  <script src="/js/task-switcher.js"></script>
+  <script src="/js/chain.js"></script>
+  <script src="/js/board.js"></script>
   <script src="/js/modals.js"></script>
   <script src="/js/contextmenu.js"></script>
   <script src="/js/question-drawer.js"></script>

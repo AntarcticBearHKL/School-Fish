@@ -1,11 +1,12 @@
 'use strict';
 
 // Parallel group node UI: the node itself is an ordinary card and never
-// expands on click. Its toolbar's 「展开」 button opens a full-canvas new
-// canvas (right-side workspace only, the left sidebar stays untouched) with a
-// blurred backdrop and one large white box holding the thread card grid.
-// This new canvas supports wheel zoom, drag pan (left-drag on empty area or
-// middle-drag anywhere); clicking the blurred background closes it.
+// expands on click. Its toolbar's 「展开」 button (or double-click) opens a
+// workspace overlay with a blurred backdrop and one large white box holding
+// the thread card grid. This layer supports wheel zoom and drag pan
+// (left-drag on empty area or middle-drag anywhere). Right-click returns to
+// the previous layer; left-clicking blank space keeps the layer open; Escape
+// also closes it.
 (function () {
   const YAH = (window.YAH = window.YAH || {});
   const PART_KEYS = ['status', 'toolbar', 'title', 'body', 'merge', 'foot'];
@@ -106,7 +107,7 @@
       if (!panButton) return;
       ev.preventDefault();
       ev.stopPropagation();
-      pan = { pointerId: ev.pointerId, sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y, moved: false, background: ev.button === 0 && !onThread };
+      pan = { pointerId: ev.pointerId, sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y, moved: false };
       suppressClick = false;
       overlay.classList.add('panning');
       try { overlay.setPointerCapture(ev.pointerId); } catch (_) {}
@@ -128,8 +129,7 @@
       pan = null;
       overlay.classList.remove('panning');
       try { overlay.releasePointerCapture(ev.pointerId); } catch (_) {}
-      if (!current.moved && current.background) close();
-      else if (current.moved) suppressClick = true;
+      if (current.moved) suppressClick = true;
     };
     overlay.addEventListener('pointerup', endPan);
     overlay.addEventListener('pointercancel', endPan);
@@ -149,6 +149,12 @@
       view.y = my - wy * nextScale;
       applyView();
     }, { passive: false });
+    overlay.addEventListener('contextmenu', ev => {
+      if (!openGroupId) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+    });
     overlay.addEventListener('dblclick', ev => {
       const threadEl = ev.target.closest?.('.group-thread[data-thread-id]');
       if (!threadEl) return;

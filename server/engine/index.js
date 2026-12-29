@@ -19,6 +19,7 @@ module.exports = {
   createRequirement: submit.createRequirement,
   createCompactBlock: submit.createCompactBlock,
   submitBlock: submit.submitBlock,
+  forkTaskFromBlock: submit.forkTaskFromBlock,
   resolveBlock: lifecycle.resolveBlock,
   cancelBlock: lifecycle.cancelBlock,
   terminateBlock: lifecycle.terminateBlock,

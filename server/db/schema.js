@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 38;
+const SCHEMA_VERSION = 39;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -197,6 +197,18 @@ CREATE TABLE IF NOT EXISTS work_references (
 );
 CREATE INDEX IF NOT EXISTS idx_work_refs_target ON work_references(target_block_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_work_refs_source ON work_references(source_block_id);
+
+CREATE TABLE IF NOT EXISTS board_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL DEFAULT '',
+  block_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'note',
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_board_items_project ON board_items(project_id, created_at ASC);
 `;
 
 function ensureSchema() {
@@ -1225,6 +1237,20 @@ function ensureSchema() {
           db.prepare(`DELETE FROM blocks WHERE id IN (${marks})`).run(...chunk);
         }
         db.exec('DROP TABLE IF EXISTS merge_jobs');
+      }
+      if (version > 0 && version < 39) {
+        // v39: project-level collaboration board (report cards, notes, strokes).
+        db.exec(`CREATE TABLE IF NOT EXISTS board_items (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          conversation_id TEXT NOT NULL DEFAULT '',
+          block_id TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL DEFAULT 'note',
+          data TEXT NOT NULL DEFAULT '{}',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )`);
+        db.exec('CREATE INDEX IF NOT EXISTS idx_board_items_project ON board_items(project_id, created_at ASC)');
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

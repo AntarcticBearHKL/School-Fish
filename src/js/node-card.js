@@ -26,6 +26,7 @@
   const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/></svg>';
   const RESTART_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2.05 4.95"/><path d="M5 4.5v4h4"/></svg>';
   const REDISPATCH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4.5v6h-6"/></svg>';
+  const FORK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10"/><path d="M6 12c0-3 3-5 6-5h4"/></svg>';
   const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.2v11.6l9-5.8z"/></svg>';
   const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.2l2.7 2.7 5.3-5.8"/></svg>';
   const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
@@ -152,12 +153,13 @@
       if (String(block.status || 'running') !== 'running') return '';
       return `<div class="node-toolbar"><button class="node-toolbar-btn node-toolbar-stop" type="button" data-stop-background="${esc(block.id || '')}" title="中止后台任务" aria-label="中止后台任务">${STOP_ICON}<span>中止</span></button></div>`;
     }
+    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从此 Block 分叉新任务" aria-label="从此 Block 分叉新任务">${FORK_ICON}<span>分叉</span></button>`;
     if (block?.kind === 'group') {
       const open = !!YAH.groupUi?.isExpanded?.(block.id);
       const label = open ? '收起' : '展开';
       const tip = open ? '收起并行任务大框' : '展开并行任务大框';
       const expand = `<button class="node-toolbar-btn node-toolbar-expand" type="button" data-expand-group="${esc(block.id || '')}" title="${esc(tip)}" aria-label="${esc(tip)}">${EXPAND_ICON}<span>${esc(label)}</span></button>`;
-      return `<div class="node-toolbar">${progressButton(block)}${terminateButton()}${expand}</div>`;
+      return `<div class="node-toolbar">${progressButton(block)}${terminateButton()}${fork}${expand}</div>`;
     }
     const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
       ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="打开 worktree 文件夹" aria-label="打开 worktree 文件夹">${FOLDER_ICON}<span>文件夹</span></button>`
@@ -165,7 +167,7 @@
     const report = block?.kind === 'task' && String(block?.result || '').trim()
       ? `<button class="node-toolbar-btn node-toolbar-report" type="button" data-open-report="${esc(block.id || '')}" title="打开最终结果报告" aria-label="打开最终结果报告">${REPORT_ICON}<span>报告</span></button>`
       : '';
-    return `<div class="node-toolbar">${progressButton(block)}${terminateButton()}${folder}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}</div>`;
+    return `<div class="node-toolbar">${progressButton(block)}${terminateButton()}${folder}${fork}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}</div>`;
   }
 
   function softLimit(text, max) {
@@ -524,7 +526,7 @@
     return `<div class="node-merges">${rows}</div>`;
   }
 
-  function goalTitleHtml(block, role, allBlocks) {
+  function goalTitleHtml(block, role, allBlocks, options = {}) {
     const { esc } = YAH.dom;
     const kind = block?.kind || 'task';
     const isOrch = kind === 'task' && String(block?.inputMeta?.agentId || '') === 'orch';
@@ -540,13 +542,21 @@
       return `<div class="node-title goal-title-row">${tag}<span class="goal-title-text">并行任务</span><span class="group-count-badge">${total}</span><button class="node-mini-btn" type="button" data-group-toggle title="展开并行任务" aria-label="展开并行任务">${expandIcon}</button></div>`;
     }
     const meta = block?.inputMeta || {};
-    const title = kind === 'compact' ? '压缩上下文'
-      : kind === 'agent' ? (meta.agentName || meta.agentId || 'Agent')
-      : (meta.title || firstLine(block?.input, 32) || (isOrch ? 'Orchestrator' : 'Worker'));
+    const question = options?.question === true;
+    const questionText = question && kind === 'task'
+      ? (cleanInline(meta.question || meta.title || '') || cleanInline(block?.input || '') || firstLine(block?.input, 64) || (isOrch ? 'Orchestrator' : 'Worker'))
+      : '';
+    const title = question
+      ? questionText
+      : (kind === 'compact' ? '压缩上下文'
+        : kind === 'agent' ? (meta.agentName || meta.agentId || 'Agent')
+        : (meta.title || firstLine(block?.input, 32) || (isOrch ? 'Orchestrator' : 'Worker')));
     const redispatch = canRedispatch(block, allBlocks)
       ? `<button class="node-mini-btn node-redispatch-btn" type="button" data-redispatch title="再次分派并行任务" aria-label="再次分派并行任务">${REDISPATCH_ICON}</button>`
       : '';
-    return `<div class="node-title goal-title-row">${tag}<span class="goal-title-text">${esc(title)}</span>${redispatch}</div>`;
+    const qmark = question && kind === 'task' ? '<span class="chain-qmark" aria-hidden="true">Q</span>' : '';
+    const titleAttr = question ? ` title="${esc(questionText)}"` : '';
+    return `<div class="node-title goal-title-row">${qmark}${tag}<span class="goal-title-text"${titleAttr}>${esc(title)}</span>${redispatch}</div>`;
   }
 
   // Card markup inside a goal frame. Every statistic from the normal card is
@@ -554,7 +564,7 @@
   // counts + duration + tokens + tools + ring); only the text preview and the
   // enter/leave merge lips are removed, and the fusion Orchestrator shows the
   // child-branch merge ledger instead.
-  function goalParts(block, role, allBlocks) {
+  function goalParts(block, role, allBlocks, options = {}) {
     if (block?.inputMeta?.virtual) return virtualParts(block);
     if (block?.inputMeta?.optimistic) return optimisticParts();
     const resolvedRole = role || roleOf(block);
@@ -564,7 +574,7 @@
       return {
         status,
         toolbar: '',
-        title: goalTitleHtml(block, 'group', allBlocks),
+        title: goalTitleHtml(block, 'group', allBlocks, options),
         body: base.body,
         merge: '',
         foot: '',
@@ -573,7 +583,7 @@
     return {
       status,
       toolbar: '',
-      title: goalTitleHtml(block, resolvedRole, allBlocks),
+      title: goalTitleHtml(block, resolvedRole, allBlocks, options),
       body: '',
       merge: block?.kind === 'task' ? mergeLedgerHtml(block, allBlocks) : '',
       foot: footHtml(block, allBlocks),

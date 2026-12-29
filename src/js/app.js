@@ -49,7 +49,7 @@
       skills: [],
       tools: [],
       sender: { kind: 'user', name: '用户' },
-      inputMeta: { optimistic: true, title: YAH.nodeCard.firstLine(text, 32) || '处理中' },
+      inputMeta: { optimistic: true, requirement: true, question: text, title: YAH.nodeCard.firstLine(text, 32) || '处理中' },
     };
   }
   function removeOptimisticBlock(id) {
@@ -91,6 +91,7 @@
         agentName: 'Orchestrator',
         virtual: true,
         requirement: true,
+        question: String(text || ''),
         title: YAH.nodeCard.firstLine(text, 32) || 'Orchestrator',
       },
     };
@@ -104,7 +105,7 @@
     const block = YAH.state.blockById(virtualDraftId);
     if (!block) return;
     block.input = String(text || '');
-    block.inputMeta = { ...(block.inputMeta || {}), title: YAH.nodeCard.firstLine(text, 32) || 'Orchestrator' };
+    block.inputMeta = { ...(block.inputMeta || {}), question: String(text || ''), title: YAH.nodeCard.firstLine(text, 32) || 'Orchestrator' };
     YAH.canvas.render();
   }
 
@@ -353,6 +354,44 @@
     YAH.questionDrawer.render();
   }
 
+  async function switchToTask(conversationId, blockId = '') {
+    if (!conversationId) return;
+    if (conversationId !== S.activeConversationId) await selectConversation(conversationId);
+    if (blockId) {
+      requestAnimationFrame(() => YAH.canvas.highlightBlock(blockId, { scroll: true, center: true }));
+    }
+  }
+
+  function handleTaskForked(res) {
+    if (!res?.conversation) return;
+    if (Array.isArray(res.projects)) S.projects = res.projects;
+    S.activeConversationId = res.conversation.id;
+    S.activeProjectId = res.conversation.projectId;
+    YAH.state.setConversation(res.conversation);
+    if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
+    else YAH.state.clearSelection();
+    saveActive();
+    YAH.sidebar.render();
+    YAH.canvas.render();
+    YAH.questionDrawer.render();
+    if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
+    toast('已创建分叉任务', 'success');
+  }
+
+  function handleNoteSent(res) {
+    if (!res) return;
+    if (Array.isArray(res.projects)) S.projects = res.projects;
+    if (res.conversation && S.conversation?.id === res.conversation.id) {
+      YAH.state.setConversation(res.conversation);
+    }
+    YAH.sidebar.render();
+    YAH.canvas.render();
+    YAH.questionDrawer.render();
+    if (res.block?.id && res.conversation?.id === S.activeConversationId) {
+      requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
+    }
+  }
+
   /* ---------- detached windows ---------- */
   function openCompactWindow(blockId) {
     if (!blockId) return;
@@ -366,12 +405,24 @@
     window.open(`/compact.html?${q}`, '_blank', 'popup=yes,width=1080,height=720');
   }
 
-  function openBlockWindow(blockId) {
+  async function openBlockWindow(blockId, conversationIdOverride = '') {
     if (!blockId) return;
-    const block = YAH.state.blockById(blockId);
-    const conv = S.conversation;
+    const activeConv = S.conversation;
+    let conv = activeConv && (!conversationIdOverride || activeConv.id === conversationIdOverride) ? activeConv : null;
+    let block = conv ? (conv.blocks || []).find(item => item.id === blockId) || null : null;
+    if (!conv && conversationIdOverride) {
+      try {
+        const res = await api.getConversation(conversationIdOverride);
+        conv = res?.conversation || null;
+        block = conv ? (conv.blocks || []).find(item => item.id === blockId) || null : null;
+      } catch (_) { conv = null; block = null; }
+    }
+    if (!block && activeConv && activeConv.id === (conversationIdOverride || activeConv.id)) {
+      block = YAH.state.blockById(blockId) || null;
+      if (block) conv = conv || activeConv;
+    }
+    if (block?.kind === 'compact') { openCompactWindow(blockId); return; }
     if (!block || !conv) return;
-    if (block.kind === 'compact') { openCompactWindow(blockId); return; }
     const payload = {
       blockId,
       conversationId: conv.id,
@@ -488,9 +539,7 @@
       S.activeProjectId = res.conversation.projectId;
       S.activeConversationId = res.conversation.id;
       YAH.state.setConversation(res.conversation);
-      const agentBlock = res.agentBlock || (res.conversation.blocks || []).find(block => block.kind === 'agent');
-      if (agentBlock?.id) YAH.state.setSelection([agentBlock.id], agentBlock.id);
-      else YAH.state.setSelection([], null);
+      YAH.state.clearSelection();
       saveActive();
       YAH.sidebar.render();
       YAH.canvas.resetView();
@@ -537,67 +586,22 @@
     return (S.conversation?.blocks || []).find(block => block.kind === 'agent') || null;
   }
 
-  // From a selected node, walk down its main continuation chain (the first
-  // child at each step) to the terminal node, so Space appends after the chain
-  // tail instead of branching from the middle of an existing chain.
-  function lastChainNode(start) {
-    const blocks = S.conversation?.blocks || [];
-    let current = start;
-    const seen = new Set();
-    while (current && !seen.has(current.id)) {
-      seen.add(current.id);
-      const children = blocks
-        .filter(block => block
-          && block.parentBlockId === current.id
-          && block.kind !== 'background'
-          && !block.inputMeta?.threadGroupId
-          && block.inputMeta?.optimistic !== true
-          && block.inputMeta?.virtual !== true)
-        .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
-      if (!children.length) break;
-      current = children[0];
-    }
-    return current || start;
+  function taskChainTail() {
+    const blocks = (S.conversation?.blocks || []).filter(block => block
+      && block.kind !== 'agent'
+      && block.kind !== 'background'
+      && block.kind !== 'compact'
+      && !block.inputMeta?.threadGroupId
+      && block.inputMeta?.optimistic !== true
+      && block.inputMeta?.virtual !== true);
+    blocks.sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    return blocks[blocks.length - 1] || null;
   }
 
+  // New questions append to the end of the current task's flat O-W-O chain;
+  // branching into an independent task is done with the Block 「分叉」 action.
   function selectedSpaceParent() {
-    const state = YAH.state.state;
-    const blocks = S.conversation?.blocks || [];
-    // A selected goal header forks from the tail of that task group.
-    if (state.selectedGoalId) {
-      const tailId = YAH.layout.goalTailForUnit(blocks, state.selectedGoalId);
-      const tail = tailId ? YAH.state.blockById(tailId) : null;
-      if (tail) return tail;
-    }
-    const ids = Array.isArray(state.selectedBlockIds) ? state.selectedBlockIds : [];
-    const id = state.selectedBlockId || ids[ids.length - 1] || null;
-    const selected = id ? YAH.state.blockById(id) : null;
-    if (selected) {
-      let base = selected;
-      // Background process nodes are not chain nodes: continue from their
-      // creator's main chain instead.
-      if (base.kind === 'background') {
-        const creator = base.parentBlockId ? YAH.state.blockById(base.parentBlockId) : null;
-        if (creator) base = creator;
-      }
-      // Continuing from a parallel group node chains after its auto-created
-      // result-processing node when that node already exists.
-      if (base.kind === 'group') {
-        const nextId = base.inputMeta?.group?.nextBlockId
-          || (S.conversation?.blocks || []).find(block => block && block.inputMeta?.groupResultOf === base.id)?.id;
-        const next = nextId ? YAH.state.blockById(nextId) : null;
-        if (next) base = next;
-      }
-      // Agent root selected -> branch a new top-level goal from the Agent.
-      if (base.kind === 'agent') return base;
-      // Branching is on the task group: any inner node forks from the tail of
-      // its goal frame as a whole instead of walking into later groups.
-      const goalTailId = YAH.layout.goalTailForBlock(blocks, base.id);
-      if (goalTailId) return YAH.state.blockById(goalTailId) || base;
-      return lastChainNode(base);
-    }
-    // Nothing selected: new requirements branch directly from the Agent root.
-    return conversationAgentBlock();
+    return taskChainTail() || conversationAgentBlock();
   }
 
   function openSpace() {
@@ -605,17 +609,12 @@
     const projectId = S.conversation.projectId || currentProjectId();
     const project = (S.projects || []).find(item => item.id === projectId);
     const parent = selectedSpaceParent();
-    const blocks = S.conversation?.blocks || [];
-    const chainAfter = parent && parent.kind !== 'agent';
-    const goalFork = !!(YAH.state.state.selectedGoalId) || !!(parent && YAH.layout.goalTailForBlock(blocks, parent.id));
     spaceProjectId = projectId || null;
     spaceParentId = parent?.id || null;
     spaceSavedView = YAH.canvas.getView();
     spaceProject.textContent = project?.name || 'Dev';
-    if (spaceMode) spaceMode.textContent = chainAfter ? (goalFork ? '分叉任务组' : '队列需求') : '新需求';
-    spaceInput.placeholder = chainAfter
-      ? (goalFork ? '输入要从该任务组分叉的新需求…' : '输入要加入链尾队列的新需求…')
-      : '输入新需求…';
+    if (spaceMode) spaceMode.textContent = '新问题';
+    spaceInput.placeholder = '输入新问题…';
     spaceError.textContent = '';
     spaceOverlay.classList.add('open');
     spaceOverlay.setAttribute('aria-hidden', 'false');
@@ -671,7 +670,7 @@
     try {
       let res;
       if (parentId) {
-        res = await api.createChildBlock(activeConv.id, { parentBlockId: parentId, input: text, inputMeta: { requirement: true } });
+        res = await api.createChildBlock(activeConv.id, { parentBlockId: parentId, input: text, inputMeta: { requirement: true, question: text } });
       } else {
         res = await api.createRequirement(projectId, activeConv.id, text);
       }
@@ -817,11 +816,16 @@
     eventSource = api.subscribeEvents(event => {
       if (event.type === 'block') {
         const changed = event.block;
+        if (changed) YAH.board?.onBlockUpdate?.(changed);
         if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
           schedulePendingRefresh();
         }
       } else if (event.type === 'blocks.deleted' || event.type === 'blocks.cancelled' || event.type === 'projects') {
         schedulePendingRefresh();
+      }
+      if (event.type === 'board') {
+        YAH.board?.onBoardEvent?.(event.projectId || '');
+        return;
       }
       if (event.type === 'projects') {
         const hadConversation = !!S.conversation;
@@ -832,7 +836,13 @@
           S.conversation.status = matched.root.requirementStatus || S.conversation.status;
           S.conversation.requirementInput = matched.root.requirementInput || S.conversation.requirementInput;
         }
-        if (hadConversation && !S.conversation) YAH.canvas.resetView();
+        if (hadConversation && !S.conversation) {
+          YAH.canvas.resetView();
+          const project = (S.projects || []).find(item => item.id === S.activeProjectId)
+            || (S.projects || []).find(item => (item.roots || []).length);
+          const pick = project ? pickPreferredRoot(project) : null;
+          if (pick) { selectConversation(pick.id); return; }
+        }
         YAH.sidebar.render();
         YAH.canvas.render();
         YAH.questionDrawer.render();
@@ -982,6 +992,9 @@
     onOpenProvider: () => openAuxWindow('provider'),
     onOpenSettings: () => openAuxWindow('settings'),
   });
+  YAH.taskSwitcher?.configure({
+    onSwitch: id => selectConversation(id),
+  });
   YAH.canvas.configure({
     onSelect: (id, opts) => selectBlock(id, opts),
     onContextMenu: (id, x, y) => openNodeContextMenu(id, x, y),
@@ -992,6 +1005,16 @@
     onStopBackground: id => stopBackgroundBlock(id),
     onClearSelection: () => clearSelection(),
     onDropAgent: (agentId, agentName) => addAgentToCanvas(agentId, agentName),
+    onOpenTaskSwitcher: () => YAH.taskSwitcher?.open?.(),
+    onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
+    onTaskForked: res => handleTaskForked(res),
+    onNewQuestion: () => openSpace(),
+    onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
+  });
+  YAH.board?.configure({
+    onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
+    onOpenBlock: (blockId, conversationId) => openBlockWindow(blockId, conversationId),
+    onNoteSent: res => handleNoteSent(res),
   });
   YAH.questionDrawer.configure({
     onResolve: (blockId, payload) => resolveBlock(blockId, payload),

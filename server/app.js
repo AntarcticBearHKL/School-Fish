@@ -13,6 +13,7 @@ const memory = require('./memory');
 const workIndex = require('./work-index');
 const workAsk = require('./work-ask');
 const publish = require('./publish');
+const board = require('./board');
 const summaryJobs = require('./engine/summary');
 const agentMemory = require('./agent-memory');
 const projectLayout = require('./project-layout');
@@ -330,6 +331,26 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     engine.publish({ type: 'projects', projects: result.projects });
     return json(res, 200, result);
   }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'board') {
+    if (!segments[4] && method === 'GET') {
+      return json(res, 200, { items: board.listItems(segments[2]) });
+    }
+    if (segments[4] === 'items' && !segments[5] && method === 'POST') {
+      return json(res, 201, { item: board.createItem(segments[2], body || {}) });
+    }
+  }
+  if (segments[1] === 'board' && segments[2] === 'items' && segments[3]) {
+    const itemId = segments[3];
+    if (!segments[4] && method === 'PATCH') {
+      return json(res, 200, { item: board.updateItem(itemId, body || {}) });
+    }
+    if (!segments[4] && method === 'DELETE') {
+      return json(res, 200, { ok: board.deleteItem(itemId) });
+    }
+    if (segments[4] === 'send' && method === 'POST') {
+      return json(res, 200, board.sendNote(itemId));
+    }
+  }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'env' && !segments[4] && method === 'PUT') {
     const project = store.updateProjectEnv(segments[2], body?.env ?? []);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
@@ -375,6 +396,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
         }
       }
       projectLayout.removeProjectLayout(project, projectsBefore);
+      try { board.clearProject(segments[2]); } catch (_) {}
       store.deleteProject(segments[2]);
       engine.publish({ type: 'projects', projects: store.listProjects() });
       return json(res, 200, { ok: true, projects: store.listProjects() });
@@ -409,6 +431,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
         console.error(`remove conversation worktrees failed for ${segments[2]}:`, error?.message || error);
       }
     }
+    try { board.clearConversation(segments[2]); } catch (_) {}
     store.deleteConversation(segments[2]);
     engine.publish({ type: 'projects', projects: store.listProjects() });
     return json(res, 200, { ok: true, projects: store.listProjects() });
@@ -439,6 +462,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
 
   if (segments[1] === 'blocks' && segments[2]) {
     const blockId = segments[2];
+    if (segments[3] === 'fork' && !segments[4] && method === 'POST') {
+      const result = engine.forkTaskFromBlock(blockId, body?.input);
+      return json(res, 201, result);
+    }
     if (segments[3] === 'compacted' && method === 'GET') {
       const compact = store.getBlock(blockId);
       if (!compact) throw Object.assign(new Error('block not found'), { status: 404 });

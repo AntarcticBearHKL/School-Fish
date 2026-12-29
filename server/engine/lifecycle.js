@@ -11,6 +11,7 @@ const blockRunner = require('./block-runner');
 const { pauseReason, isPauseSignal, terminateReason, isTerminateSignal } = require('./abort');
 const summaryJobs = require('./summary');
 const workIndex = require('../work-index');
+const board = require('../board');
 const processGuard = require('../tools/process-guard');
 const toolRunner = require('./tool-runner');
 
@@ -733,6 +734,7 @@ async function deleteBlock(blockId) {
     for (const id of ids) summaryJobs.invalidateSummary(id);
     store.deleteBlocks(ids);
     try { workIndex.removeBlocks(ids); } catch (_) {}
+    try { board.clearBlocks(ids); } catch (_) {}
     updateConversationLifecycle(block.conversationId);
     const conversation = store.getConversation(block.conversationId);
     events.publish({

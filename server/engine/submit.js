@@ -242,6 +242,16 @@ function submitBlock(input = {}) {
       queueAfterRequirementId = tail.id;
     }
   }
+  const taskMeta = {
+    agentId: config.agentId,
+    agentName: blockAgent?.name || config.agentId,
+    ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
+    ...extraMeta,
+    ...(queueAfterRequirementId ? { queueAfterRequirementId } : {}),
+    ...worktreeMeta,
+    ...(input.forkWorktree ? { forkWorktree: true } : {}),
+  };
+  if (taskMeta.requirement === true && !String(taskMeta.question || '').trim()) taskMeta.question = inputText;
   const block = store.createBlock({
     conversationId,
     parentBlockId,
@@ -251,15 +261,7 @@ function submitBlock(input = {}) {
     skills: [],
     tools: config.tools,
     sender: input.sender || { kind: 'user', name: '用户' },
-    inputMeta: {
-      agentId: config.agentId,
-      agentName: blockAgent?.name || config.agentId,
-      ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
-      ...extraMeta,
-      ...(queueAfterRequirementId ? { queueAfterRequirementId } : {}),
-      ...worktreeMeta,
-      ...(input.forkWorktree ? { forkWorktree: true } : {}),
-    },
+    inputMeta: taskMeta,
   });
   events.publish({ type: 'block', block });
   events.publish({ type: 'projects', projects: store.listProjects() });
@@ -294,6 +296,98 @@ function createRequirement(projectId, conversationId, input) {
   return { conversation: store.getConversation(convId), block, projects: store.listProjects() };
 }
 
+// Fork a new independent task (conversation) from a source Block. The new
+// conversation gets its own forked worktree/branch snapshot of the source
+// block, a visible fork-origin context input, and an Orchestrator root block.
+function forkTaskFromBlock(sourceBlockId, inputText) {
+  const source = store.getBlock(String(sourceBlockId || '').trim());
+  if (!source) throw Object.assign(new Error('source block not found'), { status: 404 });
+  if (source.kind === 'agent' || source.kind === 'background') {
+    throw Object.assign(new Error('this block cannot be forked'), { status: 400 });
+  }
+  const sourceConvRow = store.getConversationRow(source.conversationId);
+  if (!sourceConvRow) throw Object.assign(new Error('source task not found'), { status: 404 });
+  const project = store.getProject(sourceConvRow.project_id);
+  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+  const text = String(inputText ?? '').trim();
+  if (!text) throw Object.assign(new Error('input is required'), { status: 400 });
+
+  // Fork a new branch/worktree from the source Block's worktree snapshot.
+  let sourceMeta = source.inputMeta || {};
+  if (!sourceMeta.worktreeId) {
+    try {
+      worktrees.ensureProjectWorktrees(project, store.listProjects());
+      sourceMeta = store.getBlock(source.id)?.inputMeta || sourceMeta;
+    } catch (_) {}
+  }
+  let worktreeMeta = {};
+  try {
+    worktreeMeta = worktrees.resolveChildWorktree(project, store.listProjects(), {
+      parentMeta: sourceMeta,
+      fork: true,
+    });
+  } catch (error) {
+    throw Object.assign(new Error(`分叉 worktree 创建失败：${error?.message || error}`), { status: 500 });
+  }
+
+  const title = text.split(/\r?\n/)[0].trim().slice(0, 80) || '分叉任务';
+  const conv = store.createConversation(project.id, title, { status: 'doing', requirementInput: text });
+  const agent = agents.getAgent('orch') || agents.getAgent('worker');
+  const config = agents.resolveAgent(agent.id);
+  const ts = Date.now();
+  const agentBlock = store.createBlock({
+    conversationId: conv.id,
+    parentBlockId: null,
+    kind: 'agent',
+    input: '',
+    skills: config.skills,
+    tools: config.tools,
+    sender: { kind: 'agent', name: agent.name },
+    inputMeta: { agentId: agent.id, agentName: agent.name, ...worktreeMeta },
+    status: 'done',
+    startedAt: ts,
+    endedAt: ts,
+  });
+  events.publish({ type: 'block', block: agentBlock });
+
+  const sourceTitle = String(source.inputMeta?.question || source.inputMeta?.title || String(source.input || '').split(/\r?\n/).map(line => line.trim()).find(Boolean) || source.id).slice(0, 120);
+  const sourceBranch = String(sourceMeta.worktreeBranch || (sourceMeta.worktreeId ? worktrees.branchNameFor(sourceMeta.worktreeId) : ''));
+  const sourceResult = String(source.result || source.summary || '').trim().slice(0, 5000);
+  const header = [
+    `【分叉自任务】${sourceConvRow.title || '未命名'} · Block：${sourceTitle}（${source.id}）${sourceBranch ? ` · 分支 ${sourceBranch}` : ''}`,
+    ...(sourceResult ? ['【来源 Block 结果】', sourceResult] : []),
+    '【新任务】',
+  ].join('\n');
+  const fullInput = `${header}\n${text}`;
+  memory.refreshProject(project.id);
+  const block = submitBlock({
+    conversationId: conv.id,
+    parentBlockId: agentBlock.id,
+    input: fullInput,
+    agentId: 'orch',
+    sender: { kind: 'user', name: '用户' },
+    inputMeta: {
+      requirement: true,
+      question: text,
+      forkedFrom: {
+        conversationId: source.conversationId,
+        taskTitle: sourceConvRow.title || '',
+        blockId: source.id,
+        blockTitle: sourceTitle,
+        branch: sourceBranch,
+      },
+    },
+  });
+  events.publish({ type: 'projects', projects: store.listProjects() });
+  return {
+    conversation: store.getConversation(conv.id),
+    block,
+    sourceBlockId: source.id,
+    sourceConversationId: source.conversationId,
+    projects: store.listProjects(),
+  };
+}
+
 module.exports = {
   resolveBlockConfig,
   createTask,
@@ -302,4 +396,5 @@ module.exports = {
   createCompactBlock,
   createRequirement,
   submitBlock,
+  forkTaskFromBlock,
 };

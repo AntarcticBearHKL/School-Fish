@@ -1,0 +1,231 @@
+'use strict';
+
+// Project-level collaboration board: report cards (linked to a Block), human
+// annotation notes (which can be sent to the Agent as a new requirement), and
+// freehand strokes. Board cards are presentation/reference objects only — they
+// never replace or move the source Blocks.
+const { getDb, now, newId } = require('./db/connection');
+const store = require('./store');
+const events = require('./engine/events');
+
+const ITEM_KINDS = new Set(['report', 'note', 'stroke']);
+
+function publishBoard(projectId) {
+  if (projectId) events.publish({ type: 'board', projectId });
+}
+
+function parseData(raw) {
+  try {
+    const value = JSON.parse(raw || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function clip(value, max) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function blockTitleOf(block) {
+  const meta = block?.inputMeta || {};
+  const raw = meta.question || meta.title || String(block?.input || '').split(/\r?\n/).map(line => line.trim()).find(Boolean) || block?.id || '';
+  return clip(String(raw).replace(/^#+\s*/, '').replace(/\*\*/g, '').replace(/`/g, ''), 120) || 'Block';
+}
+
+function blockBodyOf(block) {
+  if (!block) return '';
+  const meta = block.inputMeta || {};
+  let source = '';
+  if (block.status === 'done' && String(block.result || '').trim()) source = block.result;
+  else if (String(block.summary || '').trim()) source = block.summary;
+  else if (block.status !== 'done' && String(meta.question || '').trim()) source = meta.question;
+  else if (String(block.input || '').trim()) source = block.input;
+  return clip(String(source || '').replace(/```[\s\S]*?```/g, ' ').replace(/[#*`>|]/g, ' '), 180);
+}
+
+function snapshotForBlock(block, convRow) {
+  const meta = block?.inputMeta || {};
+  const agentId = String(meta.agentId || '');
+  return {
+    blockId: block?.id || '',
+    conversationId: block?.conversationId || convRow?.id || '',
+    taskTitle: convRow?.title || '',
+    title: blockTitleOf(block),
+    body: blockBodyOf(block),
+    status: String(block?.status || ''),
+    branch: String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : '')),
+    roleLabel: block?.kind === 'group' ? 'PARALLEL' : agentId === 'orch' ? 'ORCH' : 'WORKER',
+    blockKind: block?.kind || 'task',
+  };
+}
+
+function getRow(id) {
+  return getDb().prepare('SELECT * FROM board_items WHERE id = ?').get(String(id || '')) || null;
+}
+
+function enrichRow(row) {
+  if (!row) return null;
+  const data = parseData(row.data);
+  if (row.kind === 'report' && row.block_id) {
+    const block = store.getBlock(row.block_id);
+    if (block) {
+      const convRow = store.getConversationRow(block.conversationId);
+      data.snapshot = snapshotForBlock(block, convRow);
+      data.taskTitle = convRow?.title || data.taskTitle || '';
+    }
+  }
+  if (row.conversation_id) {
+    const convRow = store.getConversationRow(row.conversation_id);
+    if (convRow) data.taskTitle = convRow.title || data.taskTitle || '';
+  }
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    conversationId: row.conversation_id || '',
+    blockId: row.block_id || '',
+    kind: row.kind,
+    data,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function listItems(projectId) {
+  const rows = getDb().prepare('SELECT * FROM board_items WHERE project_id = ? ORDER BY created_at ASC, rowid ASC').all(String(projectId || ''));
+  return rows.map(enrichRow);
+}
+
+function createItem(projectId, payload = {}) {
+  const project = store.getProject(String(projectId || ''));
+  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+  const kind = String(payload.kind || 'note');
+  if (!ITEM_KINDS.has(kind)) throw Object.assign(new Error('unsupported board item kind'), { status: 400 });
+  let conversationId = String(payload.conversationId || '').trim();
+  let blockId = String(payload.blockId || '').trim();
+  const data = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? { ...payload.data } : {};
+  if (kind === 'report') {
+    if (!blockId) throw Object.assign(new Error('blockId is required for report card'), { status: 400 });
+    const block = store.getBlock(blockId);
+    if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+    const convRow = store.getConversationRow(block.conversationId);
+    if (!convRow || convRow.project_id !== project.id) throw Object.assign(new Error('block not found in project'), { status: 404 });
+    conversationId = block.conversationId;
+    data.snapshot = snapshotForBlock(block, convRow);
+    data.taskTitle = convRow.title || '';
+  } else if (conversationId) {
+    const convRow = store.getConversationRow(conversationId);
+    if (!convRow || convRow.project_id !== project.id) throw Object.assign(new Error('conversation not found in project'), { status: 404 });
+  }
+  const id = newId('brd');
+  const ts = now();
+  getDb().prepare('INSERT INTO board_items (id, project_id, conversation_id, block_id, kind, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    id, project.id, conversationId, blockId, kind, JSON.stringify(data), ts, ts
+  );
+  publishBoard(project.id);
+  return enrichRow(getRow(id));
+}
+
+function updateItem(itemId, payload = {}) {
+  const row = getRow(itemId);
+  if (!row) throw Object.assign(new Error('board item not found'), { status: 404 });
+  const current = parseData(row.data);
+  const patch = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? payload.data : {};
+  const data = { ...current, ...patch };
+  getDb().prepare('UPDATE board_items SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(data), now(), row.id);
+  publishBoard(row.project_id);
+  return enrichRow(getRow(row.id));
+}
+
+function deleteItem(itemId) {
+  const row = getRow(itemId);
+  if (!row) return false;
+  getDb().prepare('DELETE FROM board_items WHERE id = ?').run(row.id);
+  publishBoard(row.project_id);
+  return true;
+}
+
+function clearProject(projectId) {
+  const pid = String(projectId || '');
+  const rows = getDb().prepare('SELECT DISTINCT project_id FROM board_items WHERE project_id = ?').all(pid);
+  getDb().prepare('DELETE FROM board_items WHERE project_id = ?').run(pid);
+  for (const row of rows) publishBoard(row.project_id);
+}
+
+function clearBlocks(blockIds) {
+  const ids = (Array.isArray(blockIds) ? blockIds : []).map(id => String(id || '')).filter(Boolean);
+  if (!ids.length) return 0;
+  const marks = ids.map(() => '?').join(',');
+  const rows = getDb().prepare(`SELECT DISTINCT project_id FROM board_items WHERE kind = 'report' AND block_id IN (${marks})`).all(...ids);
+  const result = getDb().prepare(`DELETE FROM board_items WHERE kind = 'report' AND block_id IN (${marks})`).run(...ids);
+  for (const row of rows) publishBoard(row.project_id);
+  return Number(result.changes) || 0;
+}
+
+function clearConversation(conversationId) {
+  const cid = String(conversationId || '');
+  if (!cid) return 0;
+  // Report cards and notes are tied to their source task; freehand strokes
+  // are project-level marks and stay on the board.
+  const rows = getDb().prepare("SELECT DISTINCT project_id FROM board_items WHERE conversation_id = ? AND kind IN ('report', 'note')").all(cid);
+  const result = getDb().prepare("DELETE FROM board_items WHERE conversation_id = ? AND kind IN ('report', 'note')").run(cid);
+  for (const row of rows) publishBoard(row.project_id);
+  return Number(result.changes) || 0;
+}
+
+function tailBlockForConversation(conversationId) {
+  const blocks = store.listBlocks(conversationId).filter(block => block
+    && block.kind !== 'agent'
+    && block.kind !== 'background'
+    && block.kind !== 'compact'
+    && !block.inputMeta?.threadGroupId);
+  blocks.sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+  return blocks[blocks.length - 1] || null;
+}
+
+// Human annotation -> new requirement appended to the note's source task chain.
+function sendNote(itemId) {
+  const row = getRow(itemId);
+  if (!row || row.kind !== 'note') throw Object.assign(new Error('note not found'), { status: 404 });
+  const data = parseData(row.data);
+  const text = String(data.text || '').trim();
+  if (!text) throw Object.assign(new Error('note text is empty'), { status: 400 });
+  const conversationId = String(row.conversation_id || data.conversationId || '').trim();
+  if (!conversationId) throw Object.assign(new Error('note has no target task'), { status: 400 });
+  const convRow = store.getConversationRow(conversationId);
+  if (!convRow) throw Object.assign(new Error('task not found'), { status: 404 });
+  const tail = tailBlockForConversation(conversationId);
+  const agent = store.listBlocks(conversationId).find(block => block.kind === 'agent');
+  const parentBlockId = tail?.id || agent?.id || null;
+  const block = require('./engine').submitBlock({
+    conversationId,
+    parentBlockId,
+    input: text,
+    agentId: 'orch',
+    sender: { kind: 'user', name: '用户' },
+    inputMeta: { requirement: true, question: text },
+  });
+  const nextData = { ...data, conversationId, sent: true, sentBlockId: block.id, sentAt: Date.now() };
+  getDb().prepare('UPDATE board_items SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(nextData), now(), row.id);
+  publishBoard(row.project_id);
+  return {
+    item: enrichRow(getRow(row.id)),
+    block,
+    conversation: store.getConversation(conversationId),
+    projects: store.listProjects(),
+  };
+}
+
+module.exports = {
+  listItems,
+  createItem,
+  updateItem,
+  deleteItem,
+  sendNote,
+  clearProject,
+  clearConversation,
+  clearBlocks,
+  snapshotForBlock,
+  blockTitleOf,
+};
