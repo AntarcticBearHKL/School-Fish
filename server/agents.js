@@ -1,7 +1,8 @@
 'use strict';
 
 const store = require('./store');
-const { AGENTS, isSummarySkillId } = require('./agent-defaults');
+const agentTools = require('./agent-tools');
+const { AGENTS, GLOBAL_TOOLS, isSummarySkillId } = require('./agent-defaults');
 
 // An agent's skills are the active skills owned by it (skills.owner_agent_id).
 // The agent's mandatory prompts always stay first in a stable order, followed
@@ -22,12 +23,28 @@ function skillRefs(ids) {
   }).filter(Boolean);
 }
 
+// Every agent shares the global built-in tool catalog; each agent also owns
+// the custom Python tools in its own agent/<id>/tools/ directory.
+function toolsForAgent(agentId) {
+  const names = [];
+  const seen = new Set();
+  const push = name => {
+    const value = String(name || '').trim();
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    names.push(value);
+  };
+  for (const name of GLOBAL_TOOLS) push(name);
+  for (const name of agentTools.customToolNames(agentId)) push(name);
+  return names;
+}
+
 function listAgents() {
   return AGENTS.map(agent => ({
     id: agent.id,
     name: agent.name,
     skills: ownedSkillIds(agent),
-    tools: [...agent.tools],
+    tools: toolsForAgent(agent.id),
   }));
 }
 
@@ -43,8 +60,8 @@ function resolveAgent(agentId) {
     agentId: agent.id,
     name: agent.name,
     skills: skillRefs(ownedSkillIds(agent)),
-    tools: [...agent.tools],
+    tools: toolsForAgent(agent.id),
   };
 }
 
-module.exports = { listAgents, getAgent, resolveAgent, AGENTS };
+module.exports = { listAgents, getAgent, resolveAgent, toolsForAgent, AGENTS };

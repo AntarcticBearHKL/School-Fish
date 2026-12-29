@@ -13,6 +13,7 @@ function start() {
   const dir = process.env.YAH_DATA_DIR || undefined;
   store.init(dir);
   rhsi.ensure();
+  require('./agent-tools').ensureAll();
   try { require('./tools/legacy/process').reconcileBackgroundBlocks(); } catch (error) { console.error('background reconcile failed:', error?.message || error); }
   const hasActiveTasks = ['running', 'queued', 'waiting'].some(status => store.listBlocksWithStatus(status).length > 0);
   if (!hasActiveTasks) {

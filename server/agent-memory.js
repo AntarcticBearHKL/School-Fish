@@ -30,7 +30,7 @@ function ensureRoot(agentId) {
 function listEntries(agentId) {
   const root = ensureRoot(agentId);
   const entries = [];
-  const walk = dir => {
+  const walk = (dir, top = false) => {
     if (entries.length >= MAX_ENTRIES) return;
     let items = [];
     try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
@@ -39,7 +39,12 @@ function listEntries(agentId) {
       if (entries.length >= MAX_ENTRIES) return;
       if (item.name.startsWith('.')) continue;
       const full = path.join(dir, item.name);
-      if (item.isDirectory()) { walk(full); continue; }
+      if (item.isDirectory()) {
+        // tools/ holds the agent's Python tools and is shown in the Tools tab.
+        if (top && item.name === 'tools') continue;
+        walk(full, false);
+        continue;
+      }
       try {
         const stat = fs.statSync(full);
         entries.push({
@@ -51,7 +56,7 @@ function listEntries(agentId) {
       } catch (_) { /* skip unreadable files */ }
     }
   };
-  walk(root);
+  walk(root, true);
   return entries;
 }
 
@@ -76,4 +81,4 @@ function readEntry(agentId, relativePath) {
   };
 }
 
-module.exports = { rootDir, listEntries, readEntry };
+module.exports = { rootDir, ensureRoot, safeAgentId, listEntries, readEntry };

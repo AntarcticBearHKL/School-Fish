@@ -145,8 +145,8 @@
       const list = tools.filter(tool => String(tool.group || 'all') === activeGroup).map(tool => {
         const props = tool.parameters?.properties || {};
         const count = Object.keys(props).length;
-        const meta = [count ? `${count} params` : 'no params', tool.requiresApproval ? 'approval' : ''].filter(Boolean).join(' · ');
-        return `<div class="agentcfg-tool">
+        const meta = [tool.custom ? 'python' : '', count ? `${count} params` : 'no params', tool.requiresApproval ? 'approval' : ''].filter(Boolean).join(' · ');
+        return `<div class="agentcfg-tool"${tool.custom && tool.path ? ` title="${esc(tool.path)}"` : ''}>
           <div class="agentcfg-tool-head"><b>${esc(tool.name)}</b><span>${esc(meta)}</span></div>
           <div class="agentcfg-tool-desc">${esc(tool.description || '')}</div>
         </div>`;

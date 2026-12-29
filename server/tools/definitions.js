@@ -420,6 +420,35 @@ const WORK_MEMORY_TOOLS = [
   ),
 ];
 
+const AGENT_TOOL_TOOLS = [
+  fn(
+    'tool_register',
+    'Create or update a custom Python tool owned permanently by the current Agent. The Python file is stored in this Agent\'s tools/ directory and becomes callable by this Agent immediately (in this task and every future task); other Agents cannot call it. Use it to turn reusable knowledge, workflows or ideas learned during a task into a permanent tool. The script must read one JSON object from stdin containing the tool arguments and print the result to stdout; write errors to stderr and exit with a non-zero code to report failure. The working directory is the current workspace/worktree. `parameters` is a JSON Schema object describing the arguments (default empty object). Built-in tool names are reserved.',
+    {
+      name: str('Tool name: lowercase letters, digits and underscores, starting with a letter (for example parse_invoice)'),
+      description: str('What the tool does and when to use it; shown to the model on every call'),
+      parameters: obj('JSON Schema object for the arguments, e.g. {"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}; omit for no arguments'),
+      code: str('Complete Python source code. Read JSON arguments from sys.stdin, print the result to sys.stdout, exit non-zero on error.'),
+    },
+    ['name', 'description', 'code']
+  ),
+  fn(
+    'tool_list',
+    'List the custom Python tools owned by the current Agent. Pass name to return that tool\'s metadata and complete Python source code.',
+    {
+      name: str('Optional custom tool name; when set, return its full metadata and source code'),
+    }
+  ),
+  fn(
+    'tool_delete',
+    'Delete one custom Python tool owned by the current Agent.',
+    {
+      name: str('Custom tool name to delete'),
+    },
+    ['name']
+  ),
+];
+
 function mergedDefinitions() {
   const byName = new Map();
   for (const definition of [
@@ -427,6 +456,7 @@ function mergedDefinitions() {
     ...OMO,
     ...KNOWLEDGE_TOOLS,
     ...WORK_MEMORY_TOOLS,
+    ...AGENT_TOOL_TOOLS,
   ]) {
     byName.set(definition.function.name, definition);
   }

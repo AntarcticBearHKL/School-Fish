@@ -7,6 +7,7 @@ const store = require('./store');
 const engine = require('./engine');
 const tools = require('./tools');
 const agents = require('./agents');
+const agentTools = require('./agent-tools');
 const providerStore = require('./provider-store');
 const providerRuntimeService = require('./provider-runtime-service');
 const memory = require('./memory');
@@ -729,7 +730,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (rawAgentId) {
       const agent = agents.getAgent(rawAgentId);
       if (!agent) throw Object.assign(new Error('agent not found'), { status: 404 });
-      return json(res, 200, { agentId: agent.id, tools: tools.catalog(agent.tools), groups: tools.groups(agent.tools) });
+      // Every Agent shares the complete global tool catalog; on top of that
+      // this Agent's own custom Python tools appear under the Agent Tools group.
+      const all = [...tools.catalog(), ...agentTools.catalogForAgent(agent.id)];
+      return json(res, 200, { agentId: agent.id, tools: all, groups: tools.groupsForEntries(all) });
     }
     return json(res, 200, { tools: tools.catalog(), groups: tools.groups() });
   }

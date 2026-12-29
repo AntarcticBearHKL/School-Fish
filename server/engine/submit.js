@@ -63,9 +63,11 @@ function resolveBlockConfig(input = {}, contextAgentId = 'worker') {
   // list — required prompts plus every extra prompt — is frozen into the Block.
   const useExplicitSkills = !explicitAgentId && Array.isArray(input.skills) && input.skills.length > 0;
   const skills = store.validateSkillRefs(useExplicitSkills ? input.skills : base.skills);
+  // Built-in tools are global for every Agent; resolveAgent also appends the
+  // Agent's own custom Python tools. Explicit input.tools stays an override.
   const tools = Array.isArray(input.tools)
     ? input.tools.map(String)
-    : (useExplicitSkills ? [] : base.tools.map(String));
+    : base.tools.map(String);
   return { agentId: agent.id, skills, tools };
 }
 

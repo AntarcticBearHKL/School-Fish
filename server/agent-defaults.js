@@ -4,13 +4,19 @@
 // runtime prompt building. Skills themselves live in the database per agent;
 // these three prompts are mandatory for every agent and can never be removed.
 
-const WORKER_TOOLS = [
+// Built-in tools are global: every Agent can use all of them without any
+// per-agent configuration. Special agents with a dedicated tool set can be
+// added later; custom Python tools live per Agent under agent/<id>/tools/.
+const GLOBAL_TOOLS = [
   'shell', 'read', 'edit', 'write', 'delete_paths', 'webfetch', 'web_search', 'websearch', 'question', 'chrome', 'mouse',
   'background_start', 'background_list', 'background_stop', 'background_adopt',
   'knowledge_get', 'knowledge_update', 'knowledge_delete',
   'work_search', 'work_get',
+  'dispatch_tasks',
+  'tool_register', 'tool_list', 'tool_delete',
 ];
-const ORCH_TOOLS = [...WORKER_TOOLS, 'dispatch_tasks'];
+const WORKER_TOOLS = GLOBAL_TOOLS;
+const ORCH_TOOLS = GLOBAL_TOOLS;
 
 // Per-Agent fixed summary Skill. It is seeded as a required Skill owned by the
 // Agent and cannot be deleted; the async Block summary round uses the Skill of
@@ -171,6 +177,7 @@ module.exports = {
   AGENTS,
   SYSTEM_SKILL_CONTENT,
   SUMMARY_CONTENT,
+  GLOBAL_TOOLS,
   WORKER_TOOLS,
   ORCH_TOOLS,
   WORKER_REQUIRED_SKILLS,

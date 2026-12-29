@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const store = require('../store');
 const tools = require('../tools');
+const agentTools = require('../agent-tools');
 const worktrees = require('../worktrees');
 const { parseArgs, toolMessageForResult } = require('./prompt');
 
@@ -45,9 +46,10 @@ function contextForBlock(block, signal = null) {
     blockId: block.id,
     conversationId: block.conversationId,
     projectId: project?.id || conv?.projectId || null,
+    agentId: agentTools.agentIdForBlock(block),
     workspaceDirs,
     worktreePath,
-    allowedTools: block.tools || [],
+    allowedTools: agentTools.effectiveToolNamesForBlock(block),
     signal,
   };
 }
@@ -235,13 +237,12 @@ function completedResults(process) {
 function validateCall(block, call) {
   const parsed = parseArgs(call.arguments);
   if (!parsed.ok) return { outcome: failedItem(call, 'bad_arguments', parsed.error) };
-  const definition = tools.getTool(call.name);
+  const agentId = agentTools.agentIdForBlock(block);
+  const definition = agentTools.resolveTool(agentId, call.name) || tools.getTool(call.name);
   if (!definition) return { outcome: failedItem(call, 'unknown_tool', `unknown tool: ${call.name}`), args: parsed.value };
-  if (Array.isArray(block.tools) && block.tools.length && !block.tools.includes(call.name)) {
-    return { outcome: failedItem(call, 'not_allowed', `tool "${call.name}" is not in this block's whitelist`), args: parsed.value, definition };
-  }
-  if (Array.isArray(block.tools) && block.tools.length === 0) {
-    return { outcome: failedItem(call, 'not_allowed', `tool "${call.name}" is not in this block's whitelist`), args: parsed.value, definition };
+  const allowed = agentTools.effectiveToolNamesForBlock(block);
+  if (!allowed.includes(call.name)) {
+    return { outcome: failedItem(call, 'not_allowed', `tool "${call.name}" is not available to this block`), args: parsed.value, definition };
   }
   return { definition, args: parsed.value, approvalContext: contextForBlock(block, null) };
 }

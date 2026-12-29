@@ -17,6 +17,7 @@ const knowledge = require('./knowledge');
 const { dispatchTasksTool } = require('./dispatch');
 const { workSearchTool, workGetTool } = require('./work');
 const { legacyContext } = require('./legacy-context');
+const { toolRegisterTool, toolListTool, toolDeleteTool } = require('./custom');
 
 const EXTRA_PARAM_DESCRIPTIONS = {
   background_adopt: { pid: 'Process id to adopt' },
@@ -103,33 +104,58 @@ handlers.knowledge_delete = legacyWrap('knowledge_delete', knowledge.knowledgeDe
 handlers.dispatch_tasks = dispatchTasksTool();
 handlers.work_search = workSearchTool();
 handlers.work_get = workGetTool();
+handlers.tool_register = toolRegisterTool();
+handlers.tool_list = toolListTool();
+handlers.tool_delete = toolDeleteTool();
 
-// Catalog entries can be narrowed to an explicit tool-name list (an agent's
-// tool whitelist). System Tools omits the list and shows every catalog tool.
+// Catalog entries can be narrowed to an explicit tool-name list. System Tools
+// omits the list and shows every global catalog tool.
 function catalogNames(names) {
   if (!Array.isArray(names)) return catalogOrder.slice();
   const allowed = new Set(names.map(String));
   return catalogOrder.filter(name => allowed.has(name));
 }
 
+function groupsForEntries(entries) {
+  const counts = new Map();
+  const labels = new Map();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!entry) continue;
+    const group = entry.group || toolGroupFor(entry).id;
+    counts.set(group, (counts.get(group) || 0) + 1);
+    if (entry.groupLabel) labels.set(group, entry.groupLabel);
+  }
+  const out = [];
+  const push = id => {
+    const count = counts.get(id) || 0;
+    if (!count) return;
+    const def = TOOL_GROUPS.find(group => group.id === id);
+    out.push({ id, label: labels.get(id) || def?.label || id, count });
+    counts.delete(id);
+  };
+  for (const group of TOOL_GROUPS) push(group.id);
+  for (const id of [...counts.keys()]) push(id);
+  return out;
+}
+
 const registry = {
+  names() {
+    const names = catalogOrder.slice();
+    for (const name of definitionsByName.keys()) {
+      if (!names.includes(name)) names.push(name);
+    }
+    return names;
+  },
+  isBuiltin(name) {
+    return definitionsByName.has(String(name || ''));
+  },
   catalog(names) {
     return catalogNames(names).map(name => entryFor(name)).filter(Boolean);
   },
   groups(names) {
-    const counts = new Map();
-    for (const name of catalogNames(names)) {
-      const def = definitionsByName.get(name);
-      if (!def) continue;
-      const group = toolGroupFor(def.function);
-      counts.set(group.id, (counts.get(group.id) || 0) + 1);
-    }
-    const out = TOOL_GROUPS
-      .map(group => ({ id: group.id, label: group.label, count: counts.get(group.id) || 0 }))
-      .filter(group => group.count > 0);
-    if (counts.get('other')) out.push({ id: 'other', label: 'Canvas', count: counts.get('other') });
-    return out;
+    return groupsForEntries(catalogNames(names).map(name => entryFor(name)).filter(Boolean));
   },
+  groupsForEntries,
   getTool(name) { return handlers[String(name || '')] || null; },
   definitionsForNames(names) {
     const allowed = new Set((Array.isArray(names) ? names : []).map(String));

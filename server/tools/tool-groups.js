@@ -47,6 +47,11 @@
       label: 'Subagent',
       pattern: /^subagent_/i,
     },
+    {
+      id: 'custom',
+      label: 'Agent Tools',
+      pattern: /^tool_/i,
+    },
   ];
 
   const TOOL_GROUP_BY_NAME = new Map([
@@ -70,6 +75,9 @@
     ['work_get', 'memory'],
     ['dispatch_tasks', 'subagent'],
     ['question', 'view'],
+    ['tool_register', 'custom'],
+    ['tool_list', 'custom'],
+    ['tool_delete', 'custom'],
   ]);
 
   function toolGroupFor(fn) {

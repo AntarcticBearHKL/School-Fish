@@ -1,7 +1,7 @@
 'use strict';
 
 const store = require('../store');
-const tools = require('../tools');
+const agentTools = require('../agent-tools');
 const model = require('../model');
 const events = require('./events');
 const prompt = require('./prompt');
@@ -168,7 +168,9 @@ async function pauseWithPending(blockId, runtime, saver, pending) {
 
 async function runModelRound(blockId, runtime, signal, saver) {
   const block = store.getBlock(blockId);
-  const toolDefs = tools.definitionsForNames(block.tools || []);
+  // Global built-in tools plus the Agent's live custom Python tools. Resolved
+  // per round so a tool registered during this Block is callable right away.
+  const toolDefs = agentTools.definitionsForBlock(block);
   const reasoningEffort = store.loadSettings().reasoningEffort || 'low';
   let callId = null;
   let round = Number(runtime.round) || 0;

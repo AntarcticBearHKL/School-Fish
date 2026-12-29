@@ -330,8 +330,7 @@ function dispatchTasks(parentBlockId, args = {}) {
       kind: 'task',
       input: item.input,
       skills: [],
-      // Dispatched tasks are always executed by Worker nodes (dispatch_tasks
-      // is not part of Worker tools).
+      // Dispatched tasks are always executed by Worker nodes.
       tools: agents.resolveAgent('worker').tools,
       sender: { kind: 'agent', name: '并行子任务' },
       status: 'queued',
