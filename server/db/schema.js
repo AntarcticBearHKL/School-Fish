@@ -3,7 +3,6 @@
 const { getDb, now, newId } = require('./connection');
 
 const SCHEMA_VERSION = 40;
-let freshDatabase = false;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -252,7 +251,6 @@ function ensureSchema() {
   const db = getDb();
   const version = Number(db.prepare('PRAGMA user_version').get().user_version) || 0;
   if (version > SCHEMA_VERSION) throw new Error(`unsupported database version ${version}`);
-  freshDatabase = version === 0;
   if (version < SCHEMA_VERSION) {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -1361,21 +1359,8 @@ function seedDefaults() {
   const db = getDb();
   const ts = now();
   seedBuiltinSkills(db, ts);
-  // The default "Dev" project is created only once for a brand-new database.
-  // Deleting every project later must stay deleted across restarts.
-  const seeded = db.prepare("SELECT value FROM meta WHERE key = 'projects_seeded'").get();
-  if (!seeded) {
-    const count = Number(db.prepare('SELECT COUNT(*) AS n FROM projects').get().n) || 0;
-    if (!count && freshDatabase) {
-      const { defaultEnvForProject } = require('../env');
-      const directories = [process.cwd()];
-      const env = defaultEnvForProject({ name: 'Dev', directories });
-      db.prepare('INSERT INTO projects (id, name, directories, env, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)').run(
-        newId('prj'), 'Dev', JSON.stringify(directories), JSON.stringify(env), ts, ts
-      );
-    }
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('projects_seeded', '1')").run();
-  }
+  // A brand-new database starts with no normal projects. RHSI is ensured
+  // separately by server/rhsi.js.
 }
 
 module.exports = { ensureSchema, seedDefaults, SCHEMA_VERSION };

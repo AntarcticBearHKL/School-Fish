@@ -1037,7 +1037,7 @@
       let project = savedProject ? S.projects.find(item => item.id === savedProject) : null;
       if (!project || project.kind === 'rhsi' || !(project.roots || []).length) {
         const normal = S.projects.filter(item => item.kind !== 'rhsi');
-        project = normal.find(item => (item.roots || []).length) || normal[0] || project || S.projects[0] || null;
+        project = normal.find(item => (item.roots || []).length) || normal[0] || null;
       }
       S.activeProjectId = project?.id || null;
       if (project) {
