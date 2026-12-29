@@ -19,15 +19,6 @@ function projectFromRow(row) {
   };
 }
 
-function activeMergeCount(projectId) {
-  try {
-    const row = getDb().prepare("SELECT COUNT(*) AS n FROM merge_jobs WHERE project_id = ? AND status IN ('queued','running','conflict')").get(projectId);
-    return Number(row?.n) || 0;
-  } catch (_) {
-    return 0;
-  }
-}
-
 function listProjects() {
   const db = getDb();
   const rows = db.prepare('SELECT * FROM projects ORDER BY sort_order ASC, created_at ASC').all();
@@ -59,7 +50,6 @@ function listProjects() {
         updatedAt: r.conversation_updated_at,
       };
     });
-    project.mergeActive = activeMergeCount(row.id);
     return project;
   });
 }
@@ -129,7 +119,6 @@ function updateProjectEnv(id, input) {
 
 function deleteProject(id) {
   const db = getDb();
-  try { db.prepare('DELETE FROM merge_jobs WHERE project_id = ?').run(id); } catch (_) {}
   return db.prepare('DELETE FROM projects WHERE id = ?').run(id).changes > 0;
 }
 

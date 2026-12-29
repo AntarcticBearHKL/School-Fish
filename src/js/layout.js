@@ -8,7 +8,7 @@
   const GOAL_WIDTH = 282;
   const COL_SPACING = 274;
   // Vertical connector distance leaves room for the taller node shell (task
-  // card + entry/exit Merge lips) and the selected node's bottom toolbar.
+  // card) and the selected node's bottom toolbar.
   const ROW_GAP = 248;
   const Y0 = 24;
   const MARGIN = 36;

@@ -129,14 +129,6 @@
     let pendingSubmitted = false;
     let lastPendingId = '';
     let detailTimer = 0;
-    let delegated = false;
-
-    function handoffMergeBlock(sourceBlock, sourceConv) {
-      if (sourceBlock?.kind !== 'merge' || !YAH.mergeBlockWindow) return false;
-      delegated = true;
-      YAH.mergeBlockWindow.init({ block: sourceBlock, conversation: sourceConv || conv, blockId, subrail, subcontent });
-      return true;
-    }
 
     function resolveSkill(ref) {
       const key = `${ref.id}@${ref.version}`;
@@ -655,12 +647,6 @@
           calls = [];
           chainStats = null;
           promptPreview = null;
-          if (block.kind === 'merge') delegated = true;
-          if (handoffMergeBlock(block, conv)) {
-            seeded = true;
-            signalWindowReady();
-            return;
-          }
           activeKey = defaultKey(block, buildTabs(block, conv));
           rebuild({ keepScroll: false });
           seeded = true;
@@ -678,17 +664,12 @@
         chainStats = detail.chainStats || null;
         promptPreview = detail.prompt || null;
         conversationId = block.conversationId || conversationId;
-        if (block.kind === 'merge') delegated = true;
         const convRes = await api.getConversation(block.conversationId).catch(() => null);
         if (convRes?.conversation) {
           conv = convRes.conversation;
           projectId = conv.projectId || projectId;
         } else if (!conv) {
           conv = null;
-        }
-        if (handoffMergeBlock(block, conv)) {
-          signalWindowReady();
-          return;
         }
         const nextTabs = buildTabs(block, conv);
         if (!nextTabs.some(tab => tab.key === activeKey)) activeKey = defaultKey(block, nextTabs);
@@ -716,7 +697,7 @@
     }
 
     api.subscribeEvents(event => {
-      if (delegated || !block) return;
+      if (!block) return;
       if (event.type === 'block' && event.block?.id === blockId) {
         block = event.block;
         rebuild({ keepScroll: true });

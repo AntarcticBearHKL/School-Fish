@@ -4,7 +4,6 @@ const store = require('./store');
 const engine = require('./engine');
 const projectLayout = require('./project-layout');
 const worktrees = require('./worktrees');
-const mergeBlocks = require('./merge-blocks');
 const { createAppServer } = require('./app');
 const providerRuntimeService = require('./provider-runtime-service');
 
@@ -21,7 +20,6 @@ function start() {
   const projects = store.listProjects();
   projectLayout.ensureAllProjectsLayout(projects);
   worktrees.ensureAllProjectWorktrees(projects);
-  mergeBlocks.ensureAll();
   engine.init();
   const port = Number(process.env.YAH_LOCAL_PORT) || 3789;
   const host = process.env.YAH_HOST || '127.0.0.1';

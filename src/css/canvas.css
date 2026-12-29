@@ -71,8 +71,6 @@
 .skeleton-title-line { height: 13px; }
 .skeleton-body-line { height: 18px; padding-top: 3px; box-sizing: border-box; }
 .skeleton-body-line .skeleton-line { height: 10px; display: block; }
-.optimistic-merge .optimistic-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 5px; }
-.optimistic-merge .optimistic-row .skeleton-line { height: 8px; }
 .optimistic-foot { margin-top: 0; }
 .optimistic-foot .skeleton-line { height: 9px; }
 .skeleton-ring { flex: none; width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(#e9edf1 0 70%, #f7f9fb 70% 100%); animation: none; }
@@ -156,8 +154,8 @@ body.background-dragging-active { cursor: grabbing; }
 .background-card-command { color: #7b6d63; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
 .background-card-detail { display: flex; flex-direction: column; gap: 2px; margin-top: 7px; padding-top: 6px; border-top: 1px solid #f1dfd0; }
 .background-card-row { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 2px 5px; }
-.background-card-row .lip-label,
-.background-card-row .lip-branch { color: #8d6c55; }
+.background-card-row .background-card-row-label,
+.background-card-row .background-card-row-value { color: #8d6c55; }
 .background-card-foot { justify-content: flex-start; gap: 6px; margin-top: auto; padding-top: 6px; border-top: 1px solid #f1dfd0; }
 .background-card-foot .node-stat { color: #a0826a; font-size: 9.5px; }
 @keyframes bgServicePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
@@ -206,15 +204,6 @@ body.background-dragging-active { cursor: grabbing; }
 .node-shell.node-dragging { cursor: grabbing; }
 .node-shell.node-dragging > .node { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(185, 111, 61, 0.16), 0 7px 20px rgba(15, 23, 42, 0.10); }
 body.node-dragging-active, body.node-dragging-active * { user-select: none !important; cursor: grabbing !important; }
-
-/* Merge Enter / Leave progress lives inside the task card, between two
-   dividers: body preview → divider → left/right merge progress → divider →
-   stats footer. No taller wrapper frame is drawn around the card. */
-.node-merge { display: flex; flex-direction: column; gap: 2px; margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
-.node-merge .merge-lip { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 2px 5px; border-radius: 6px; background: transparent; cursor: default; user-select: none; }
-.lip-label { flex: none; color: #5b6472; font-size: 10px; font-weight: 500; line-height: 1.35; white-space: nowrap; }
-.lip-branch { min-width: 0; overflow: hidden; color: #5b6472; font-size: 10px; font-weight: 500; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
-
 
 /* ================= Space bottom input dock ================= */
 .space-overlay {

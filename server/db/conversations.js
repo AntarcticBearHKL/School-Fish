@@ -45,10 +45,7 @@ function getConversation(id) {
       }
     }
   }
-  const visibleIds = new Set(blocks.map(block => block.id));
-  const mergeBlocks = blocksRepo.listMergeBlocks(id)
-    .filter(block => visibleIds.has(String(block.inputMeta?.ownerBlockId || '')));
-  return { ...conv, blocks, mergeBlocks, skillVersions: skillMap };
+  return { ...conv, blocks, skillVersions: skillMap };
 }
 
 function createConversation(projectId, title = '', options = {}) {

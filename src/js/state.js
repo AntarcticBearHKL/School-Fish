@@ -12,20 +12,10 @@
     settings: null,
     activeProjectId: null,
     activeConversationId: null,
-    conversation: null, // { id, title, projectId, status, requirementInput, blocks, mergeBlocks, skillVersions }
+    conversation: null, // { id, title, projectId, status, requirementInput, blocks, skillVersions }
     selectedBlockId: null,
     selectedBlockIds: [],
   };
-
-  function mergeBlocksOf(conv = state.conversation) {
-    if (!conv) return [];
-    if (!Array.isArray(conv.mergeBlocks)) conv.mergeBlocks = [];
-    return conv.mergeBlocks;
-  }
-  function allBlocksOf(conv = state.conversation) {
-    if (!conv) return [];
-    return [...(conv.blocks || []), ...mergeBlocksOf(conv)];
-  }
 
   function projectOfConversation(conversationId) {
     for (const project of state.projects) {
@@ -40,25 +30,12 @@
   function blockById(id) {
     return state.conversation?.blocks.find(b => b.id === id) || null;
   }
-  function mergeBlockById(id) {
-    return mergeBlocksOf().find(b => b.id === id) || null;
-  }
-  function anyBlockById(id) {
-    return blockById(id) || mergeBlockById(id);
-  }
-  function mergeBlocksForOwner(ownerId) {
-    const list = mergeBlocksOf().filter(block => String(block.inputMeta?.ownerBlockId || '') === String(ownerId || ''));
-    return {
-      enter: list.find(block => block.inputMeta?.mergeRole === 'enter') || null,
-      leave: list.find(block => block.inputMeta?.mergeRole === 'leave') || null,
-    };
-  }
   function clearSelection() {
     state.selectedBlockIds = [];
     state.selectedBlockId = null;
   }
   function setSelection(ids, primaryId = null) {
-    const valid = new Set(allBlocksOf().map(b => b.id));
+    const valid = new Set((state.conversation?.blocks || []).map(b => b.id));
     const next = [];
     for (const id of Array.isArray(ids) ? ids : []) {
       if (valid.has(id) && !next.includes(id)) next.push(id);
@@ -82,7 +59,6 @@
   }
   function setConversation(conv) {
     const prevId = state.conversation?.id || null;
-    if (conv) mergeBlocksOf(conv);
     state.conversation = conv;
     state.activeConversationId = conv?.id || null;
     if (!conv) {
@@ -90,8 +66,8 @@
       return;
     }
     const blocks = conv.blocks || [];
-    if (!allBlocksOf().length || prevId !== conv.id) { clearSelection(); return; }
-    const valid = new Set(allBlocksOf().map(b => b.id));
+    if (!blocks.length || prevId !== conv.id) { clearSelection(); return; }
+    const valid = new Set(blocks.map(b => b.id));
     const kept = (state.selectedBlockIds || []).filter(id => valid.has(id));
     const primaryValid = !!(state.selectedBlockId && valid.has(state.selectedBlockId));
     if (kept.length) setSelection(kept, primaryValid ? state.selectedBlockId : null);
@@ -99,8 +75,7 @@
   }
   function upsertBlock(block) {
     if (!state.conversation || !block || block.conversationId !== state.conversation.id) return false;
-    const isMerge = block.kind === 'merge';
-    const list = isMerge ? mergeBlocksOf() : state.conversation.blocks;
+    const list = state.conversation.blocks;
     const idx = list.findIndex(b => b.id === block.id);
     if (idx >= 0) list[idx] = block;
     else list.push(block);
@@ -116,5 +91,5 @@
     return { id: ref.id, version: ref.version, name: skill?.name || ref.id, content: [] };
   }
 
-  YAH.state = { state, projectOfConversation, currentRoot, blockById, mergeBlockById, anyBlockById, mergeBlocksForOwner, mergeBlocksOf, replaceProjectList, setConversation, upsertBlock, resolveSkill, clearSelection, setSelection };
+  YAH.state = { state, projectOfConversation, currentRoot, blockById, replaceProjectList, setConversation, upsertBlock, resolveSkill, clearSelection, setSelection };
 })();

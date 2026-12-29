@@ -273,15 +273,15 @@ function createAgentWorktree(project, projects = []) {
   return metaFrom(registerWorktree(project, projects, repo.workspaceDir, { baseRef }));
 }
 
-// First child on a chain inherits the parent worktree; additional branches or
-// explicit subagents fork a new branch from the parent worktree's current state.
+// Child chain nodes inherit the parent worktree (so Orchestrators and serial
+// tasks all work on the canvas branch). Only explicit fork requests (parallel
+// dispatch threads, subagents) fork a new branch from the parent's current state.
 function resolveChildWorktree(project, projects = [], options = {}) {
   const parentMeta = options.parentMeta || {};
   const parentId = parentMeta.worktreeId ? String(parentMeta.worktreeId) : '';
   const parentBranch = parentMeta.worktreeBranch ? String(parentMeta.worktreeBranch) : (parentId ? branchNameFor(parentId) : '');
   const fork = options.fork === true;
-  const siblingsCount = Math.max(0, Number(options.siblingsCount) || 0);
-  if (!fork && siblingsCount === 0 && parentId) {
+  if (!fork && parentId) {
     return { worktreeId: parentId, worktreeBranch: parentBranch || branchNameFor(parentId) };
   }
   const repo = ensureRepoReady(project);
@@ -371,7 +371,6 @@ function ensureProjectWorktrees(project, projects = []) {
           try {
             const resolved = resolveChildWorktree(project, projects, {
               parentMeta,
-              siblingsCount: parentMeta ? siblingIndex : 0,
               fork: !parentMeta,
             });
             nextMeta = { worktreeId: resolved.worktreeId, worktreeBranch: resolved.worktreeBranch };
@@ -464,9 +463,8 @@ function conversationWorktreeEntries(conversationId, project, projects = store.l
   const convId = String(conversationId || '').trim();
   if (!convId || !project) return [];
   const blocks = store.listBlocks(convId, { includeCompacted: true });
-  const mergeBlocks = store.listMergeBlocks(convId);
   const entries = new Map();
-  for (const block of [...blocks, ...mergeBlocks]) {
+  for (const block of blocks) {
     const meta = block.inputMeta || {};
     const id = String(meta.worktreeId || '').trim();
     if (!id) continue;

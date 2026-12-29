@@ -11,7 +11,6 @@ const blockRunner = require('./block-runner');
 const { pauseReason, isPauseSignal, terminateReason, isTerminateSignal } = require('./abort');
 const summaryJobs = require('./summary');
 const workIndex = require('../work-index');
-const pipeline = require('../worktree-pipeline');
 const processGuard = require('../tools/process-guard');
 const toolRunner = require('./tool-runner');
 
@@ -212,9 +211,6 @@ function start(blockId) {
   const entry = { controller, promise: null };
   active.set(blockId, entry);
   entry.promise = (async () => {
-    // Entry Merge lip: sync latest main into the task worktree before the
-    // model starts. A conflict pauses the queued block until resolved/aborted.
-    const gate = await pipeline.prepareEntry(blockId, { signal: controller.signal });
     if (controller.signal.aborted) {
       if (isTerminateSignal(controller.signal)) return blockRunner.markBlockTerminated(blockId);
       return blockRunner.markBlockTerminal(blockId, 'cancelled', {
@@ -222,7 +218,6 @@ function start(blockId) {
         keepDescendants: isPauseSignal(controller.signal),
       });
     }
-    if (!gate?.proceed) return store.getBlock(blockId);
     // A user restart replays the node from its latest loop conversation
     // (rewinding the interrupted round) instead of starting from scratch.
     const current = store.getBlock(blockId);
@@ -247,16 +242,6 @@ function start(blockId) {
       active.delete(blockId);
     });
   return entry.promise;
-}
-
-// Start a system block immediately (used by conflict-resolution Worker blocks
-// that are attached to no parent and may run beside the paused task).
-function startBlockNow(blockId) {
-  const block = store.getBlock(blockId);
-  if (!block || block.kind !== 'task') return null;
-  if (block.status !== 'queued' && block.status !== 'error') return null;
-  if (block.status === 'error') store.updateBlock(blockId, { status: 'queued', error: null, endedAt: null });
-  return start(blockId);
 }
 
 function resumeRunning(blockId) {
@@ -393,12 +378,10 @@ async function cancelBlock(blockId) {
   if (block.kind !== 'task' || TERMINAL.has(block.status)) return block;
   const entry = active.get(blockId);
   if (entry) {
-    try { pipeline.onBlockCancelled(blockId); } catch (_) {}
     entry.controller.abort();
     await new Promise(resolve => setImmediate(resolve));
     return store.getBlock(blockId);
   }
-  try { pipeline.onBlockCancelled(blockId); } catch (_) {}
   const updated = blockRunner.markBlockTerminal(blockId, 'cancelled', { error: null });
   notifyTerminal(updated);
   publishProjects();
@@ -448,7 +431,6 @@ async function terminateTask(blockId) {
     if (marked && !(marked.status === 'done' && marked.inputMeta?.terminated)) {
       store.updateBlock(blockId, { inputMeta: { ...(marked.inputMeta || {}), terminateRequestedAt: Date.now() } });
     }
-    try { pipeline.onBlockCancelled(blockId); } catch (_) {}
     entry.controller.abort(terminateReason());
     await entry.promise.catch(() => {});
     const fresh = store.getBlock(blockId);
@@ -461,7 +443,6 @@ async function terminateTask(blockId) {
     publishProjects();
     return fin || fresh || block;
   }
-  try { pipeline.onBlockCancelled(blockId); } catch (_) {}
   const fin = blockRunner.markBlockTerminated(blockId);
   if (fin) notifyTerminal(fin);
   publishProjects();
@@ -506,7 +487,6 @@ async function terminateGroup(blockId) {
   await Promise.all(activeTaskIds.map(async id => {
     const entry = active.get(id);
     if (!entry) return;
-    try { pipeline.onBlockCancelled(id); } catch (_) {}
     clearApprovalTimer(id);
     entry.controller.abort(terminateReason());
     await entry.promise.catch(() => {});
@@ -539,7 +519,6 @@ async function terminateBlock(blockId) {
   if (block.kind === 'group') return terminateGroup(blockId);
   if (block.kind === 'agent' || block.kind === 'compact') {
     clearApprovalTimer(blockId);
-    try { pipeline.onBlockCancelled(blockId); } catch (_) {}
     const fin = blockRunner.markBlockTerminated(blockId);
     if (fin) notifyTerminal(fin);
     publishProjects();
@@ -603,7 +582,6 @@ async function pauseBlock(blockId) {
     const marked = store.getBlock(blockId);
     const meta = { ...(marked?.inputMeta || {}), pauseRequestedAt: Date.now() };
     blockRunner.publishBlock(store.updateBlock(blockId, { inputMeta: meta }));
-    try { pipeline.onBlockPaused(blockId); } catch (_) {}
     entry.controller.abort(pauseReason());
     await entry.promise.catch(() => {});
   }
@@ -624,9 +602,9 @@ async function pauseBlock(blockId) {
 }
 
 // Restart an errored / cancelled (including paused) task from its latest loop
-// conversation: reset verification / merge-failure bookkeeping, queue it with
-// a restart marker, then let the entry-Merge gate + buildRestartRuntime replay
-// the last recorded model round (or continue after its completed tool round).
+// conversation: reset verification bookkeeping, queue it with a restart marker,
+// then let buildRestartRuntime replay the last recorded model round (or continue
+// after its completed tool round).
 async function restartBlock(blockId) {
   const block = store.getBlock(blockId);
   if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
@@ -650,7 +628,12 @@ async function restartBlock(blockId) {
   if (!['error', 'cancelled'].includes(block.status)) {
     throw Object.assign(new Error('block is not in a restartable state'), { status: 409 });
   }
-  pipeline.resetForRestart(blockId);
+  const before = store.getBlock(blockId);
+  const resetMeta = { ...(before.inputMeta || {}) };
+  resetMeta.verifyAttempts = 0;
+  resetMeta.pipelinePhase = 'working';
+  delete resetMeta.parallelMergeAttempts;
+  store.updateBlock(blockId, { inputMeta: resetMeta });
   const fresh = store.getBlock(blockId);
   const meta = { ...(fresh.inputMeta || {}), restartPending: true };
   delete meta.pausedAt;
@@ -739,7 +722,6 @@ async function deleteBlock(blockId) {
         if (entry) entries.push(entry);
       }
       if (!entries.length) return;
-      for (const id of ids) { try { pipeline.onBlockCancelled(id); } catch (_) {} }
       for (const entry of entries) entry.controller.abort();
       await Promise.allSettled(entries.map(entry => entry.promise));
     };
@@ -772,19 +754,11 @@ async function deleteBlock(blockId) {
   }
 }
 
-function inMergeWait(block) {
-  if (!block || block.kind !== 'task') return false;
-  const phase = String(block.inputMeta?.pipelinePhase || '');
-  return ['pending-merge', 'merging', 'ready'].includes(phase);
-}
-
 function init() {
   if (booted) return;
   // Waiting blocks pause until the user resolves them; running blocks (and
   // Blocks previously interrupted by a restart) resume automatically by
-  // rewinding their unfinished round and issuing a fresh LLM request. Blocks
-  // waiting on a MergeManager job / pull-then-push confirmation are recovered
-  // by the pipeline + MergeManager instead of restarting the model loop.
+  // rewinding their unfinished round and issuing a fresh LLM request.
   for (const block of store.listBlocksWithStatus('waiting')) {
     events.publish({ type: 'block', block });
     if (block.pending?.type === 'approval' && !block.pending.payload?.timeout) {
@@ -793,10 +767,29 @@ function init() {
   }
   booted = true;
   events.publish({ type: 'projects', projects: store.listProjects() });
+  // Legacy tasks left waiting on the removed MergeManager queue: their model
+  // work is already done, so release them as completed. Parallel thread
+  // branches are merged by the fusion Orchestrator from now on.
+  const legacyWaitPhases = new Set(['pending-merge', 'merging', 'ready']);
+  for (const block of store.listBlocksWithStatus('running')) {
+    if (!legacyWaitPhases.has(String(block.inputMeta?.pipelinePhase || ''))) continue;
+    const meta = { ...(block.inputMeta || {}) };
+    delete meta.pauseRequestedAt;
+    delete meta.pausedAt;
+    delete meta.restartPending;
+    meta.pipelinePhase = 'delegated';
+    meta.delegatedMerge = true;
+    store.updateBlock(block.id, { status: 'done', error: null, inputMeta: meta, endedAt: block.endedAt || Date.now() });
+    const updated = store.getBlock(block.id);
+    if (updated) {
+      blockRunner.publishBlock(updated);
+      notifyTerminal(updated);
+    }
+  }
   const resumable = [
     ...store.listBlocksWithStatus('running'),
     ...store.listBlocksWithStatus('error').filter(block => block.error === 'interrupted by restart'),
-  ].filter(block => !inMergeWait(block));
+  ].filter(block => !legacyWaitPhases.has(String(block.inputMeta?.pipelinePhase || '')));
   for (const block of resumable) resumeRunning(block.id);
   for (const block of store.listBlocksWithStatus('queued')) startIfReady(block.id);
   // Rebuild the work index for existing terminal Blocks, refresh archive
@@ -810,7 +803,6 @@ function init() {
 module.exports = {
   init,
   startIfReady,
-  startBlockNow,
   resumeRunning,
   continueBlock,
   isActive: blockId => active.has(blockId),

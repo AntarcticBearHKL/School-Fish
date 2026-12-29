@@ -36,7 +36,6 @@
     const seq = Math.max(
       0,
       ...(conv.blocks || []).map(block => Number(block.seq) || 0),
-      ...(conv.mergeBlocks || []).map(block => Number(block.seq) || 0),
     ) + 1;
     return {
       id,
@@ -74,7 +73,6 @@
     const seq = Math.max(
       0,
       ...(conv.blocks || []).map(block => Number(block.seq) || 0),
-      ...(conv.mergeBlocks || []).map(block => Number(block.seq) || 0),
     ) + 1;
     const block = {
       id,
@@ -258,7 +256,7 @@
     if (target.conversationId && S.conversation?.id !== target.conversationId) {
       await selectConversation(target.conversationId);
     }
-    if (S.conversation?.id === target.conversationId && YAH.state.anyBlockById(target.blockId)) {
+    if (S.conversation?.id === target.conversationId && YAH.state.blockById(target.blockId)) {
       YAH.state.setSelection([target.blockId], target.blockId);
       YAH.canvas.render();
       YAH.questionDrawer.render();
@@ -370,7 +368,7 @@
 
   function openBlockWindow(blockId) {
     if (!blockId) return;
-    const block = YAH.state.anyBlockById(blockId);
+    const block = YAH.state.blockById(blockId);
     const conv = S.conversation;
     if (!block || !conv) return;
     if (block.kind === 'compact') { openCompactWindow(blockId); return; }
@@ -465,16 +463,6 @@
     window.open(`/window.html?window=agent-config&agentId=${encodeURIComponent(target.id)}`, '_blank', 'popup=yes,width=1180,height=700');
   }
 
-  function openMergeManagerWindow(projectId) {
-    const pid = String(projectId || '').trim();
-    if (!pid) return;
-    if (window.yah?.openMergeManagerWindow) {
-      window.yah.openMergeManagerWindow({ projectId: pid }).catch(() => {});
-      return;
-    }
-    window.open(`/merge-manager.html?projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=1240,height=790');
-  }
-
   function openAuxWindow(kind) {
     const method = { tools: 'openToolsWindow', provider: 'openProviderWindow', settings: 'openSettingsWindow' }[kind];
     if (method && window.yah?.[method]) {
@@ -561,7 +549,6 @@
       const children = blocks
         .filter(block => block
           && block.parentBlockId === current.id
-          && block.kind !== 'merge'
           && block.kind !== 'background'
           && !block.inputMeta?.threadGroupId
           && block.inputMeta?.optimistic !== true
@@ -577,7 +564,7 @@
     const state = YAH.state.state;
     const ids = Array.isArray(state.selectedBlockIds) ? state.selectedBlockIds : [];
     const id = state.selectedBlockId || ids[ids.length - 1] || null;
-    const selected = id ? YAH.state.anyBlockById(id) : null;
+    const selected = id ? YAH.state.blockById(id) : null;
       if (selected) {
       let base = selected;
       // Background process nodes are not chain nodes: continue from their
@@ -585,11 +572,6 @@
       if (base.kind === 'background') {
         const creator = base.parentBlockId ? YAH.state.blockById(base.parentBlockId) : null;
         if (creator) base = creator;
-      }
-      // Selecting an entry/exit Merge lip continues from its owner task.
-      if (base.kind === 'merge') {
-        const owner = base.inputMeta?.ownerBlockId ? YAH.state.anyBlockById(base.inputMeta.ownerBlockId) : null;
-        if (owner) base = owner;
       }
       // Continuing from a parallel group node chains after its auto-created
       // result-processing node when that node already exists.
@@ -706,7 +688,7 @@
 
   /* ---------- selection ---------- */
   function selectBlock(id, { additive = false } = {}) {
-    if (!YAH.state.anyBlockById(id)) return;
+    if (!YAH.state.blockById(id)) return;
     if (additive) {
       const current = Array.isArray(S.selectedBlockIds) ? S.selectedBlockIds.slice() : [];
       const wasSelected = current.includes(id);
@@ -848,15 +830,13 @@
         if (temp) removeOptimisticBlock(temp.id);
         const existed = !!YAH.state.blockById(block.id);
         YAH.state.upsertBlock(block);
-        if (!existed && block.kind !== 'merge') {
+        if (!existed) {
           api.getConversation(S.conversation.id).then(res => {
             if (S.conversation && res.conversation.id === S.conversation.id) replaceConversation(res.conversation);
           }).catch(() => {});
         }
         YAH.canvas.render();
         YAH.questionDrawer.render();
-      } else if (event.type === 'merge-queue') {
-        refreshProjects();
       } else if (event.type === 'blocks.cancelled') {
         if (!S.conversation) return;
         let changed = false;
@@ -980,7 +960,6 @@
         { label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteProject(projectId) },
       ], x, y);
     },
-    onMergeManager: projectId => openMergeManagerWindow(projectId),
     onOpenAgentConfig: () => openAgentConfigWindow('worker'),
     onOpenTools: () => openAuxWindow('tools'),
     onOpenProvider: () => openAuxWindow('provider'),

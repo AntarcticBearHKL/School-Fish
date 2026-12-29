@@ -4,16 +4,12 @@ const lifecycle = require('./lifecycle');
 const memory = require('../memory');
 const submit = require('./submit');
 const events = require('./events');
-const pipeline = require('../worktree-pipeline');
-const mergeManager = require('../merge-manager');
 const groupManager = require('../group-manager');
 
 function init() {
   memory.init();
-  pipeline.init();
   groupManager.init();
   lifecycle.init();
-  mergeManager.init();
 }
 
 module.exports = {

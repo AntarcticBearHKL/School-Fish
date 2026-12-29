@@ -50,7 +50,7 @@ function compactDocsFromNode(node) {
 function nodeContent(node) {
   if (!node) return { promptDocs: [] };
   if (node.kind === 'compact') return { promptDocs: compactDocsFromNode(node) };
-  if (node.kind === 'merge' || node.kind === 'background') return { promptDocs: [] };
+  if (node.kind === 'background') return { promptDocs: [] };
   if (node.kind === 'agent') {
     const agentId = String(node.inputMeta?.agentId || 'worker');
     const name = String(node.inputMeta?.agentName || agentsRegistry.getAgent(agentId)?.name || '');
@@ -75,7 +75,7 @@ function nodeContent(node) {
 // UI prompt tabs for a Block's own detail view: exactly the prompt docs
 // returned live by that node's content function.
 function promptDocumentsForBlock(block) {
-  if (!block || block.kind === 'compact' || block.kind === 'merge' || block.kind === 'background') return [];
+  if (!block || block.kind === 'compact' || block.kind === 'background') return [];
   return nodeContent(block).promptDocs;
 }
 

@@ -2,7 +2,7 @@
 
 // dispatch_tasks: the Worker calls this tool to split its current task into a
 // batch of parallel subtasks. Every subtask becomes a child task block with
-// its own worktree / Merge lips; the parent pauses until every child reaches a
+// its own forked worktree; the next fusion Orchestrator merges every child branch
 // terminal state, then resumes with a join summary. No batch-size, concurrency
 // or nesting limits are imposed.
 function dispatchTasksTool() {

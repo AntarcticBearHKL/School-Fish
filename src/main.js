@@ -375,14 +375,6 @@ if (gotLock) {
       const query = `window=agent-config&agentId=${encodeURIComponent(agentId)}&shell=electron`;
       return openChildWindow('agent-config', query, { title: 'Agent', width: 1180, height: 700, minWidth: 860, minHeight: 560 });
     });
-    ipcMain.handle('window:open-merge-manager', (_event, payload = {}) => {
-      const projectId = String(payload?.projectId || '').trim();
-      if (!projectId) return { ok: false };
-      const query = `projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`merge-manager:${projectId}`, query, {
-        title: 'MergeManager', page: 'merge-manager.html', width: 1240, height: 790, minWidth: 980, minHeight: 620,
-      });
-    });
     ipcMain.handle('window:take-seed', (_event, key) => {
       const id = String(key || '');
       const seed = windowSeeds.get(id) || null;

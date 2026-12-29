@@ -13,7 +13,6 @@
 const store = require('./store');
 const events = require('./engine/events');
 const worktrees = require('./worktrees');
-const mergeBlocks = require('./merge-blocks');
 const gitOps = require('./git-ops');
 const agents = require('./agents');
 
@@ -352,7 +351,6 @@ function dispatchTasks(parentBlockId, args = {}) {
         mergeTargetBranch: parentBranch,
       },
     });
-    mergeBlocks.ensureForTask(child);
     childIds.push(child.id);
     created.push({ index: i + 1, blockId: child.id, title: item.title, worktreeId: planned[i].worktreeId, branch: planned[i].worktreeBranch });
   }
@@ -415,16 +413,6 @@ function reconcileGroupBranches(groupId, fusionBlock = null) {
       const meta = { ...cm, mergedMain: head, mergedBranch: ctx.branch || '', pipelinePhase: 'merged' };
       delete meta.mergeConflict;
       const updated = store.updateBlock(child.id, { inputMeta: meta });
-      const leave = mergeBlocks.forOwnerTask(child.id).leave;
-      if (leave && leave.inputMeta?.mergeState !== 'merged') {
-        mergeBlocks.updateMergeBlock(leave.id, {
-          status: 'done',
-          error: null,
-          meta: { mergeState: 'merged', mainCommit: head, mergedBranch: ctx.branch || '', error: '', conflictFiles: [], mergedAt: Date.now() },
-          result: '已由 Orchestrator 合并',
-          log: [{ text: `已由 Orchestrator 合并到 ${ctx.branch || '当前分支'} @ ${String(head).slice(0, 7)}`, tone: 'ok' }],
-        });
-      }
       publishBlock(updated);
       merged.push(child.id);
     } else if (terminalNext) {
@@ -457,7 +445,6 @@ function cleanupMergedChildWorktrees(group, children) {
   if (!project) return [];
   const projects = store.listProjects();
   const blocks = store.listBlocks(group.conversationId, { includeCompacted: true });
-  const mergeBlocks = store.listMergeBlocks(group.conversationId);
   const removed = [];
   for (const child of children) {
     if (!child || branchState(child) !== 'done') continue;
@@ -467,7 +454,7 @@ function cleanupMergedChildWorktrees(group, children) {
     if (!cm.mergedMain) continue;
     const wtId = String(cm.worktreeId || '').trim();
     if (!wtId || wtId === groupWorktreeId || cm.worktreeCleaned === true) continue;
-    const activeRefs = [...blocks, ...mergeBlocks].filter(block => {
+    const activeRefs = blocks.filter(block => {
       if (!block || block.id === child.id || block.inputMeta?.worktreeCleaned === true) return false;
       if (['done', 'error', 'cancelled'].includes(block.status)) return false;
       const bm = block.inputMeta || {};
@@ -481,7 +468,7 @@ function cleanupMergedChildWorktrees(group, children) {
       console.error(`parallel worktree cleanup failed for ${wtId}:`, error?.message || error);
     }
     if (!ok) continue;
-    for (const block of [...blocks, ...mergeBlocks]) {
+    for (const block of blocks) {
       const bm = block.inputMeta || {};
       if (String(bm.worktreeId || '').trim() !== wtId || bm.worktreeCleaned === true) continue;
       const updated = store.updateBlock(block.id, { inputMeta: { ...bm, worktreeCleaned: true } });
@@ -614,7 +601,6 @@ async function completeGroup(groupId) {
           groupInputs: inputs,
         },
       });
-      mergeBlocks.ensureForTask(next);
     }
 
     const nextMeta = {
@@ -654,19 +640,9 @@ function ensureOrchestratorDone(group) {
   if (!orch || orch.kind !== 'task' || orch.status === 'done') return;
   const blockRunner = require('./engine/block-runner');
   const lifecycle = require('./engine/lifecycle');
-  const leave = mergeBlocks.forOwnerTask(orch.id).leave;
-  if (leave) {
-    mergeBlocks.updateMergeBlock(leave.id, {
-      status: 'done', error: null,
-      meta: { mergeState: 'delegated', error: '' },
-      result: '由后续节点合回主分支',
-      log: [{ text: '已分派并行任务：由后续节点统一合回主分支', tone: 'info' }],
-    });
-  }
   const meta = { ...(orch.inputMeta || {}), dispatchGroupId: group.id, pipelinePhase: 'dispatched' };
   delete meta.mergedMain;
   delete meta.verifyAttempts;
-  delete meta.mergeJobId;
   delete meta.pausedAt;
   delete meta.pauseRequestedAt;
   delete meta.restartPending;
@@ -674,7 +650,7 @@ function ensureOrchestratorDone(group) {
   const total = Number(gm.total) || titles.length;
   const lines = [`已分派 ${total} 个并行任务，并行任务节点：${group.id}。`];
   if (titles.length) lines.push(titles.map((title, index) => `${index + 1}. ${title}`).join('\n'));
-  lines.push('子任务正在并行执行；全部完成后结果会打包交给后续节点处理。');
+  lines.push('子任务正在并行执行；全部完成后结果会打包交给后续 Orchestrator 合并与处理。');
   const summary = lines.join('\n');
   store.updateBlock(orch.id, { inputMeta: meta, result: summary });
   const finalBlock = blockRunner.markBlockTerminal(orch.id, 'done', { result: summary, endedAt: Date.now() });

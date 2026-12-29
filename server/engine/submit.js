@@ -9,7 +9,6 @@ const store = require('../store');
 const agents = require('../agents');
 const memory = require('../memory');
 const worktrees = require('../worktrees');
-const mergeBlocks = require('../merge-blocks');
 const events = require('./events');
 const lifecycle = require('./lifecycle');
 
@@ -175,9 +174,8 @@ function submitBlock(input = {}) {
       throw Object.assign(new Error('parent block not found in conversation'), { status: 400 });
     }
   }
-  // Worktree assignment: first child on a chain continues the parent's
-  // worktree; extra sibling branches (or explicit forkWorktree/subagent
-  // creation) fork a new branch from the parent worktree's current state.
+  // Worktree assignment: child chain nodes continue the parent's canvas
+  // worktree; only explicit forkWorktree/subagent requests fork a new branch.
   let worktreeMeta = {};
   if (parentBlock) {
     const convRow = store.getConversationRow(conversationId);
@@ -192,8 +190,6 @@ function submitBlock(input = {}) {
           console.error('worktree backfill before branch failed:', error?.message || error);
         }
       }
-      const siblings = store.listBlocks(conversationId)
-        .filter(block => block.parentBlockId === parentBlockId && block.kind !== 'compact' && block.kind !== 'background' && !block.inputMeta?.threadGroupId);
       const fork = input.forkWorktree === true
         || input.forkWorktree === 'true'
         || input.inputMeta?.forkWorktree === true
@@ -201,7 +197,6 @@ function submitBlock(input = {}) {
       try {
         worktreeMeta = worktrees.resolveChildWorktree(project, store.listProjects(), {
           parentMeta,
-          siblingsCount: siblings.length,
           fork,
         });
       } catch (error) {
@@ -266,8 +261,6 @@ function submitBlock(input = {}) {
       ...(input.forkWorktree ? { forkWorktree: true } : {}),
     },
   });
-  // Every Worker task automatically carries its entry / exit Merge lips.
-  mergeBlocks.ensureForTask(block);
   events.publish({ type: 'block', block });
   events.publish({ type: 'projects', projects: store.listProjects() });
   lifecycle.startIfReady(block.id);

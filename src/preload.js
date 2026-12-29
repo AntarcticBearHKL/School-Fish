@@ -15,7 +15,6 @@ contextBridge.exposeInMainWorld('yah', {
   openWorktreeFolder: (payload) => ipcRenderer.invoke('worktree:open', payload),
   openWorktreePath: (payload) => ipcRenderer.invoke('worktree:open-path', payload),
   openAgentConfigWindow: (payload) => ipcRenderer.invoke('window:open-agent-config', payload),
-  openMergeManagerWindow: (payload) => ipcRenderer.invoke('window:open-merge-manager', payload),
   getWindowSeed: (key) => ipcRenderer.invoke('window:take-seed', key),
   contentReady: () => ipcRenderer.send('window:content-ready'),
   openBlockWindow: (payload) => ipcRenderer.invoke('window:open-block', payload),

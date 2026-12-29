@@ -264,7 +264,7 @@ const shell = {
 };
 
 // Run a fixed project verification command inside a worktree (used by the
-// MergeManager pipeline, not by the model). Resolves with exit code + output.
+// verification pipeline, not by the model). Resolves with exit code + output.
 function runShellCommand(command, cwd, options = {}) {
   return new Promise(resolve => {
     const signal = options.signal && typeof options.signal.addEventListener === 'function' ? options.signal : null;

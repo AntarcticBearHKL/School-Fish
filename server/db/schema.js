@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -85,32 +85,6 @@ CREATE TABLE IF NOT EXISTS blocks (
 );
 CREATE INDEX IF NOT EXISTS idx_blocks_parent ON blocks(parent_block_id);
 CREATE INDEX IF NOT EXISTS idx_blocks_status ON blocks(status);
-
-CREATE TABLE IF NOT EXISTS merge_jobs (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  conversation_id TEXT,
-  block_id TEXT,
-  merge_block_id TEXT,
-  worktree_id TEXT,
-  branch TEXT,
-  action TEXT NOT NULL,
-  options TEXT NOT NULL DEFAULT '{}',
-  status TEXT NOT NULL DEFAULT 'queued',
-  phase TEXT NOT NULL DEFAULT 'queued',
-  attempt INTEGER NOT NULL DEFAULT 0,
-  expected_main TEXT,
-  main_before TEXT,
-  main_after TEXT,
-  result TEXT NOT NULL DEFAULT '',
-  error TEXT,
-  log TEXT NOT NULL DEFAULT '[]',
-  created_at INTEGER NOT NULL,
-  started_at INTEGER,
-  ended_at INTEGER,
-  updated_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_merge_jobs_project ON merge_jobs(project_id, status);
 
 CREATE TABLE IF NOT EXISTS calls (
   id TEXT PRIMARY KEY,
@@ -637,36 +611,10 @@ function ensureSchema() {
         }
       }
       if (version < 19) {
-        // v19: project-level fixed main branch + verify command and the
-        // MergeManager job queue (entry/exit merge blocks use blocks.kind='merge').
+        // v19: project-level fixed main branch + verify command.
         const projectCols = db.prepare('PRAGMA table_info(projects)').all().map(col => col.name);
         if (!projectCols.includes('main_branch')) db.exec("ALTER TABLE projects ADD COLUMN main_branch TEXT NOT NULL DEFAULT ''");
         if (!projectCols.includes('verify_command')) db.exec("ALTER TABLE projects ADD COLUMN verify_command TEXT NOT NULL DEFAULT ''");
-        db.exec(`CREATE TABLE IF NOT EXISTS merge_jobs (
-          id TEXT PRIMARY KEY,
-          project_id TEXT NOT NULL,
-          conversation_id TEXT,
-          block_id TEXT,
-          merge_block_id TEXT,
-          worktree_id TEXT,
-          branch TEXT,
-          action TEXT NOT NULL,
-          options TEXT NOT NULL DEFAULT '{}',
-          status TEXT NOT NULL DEFAULT 'queued',
-          phase TEXT NOT NULL DEFAULT 'queued',
-          attempt INTEGER NOT NULL DEFAULT 0,
-          expected_main TEXT,
-          main_before TEXT,
-          main_after TEXT,
-          result TEXT NOT NULL DEFAULT '',
-          error TEXT,
-          log TEXT NOT NULL DEFAULT '[]',
-          created_at INTEGER NOT NULL,
-          started_at INTEGER,
-          ended_at INTEGER,
-          updated_at INTEGER NOT NULL
-        )`);
-        db.exec('CREATE INDEX IF NOT EXISTS idx_merge_jobs_project ON merge_jobs(project_id, status)');
       }
       if (version > 0 && version < 20) {
         // v20: parallel summary loop removed. Drop its call rows and block columns.
@@ -1257,6 +1205,26 @@ function ensureSchema() {
               .run(serializeSkillItems(def.content), hashSkillItems(def.content), skillId, skillRow.latest_version);
           }
         }
+      }
+      if (version > 0 && version < 38) {
+        // v38: MergeManager and the fixed merge pipeline are removed. Delete
+        // old merge lips and auto-spawned conflict-resolver tasks, plus their
+        // search/call/notification rows, and drop the merge job queue.
+        const targetIds = db.prepare(`
+          SELECT id FROM blocks
+          WHERE kind = 'merge'
+             OR (kind = 'task' AND json_extract(input_meta, '$.worktreeAction') = 'resolve-conflict')
+        `).all().map(row => row.id);
+        for (let i = 0; i < targetIds.length; i += 200) {
+          const chunk = targetIds.slice(i, i + 200);
+          const marks = chunk.map(() => '?').join(',');
+          db.prepare(`DELETE FROM calls WHERE block_id IN (${marks})`).run(...chunk);
+          db.prepare(`DELETE FROM notifications WHERE block_id IN (${marks})`).run(...chunk);
+          db.prepare(`DELETE FROM work_index WHERE block_id IN (${marks})`).run(...chunk);
+          db.prepare(`DELETE FROM work_references WHERE target_block_id IN (${marks}) OR source_block_id IN (${marks})`).run(...chunk, ...chunk);
+          db.prepare(`DELETE FROM blocks WHERE id IN (${marks})`).run(...chunk);
+        }
+        db.exec('DROP TABLE IF EXISTS merge_jobs');
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

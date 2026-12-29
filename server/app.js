@@ -17,8 +17,6 @@ const summaryJobs = require('./engine/summary');
 const agentMemory = require('./agent-memory');
 const projectLayout = require('./project-layout');
 const worktrees = require('./worktrees');
-const mergeManager = require('./merge-manager');
-const pipeline = require('./worktree-pipeline');
 const shellConfig = require('./shell-config');
 const githubAuth = require('./github-token');
 
@@ -439,36 +437,6 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     return json(res, 201, { ...result, projects: store.listProjects() });
   }
 
-  if (segments[1] === 'projects' && segments[2] && segments[3] === 'merge-manager' && !segments[4] && method === 'GET') {
-    return json(res, 200, mergeManager.buildProjectSnapshot(segments[2]));
-  }
-  if (segments[1] === 'projects' && segments[2] && segments[3] === 'merge-work' && !segments[4] && method === 'POST') {
-    const job = mergeManager.enqueueMergeWork(segments[2], body || {});
-    return json(res, 201, { job: mergeManager.getJobForWindow(job.id), snapshot: mergeManager.buildProjectSnapshot(segments[2], { fresh: true }) });
-  }
-  if (segments[1] === 'merge-jobs' && segments[2]) {
-    const jobId = segments[2];
-    if (!segments[3] && method === 'GET') {
-      const job = mergeManager.getJobForWindow(jobId);
-      if (!job) throw Object.assign(new Error('merge job not found'), { status: 404 });
-      return json(res, 200, { job });
-    }
-    if (segments[3] === 'cancel' && method === 'POST') {
-      return json(res, 200, { job: mergeManager.getJobForWindow(mergeManager.cancelJob(jobId).id) });
-    }
-    if (segments[3] === 'resolve' && method === 'POST') {
-      mergeManager.resolveConflict(jobId, { message: body?.message });
-      return json(res, 200, { job: mergeManager.getJobForWindow(jobId) });
-    }
-    if (segments[3] === 'agent-resolve' && method === 'POST') {
-      const result = mergeManager.agentResolveConflict(jobId);
-      return json(res, 200, { ...result, job: mergeManager.getJobForWindow(jobId) });
-    }
-    if (segments[3] === 'abort' && method === 'POST') {
-      mergeManager.abortConflict(jobId);
-      return json(res, 200, { job: mergeManager.getJobForWindow(jobId) });
-    }
-  }
   if (segments[1] === 'blocks' && segments[2]) {
     const blockId = segments[2];
     if (segments[3] === 'compacted' && method === 'GET') {
@@ -489,48 +457,6 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       const info = worktrees.getBlockWorktree(block);
       if (!info?.path) throw Object.assign(new Error('worktree not found'), { status: 404 });
       return json(res, 200, info);
-    }
-    if (segments[3] === 'merge') {
-      const action = segments[4] || '';
-      if (!segments[5] && method === 'GET' && !action) {
-        const block = store.getBlock(blockId);
-        if (!block || block.kind !== 'merge') throw Object.assign(new Error('merge block not found'), { status: 404 });
-        const job = mergeManager.activeJobForMergeBlock(blockId) || (block.inputMeta?.jobId ? mergeManager.getJobForWindow(block.inputMeta.jobId) : null);
-        return json(res, 200, { block, job, conversation: store.getConversation(block.conversationId) });
-      }
-      if (action === 'job' && method === 'GET') {
-        const job = mergeManager.activeJobForMergeBlock(blockId);
-        return json(res, 200, { job });
-      }
-      if (action === 'resolve' && method === 'POST') {
-        const block = pipeline.resolveMergeConflict(blockId, { message: body?.message });
-        return json(res, 200, { block, conversation: store.getConversation(block.conversationId), projects: store.listProjects() });
-      }
-      if (action === 'abort' && method === 'POST') {
-        const block = pipeline.abortMergeConflict(blockId);
-        return json(res, 200, { block, conversation: store.getConversation(block.conversationId), projects: store.listProjects() });
-      }
-      if (action === 'retry' && method === 'POST') {
-        const block = await pipeline.retryMergeBlock(blockId);
-        return json(res, 200, { block, conversation: store.getConversation(block.conversationId), projects: store.listProjects() });
-      }
-      if (action === 'confirm' && method === 'POST') {
-        const target = store.getBlock(blockId);
-        if (!target) throw Object.assign(new Error('block not found'), { status: 404 });
-        const taskId = target.kind === 'merge' ? String(target.inputMeta?.ownerBlockId || '') : blockId;
-        const result = pipeline.confirmExit(taskId);
-        return json(res, 200, { ...result, block: store.getBlock(blockId), conversation: store.getConversation(target.conversationId), projects: store.listProjects() });
-      }
-      if (action === 'agent-resolve' && method === 'POST') {
-        const block = store.getBlock(blockId);
-        if (!block || block.kind !== 'merge') throw Object.assign(new Error('merge block not found'), { status: 404 });
-        const result = pipeline.spawnConflictResolver(block);
-        return json(res, 200, { ...result, conversation: store.getConversation(block.conversationId) });
-      }
-      if (action === 'flow' && (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
-        const block = pipeline.setMergeFlow(blockId, body?.flow);
-        return json(res, 200, { block, conversation: store.getConversation(block.conversationId) });
-      }
     }
     if (!segments[3] && method === 'DELETE') {
       const result = await engine.deleteBlock(blockId);

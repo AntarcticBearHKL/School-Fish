@@ -295,16 +295,6 @@
     return `${speed >= 100 ? Math.round(speed) : speed.toFixed(1)} tok/s`;
   }
 
-  function mergeRowHtml(block, allBlocks) {
-    if (!block || block.kind !== 'task') return '';
-    if (typeof YAH.state?.mergeBlocksForOwner !== 'function' || !YAH.mergeBlocksUi?.lipHtml) return '';
-    const pair = YAH.state.mergeBlocksForOwner(block.id);
-    if (!pair.enter && !pair.leave) return '';
-    // Merge rows are read-only branch labels on every node (no per-row selection).
-    const html = [pair.enter, pair.leave].filter(Boolean).map(item => YAH.mergeBlocksUi.lipHtml(item)).join('');
-    return `<div class="node-merge">${html}</div>`;
-  }
-
   function footHtml(block, allBlocks) {
     const { formatDuration, esc } = YAH.dom;
     const stats = statsOf(block);
@@ -606,10 +596,7 @@
       toolbar: '',
       title: `<div class="node-title">${line('68%', 'skeleton-title-line')}</div>`,
       body: `<div class="node-body"><div class="skeleton-body-line">${line('90%')}</div></div>`,
-      merge: `<div class="node-merge optimistic-merge">
-        <div class="optimistic-row">${line('18%')}${line('42%')}</div>
-        <div class="optimistic-row">${line('18%')}${line('42%')}</div>
-      </div>`,
+      merge: '',
       foot: `<div class="node-foot optimistic-foot">${line('16%')}${line('16%')}${line('16%')}${line('18%')}<span class="skeleton-ring"></span></div>`,
     };
   }
@@ -626,7 +613,7 @@
     const branchHtml = branch
       ? `<span class="node-branch-id background-card-branch" title="${esc(`分支 ${branch.branch}`)}">${esc(branch.branch)}</span>`
       : '';
-    const row = (name, value, tip = '') => `<div class="background-card-row"${tip ? ` title="${esc(tip)}"` : ''}><span class="lip-label">${esc(name)}：</span><span class="lip-branch">${esc(value)}</span></div>`;
+    const row = (name, value, tip = '') => `<div class="background-card-row"${tip ? ` title="${esc(tip)}"` : ''}><span class="background-card-row-label">${esc(name)}：</span><span class="background-card-row-value">${esc(value)}</span></div>`;
     return `<div class="background-card-status"><span class="background-card-status-text"><span class="background-card-dot" aria-hidden="true"></span>运行中</span>${branchHtml}</div>
       <div class="node-title background-card-title">${esc(note)}</div>
       <div class="node-body"><div class="node-sub background-card-command">${esc(command || '—')}</div></div>
@@ -649,7 +636,7 @@
       toolbar: '',
       title: `<div class="node-title">${esc(title)}</div>`,
       body: bodyHtml(block, allBlocks),
-      merge: mergeRowHtml(block, allBlocks),
+      merge: '',
       foot: footHtml(block, allBlocks),
     };
   }

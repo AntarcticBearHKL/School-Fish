@@ -7,7 +7,6 @@ const events = require('./events');
 const prompt = require('./prompt');
 const toolRunner = require('./tool-runner');
 const pipeline = require('../worktree-pipeline');
-const mergeBlocks = require('../merge-blocks');
 const processGuard = require('../tools/process-guard');
 const { isPauseSignal, isTerminateSignal } = require('./abort');
 const summaryJobs = require('./summary');
@@ -127,7 +126,7 @@ function terminateProcess(process) {
 function markBlockTerminated(blockId, extra = {}) {
   const before = store.getBlock(blockId);
   if (!before) return null;
-  if (before.kind === 'merge' || before.kind === 'background') return before;
+  if (before.kind === 'background') return before;
   const preservedProcess = terminateProcess(extra.process !== undefined ? extra.process : before.process);
   const meta = { ...(before.inputMeta || {}) };
   delete meta.pauseRequestedAt;
@@ -135,25 +134,9 @@ function markBlockTerminated(blockId, extra = {}) {
   delete meta.restartPending;
   delete meta.terminateRequestedAt;
   delete meta.verifyAttempts;
-  delete meta.mergeJobId;
   meta.terminated = true;
   meta.terminatedAt = extra.terminatedAt || Date.now();
   meta.pipelinePhase = 'terminated';
-  if (before.kind === 'task') {
-    try {
-      const pair = mergeBlocks.forOwnerTask(blockId);
-      for (const lip of [pair.enter, pair.leave]) {
-        if (!lip || lip.status === 'done') continue;
-        mergeBlocks.updateMergeBlock(lip.id, {
-          status: 'done',
-          error: null,
-          result: '',
-          meta: { mergeState: 'terminated', error: '', conflictFiles: [], jobId: '' },
-          log: [{ text: '节点已终止，跳过合并流程', tone: 'warn' }],
-        });
-      }
-    } catch (_) {}
-  }
   summaryJobs.invalidateSummary(blockId);
   try { toolRunner.cancelInflightForBlock(blockId); } catch (_) {}
   return markBlockTerminal(blockId, 'done', {
@@ -342,8 +325,8 @@ async function runWorkLoop(blockId, runtime, signal, saver) {
  */
 // A node that called dispatch_tasks finishes right here: it stays the
 // orchestrator snapshot (status done) and a new parallel group node has
-// already been inserted as its child. Its branch is NOT merged to main yet;
-// the normal node created after the group merges the branch back to main.
+// already been inserted as its child. The next fusion Orchestrator owns
+// merging every child branch itself.
 function finishDispatch(blockId, groupId, runtime) {
   const block = store.getBlock(blockId);
   const group = store.getBlock(groupId);
@@ -352,24 +335,13 @@ function finishDispatch(blockId, groupId, runtime) {
   const titles = Array.isArray(gm.titles) ? gm.titles.slice(0, 20) : [];
   const lines = [`已分派 ${total} 个并行任务，并行任务节点：${groupId}。`];
   if (titles.length) lines.push(titles.map((title, index) => `${index + 1}. ${title}`).join('\n'));
-  lines.push('子任务正在并行执行；全部完成后结果会打包交给后续节点处理。');
+  lines.push('子任务正在并行执行；全部完成后结果会打包交给后续 Orchestrator 合并与处理。');
   const summary = lines.join('\n');
 
-  const leave = mergeBlocks.forOwnerTask(blockId).leave;
-  if (leave) {
-    mergeBlocks.updateMergeBlock(leave.id, {
-      status: 'done',
-      error: null,
-      meta: { mergeState: 'delegated', error: '' },
-      result: '由后续节点合回主分支',
-      log: [{ text: '已分派并行任务：本节点不直接合回主分支，由并行任务之后的节点统一合回', tone: 'info' }],
-    });
-  }
   const meta = { ...(block?.inputMeta || {}) };
   meta.pipelinePhase = 'dispatched';
   meta.dispatchGroupId = groupId;
   delete meta.verifyAttempts;
-  delete meta.mergeJobId;
   delete meta.redispatchRequested;
   delete meta.mergedMain;
   delete meta.mergedBranch;
@@ -383,16 +355,15 @@ async function runWorkFlow(blockId, runtime, signal, saver) {
     const outcome = await runWorkLoop(blockId, runtime, signal, saver);
     if (outcome.status === 'waiting') return pauseWithPending(blockId, runtime, saver, outcome.pending);
     if (outcome.status === 'dispatched') return finishDispatch(blockId, outcome.groupId, runtime);
-    let workResult = outcome.result;
+    const workResult = outcome.result;
     // Keep the final assistant turn in the working transcript so verification
-    // feedback / merge-resync feedback can continue the same conversation.
+    // feedback can continue the same conversation.
     runtime.working.push({ role: 'assistant', content: workResult });
     store.updateBlock(blockId, { result: workResult, process: runtime.process });
     saver.flush(false);
 
-    // Worktree pipeline: auto-commit -> verify in worktree -> queue merge-back.
-    // The task only becomes 'done' after its exit Merge lip succeeds (or there
-    // is nothing to merge).
+    // Worktree finalization: checkpoint commit -> fusion merge check ->
+    // delegate thread branches -> verify in canvas worktree.
     const gate = await pipeline.afterWork(blockId, runtime, { signal });
     if (signal?.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
     if (gate.action === 'retry') {
@@ -405,23 +376,6 @@ async function runWorkFlow(blockId, runtime, signal, saver) {
     }
     if (gate.action === 'fail') {
       return markBlockTerminal(blockId, 'error', { error: gate.error || 'verification failed', result: workResult, endedAt: Date.now() });
-    }
-    if (gate.action === 'merge') {
-      const merged = await pipeline.awaitMergeFlow(blockId, { signal });
-      if (merged.status === 'retry') {
-        const message = String(merged.message || '');
-        runtime.process.push({ kind: 'feedback', round: Number(runtime.round) || 0, text: message, at: Date.now() });
-        runtime.working.push({ role: 'user', content: message });
-        saver.flush(true);
-        continue;
-      }
-      if (merged.status === 'cancelled') {
-        if (isTerminateSignal(signal)) return markBlockTerminated(blockId);
-        return markBlockTerminal(blockId, 'cancelled', { error: null, result: workResult, endedAt: Date.now(), keepDescendants: isPauseSignal(signal) });
-      }
-      if (merged.status === 'error') {
-        return markBlockTerminal(blockId, 'error', { error: merged.error || 'merge failed', result: workResult, endedAt: Date.now() });
-      }
     }
     return markBlockTerminal(blockId, 'done', { result: workResult, endedAt: Date.now() });
   }

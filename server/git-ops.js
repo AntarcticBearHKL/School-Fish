@@ -1,7 +1,7 @@
 'use strict';
 
-// Small synchronous git helpers shared by the MergeManager, the worktree
-// pipeline and the MergeManager graph view. Every call is fail-soft and
+// Small synchronous git helpers shared by the worktree pipeline and publish.
+// Every call is fail-soft and
 // returns structured results; callers decide whether an error is fatal.
 const fs = require('node:fs');
 const path = require('node:path');

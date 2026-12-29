@@ -27,8 +27,7 @@ function normalizeCompactSkills(rows) {
 
 function blockFromRow(row) {
   if (!row) return null;
-  const kind = row.kind === 'merge' ? 'merge'
-    : row.kind === 'compact' ? 'compact'
+  const kind = row.kind === 'compact' ? 'compact'
     : row.kind === 'agent' ? 'agent'
     : row.kind === 'group' ? 'group'
     : row.kind === 'background' ? 'background'
@@ -86,16 +85,9 @@ function getBlock(id) {
 
 function listBlocks(conversationId, { includeCompacted = false } = {}) {
   const where = includeCompacted
-    ? "conversation_id = ? AND kind != 'merge'"
-    : "conversation_id = ? AND kind != 'merge' AND (compacted_into IS NULL OR compacted_into = '')";
+    ? 'conversation_id = ?'
+    : "conversation_id = ? AND (compacted_into IS NULL OR compacted_into = '')";
   return getDb().prepare(`SELECT * FROM blocks WHERE ${where} ORDER BY seq ASC`).all(conversationId).map(blockFromRow);
-}
-
-// Merge lips (kind='merge') are attached to owner task blocks via
-// inputMeta.ownerBlockId and never take part in the Block tree / lifecycle.
-function listMergeBlocks(conversationId) {
-  return getDb().prepare("SELECT * FROM blocks WHERE conversation_id = ? AND kind = 'merge' ORDER BY seq ASC")
-    .all(String(conversationId || '')).map(blockFromRow);
 }
 
 function getAgentBlock(conversationId) {
@@ -108,7 +100,7 @@ function getCompactedBlocks(compactId) {
 }
 
 function countBlocks(conversationId) {
-  return Number(getDb().prepare("SELECT COUNT(*) AS n FROM blocks WHERE conversation_id = ? AND kind != 'merge' AND (compacted_into IS NULL OR compacted_into = '')").get(conversationId).n) || 0;
+  return Number(getDb().prepare("SELECT COUNT(*) AS n FROM blocks WHERE conversation_id = ? AND (compacted_into IS NULL OR compacted_into = '')").get(conversationId).n) || 0;
 }
 
 function createBlock(data = {}) {
@@ -132,8 +124,7 @@ function createBlock(data = {}) {
   const input = String(data.input ?? '');
   const sender = data.sender && typeof data.sender === 'object' ? data.sender : { kind: 'user', name: '用户' };
   const inputMeta = data.inputMeta && typeof data.inputMeta === 'object' ? data.inputMeta : {};
-  const kind = data.kind === 'merge' ? 'merge'
-    : data.kind === 'compact' ? 'compact'
+  const kind = data.kind === 'compact' ? 'compact'
     : data.kind === 'agent' ? 'agent'
     : data.kind === 'group' ? 'group'
     : data.kind === 'background' ? 'background'
@@ -200,7 +191,7 @@ function setBlockStatus(id, status, extra = {}) {
 }
 
 function listBlocksWithStatus(status) {
-  return getDb().prepare("SELECT * FROM blocks WHERE status = ? AND kind NOT IN ('merge','group','background') ORDER BY updated_at ASC").all(status).map(blockFromRow);
+  return getDb().prepare("SELECT * FROM blocks WHERE status = ? AND kind NOT IN ('group','background') ORDER BY updated_at ASC").all(status).map(blockFromRow);
 }
 
 function listGroupBlocks() {
@@ -322,12 +313,9 @@ function deleteBlocks(ids) {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec('PRAGMA defer_foreign_keys = ON');
-    // Remove Merge lips owned by any deleted task before deleting the tasks.
-    const owned = db.prepare(`SELECT id FROM blocks WHERE kind = 'merge' AND json_extract(input_meta, '$.ownerBlockId') IN (${list.map(() => '?').join(',')})`).all(...list).map(row => row.id);
-    const all = [...new Set([...owned, ...list])];
     const stmt = db.prepare('DELETE FROM blocks WHERE id = ?');
     let changes = 0;
-    for (const id of all.slice().reverse()) changes += Number(stmt.run(id).changes) || 0;
+    for (const id of list.slice().reverse()) changes += Number(stmt.run(id).changes) || 0;
     db.exec('COMMIT');
     return changes;
   } catch (error) {
@@ -337,7 +325,7 @@ function deleteBlocks(ids) {
 }
 
 module.exports = {
-  getBlock, listBlocks, listMergeBlocks, listGroupBlocks, getAgentBlock, getCompactedBlocks, countBlocks, createBlock, updateBlock,
+  getBlock, listBlocks, listGroupBlocks, getAgentBlock, getCompactedBlocks, countBlocks, createBlock, updateBlock,
   listQueuedChildren, listBlocksWithStatus, cancelQueuedDescendants,
   getChain, getBlockDetail, collectBlockCascade, deleteBlocks, archiveBlocksInto,
   normalizeCompactSkills,

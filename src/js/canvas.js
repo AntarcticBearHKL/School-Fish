@@ -115,15 +115,9 @@
     const state = YAH.state.state;
     const blocks = state.conversation?.blocks || [];
     const byId = new Map(blocks.map(block => [block.id, block]));
-    const mergeById = new Map((state.conversation?.mergeBlocks || []).map(block => [block.id, block]));
     const ids = new Set();
     for (const selected of selectedIds()) {
-      // Selecting an entry/exit Merge lip still targets its owner task, but
-      // selection only highlights the selected node(s) themselves — never the
-      // whole ancestor chain.
-      const merge = mergeById.get(selected);
-      const targetId = merge ? String(merge.inputMeta?.ownerBlockId || '') : selected;
-      const block = byId.get(targetId);
+      const block = byId.get(selected);
       if (block && block.kind !== 'background') ids.add(block.id);
     }
     return ids;
@@ -507,12 +501,6 @@
   function renderStatusPill() {}
 
   /* ---------------- render tree ---------------- */
-  function mergePairFor(block) {
-    if (!block || block.kind !== 'task' || block.inputMeta?.worktreeAction) return { enter: null, leave: null };
-    if (typeof YAH.state.mergeBlocksForOwner !== 'function') return { enter: null, leave: null };
-    return YAH.state.mergeBlocksForOwner(block.id);
-  }
-
   // Clicking a sheet inside a collapsed serial stack keeps that node fully
   // open (it does not stack back when the pointer leaves). Only the clicked
   // sheet stays expanded in its stack; other sheets may return to the pile.
@@ -533,11 +521,6 @@
   function releaseStackSheet(blockId) {
     if (blockId) stackOpenIds.delete(blockId);
   }
-  function selectMergeBlock(blockId) {
-    if (!blockId) return;
-    clearAuxSelection();
-    callbacks.onSelect(blockId, { additive: false });
-  }
   function openReportFor(blockId) {
     if (!blockId) return false;
     const blocks = YAH.state.state.conversation?.blocks || [];
@@ -557,17 +540,15 @@
   }
   function floatingNodeToolbar(block) {
     if (!block) return '';
-    if (block.kind === 'merge') return YAH.mergeBlocksUi?.toolbarHtml ? YAH.mergeBlocksUi.toolbarHtml(block) : '';
     if (!YAH.nodeCard?.toolbarHtml) return '';
     return YAH.nodeCard.toolbarHtml(block) || '';
   }
   // One stable toolbar docked at the bottom center of the canvas: it never
-  // moves with nodes or stacks; its content follows the selected node / merge
-  // segment / inner thread card and is patched only when that markup changes.
+  // moves with nodes or stacks; its content follows the selected node / inner
+  // thread card and is patched only when that markup changes.
   function updateFloatingToolbar() {
     const conv = YAH.state.state.conversation;
     const blocks = conv?.blocks || [];
-    const mergeBlocks = conv?.mergeBlocks || [];
     let target = null;
     if (auxSelectedId) {
       const block = blocks.find(item => item.id === auxSelectedId);
@@ -576,7 +557,7 @@
     if (!target) {
       const ids = selectedIds();
       const id = YAH.state.state.selectedBlockId || ids[ids.length - 1] || '';
-      if (id) target = blocks.find(item => item.id === id) || mergeBlocks.find(item => item.id === id) || null;
+      if (id) target = blocks.find(item => item.id === id) || null;
     }
     const html = target ? floatingNodeToolbar(target) : '';
     if (!target || !html) {
@@ -782,14 +763,6 @@
       if (openBtn && el.contains(openBtn)) {
         ev.preventDefault();
         callbacks.onOpen(openBtn.dataset.openBlock || blockId);
-        return;
-      }
-      const lip = ev.target.closest?.('.merge-lip[data-merge-block]');
-      if (lip && el.contains(lip)) {
-        ev.preventDefault();
-        clearAuxSelection();
-        if (el.closest?.('.chain-stack')) openStackSheet(el, blockId);
-        callbacks.onSelect(lip.dataset.mergeBlock, { additive: ev.ctrlKey || ev.metaKey || ev.shiftKey });
         return;
       }
       clearAuxSelection();
@@ -1013,7 +986,6 @@
       if (!drill) drillRootView = null;
     }
     const backgroundBlocks = drillIds ? [] : allBlocks.filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running');
-    const mergeBlocks = conv?.mergeBlocks || [];
     const convChanged = (conv?.id || '') !== lastConversationId;
     if (convChanged) {
       lastConversationId = conv?.id || '';
@@ -1482,5 +1454,5 @@
     else applyTransform();
   });
 
-  YAH.canvas = { configure, render, renderStatusPill, resetView, refit, highlightBlock, applyTransform, getView, restoreView, focusBlock, releaseStackSheet, selectMergeBlock, setThreadSelection, refreshFloatingToolbar: updateFloatingToolbar, openReport: openReportFor };
+  YAH.canvas = { configure, render, renderStatusPill, resetView, refit, highlightBlock, applyTransform, getView, restoreView, focusBlock, releaseStackSheet, setThreadSelection, refreshFloatingToolbar: updateFloatingToolbar, openReport: openReportFor };
 })();
