@@ -665,11 +665,7 @@
 
     const byId = new Map(allBlocks.map(block => [block.id, block]));
     const selectedSet = new Set(selectedIds());
-    const latestReqId = reqs[reqs.length - 1]?.id || '';
     const entries = [];
-    if (currentReq && reqId !== latestReqId) {
-      entries.push({ key: 'back', html: `<button class="back-latest" type="button" data-back-latest>‹ 回到最新 · 需求 ${reqs.length}</button>` });
-    }
     if (blocks.length) {
       for (const block of blocks) {
         entries.push({ key: `card:${block.id}`, html: renderCard(block, allBlocks, isQuestionStart(block, byId)) });
@@ -949,13 +945,6 @@
 
   /* ---------------- chain events ---------------- */
   listEl.addEventListener('click', ev => {
-    if (ev.target.closest('[data-back-latest]')) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const latest = currentReqs[currentReqs.length - 1];
-      if (latest) selectReq(latest.id);
-      return;
-    }
     const card = ev.target.closest('.chain-card');
     if (!card) {
       if (ev.target === listEl || ev.target === scrollEl) callbacks.onClearSelection?.();
