@@ -1,0 +1,565 @@
+'use strict';
+
+(function () {
+  const YAH = (window.YAH = window.YAH || {});
+  const { esc } = YAH.dom;
+
+  const panel = document.getElementById('automation-panel');
+  const chainPanel = document.getElementById('chain-panel');
+  const tasksPane = document.getElementById('auto-pane-tasks');
+  const statsPane = document.getElementById('auto-pane-stats');
+  const tabsEl = document.getElementById('auto-tabs');
+  const footEl = document.querySelector('.auto-foot');
+  const footPrimary = document.getElementById('auto-foot-primary');
+  const footCheck = document.getElementById('auto-foot-check');
+  const subCount = document.getElementById('auto-sub-count');
+
+  const ICON_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5Z"/></svg>';
+  const ICON_X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>';
+
+  let callbacks = {};
+  let active = false;
+  let tab = 'tasks';
+  let automations = [];
+  let metrics = [];
+  let operators = [];
+  let runs = [];
+  let stats = null;
+  let editing = null;
+  let loading = false;
+  let reloadQueued = false;
+  let busy = false;
+  let pollTimer = 0;
+  let statsTimer = 0;
+
+  function configure(next) {
+    callbacks = { ...callbacks, ...(next || {}) };
+  }
+
+  function normalProjects() {
+    return (YAH.state.state.projects || []).filter(project => project.kind !== 'rhsi');
+  }
+
+  function metricById(id) {
+    return metrics.find(item => item.id === id) || null;
+  }
+
+  function operatorSymbol(op) {
+    return operators.find(item => item.id === op)?.label || op;
+  }
+
+  function formatNumber(value) {
+    const num = Number(value) || 0;
+    if (Number.isInteger(num)) return String(num);
+    return String(Math.round(num * 10) / 10);
+  }
+
+  function formatCompact(value) {
+    const num = Number(value) || 0;
+    if (num >= 1e9) return `${(num / 1e9).toFixed(2)}B`;
+    if (num >= 1e6) return `${(num / 1e6).toFixed(2)}M`;
+    if (num >= 1e4) return `${(num / 1e3).toFixed(1)}k`;
+    return formatNumber(num);
+  }
+
+  function formatTime(ts) {
+    const date = new Date(Number(ts) || 0);
+    if (Number.isNaN(date.getTime()) || !ts) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function formatClock(ts) {
+    const date = new Date(Number(ts) || Date.now());
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+
+  function timeAgo(ts) {
+    const value = Number(ts) || 0;
+    if (!value) return '';
+    const diff = Date.now() - value;
+    if (diff < 60000) return '刚刚';
+    if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前`;
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)} 小时前`;
+    return formatTime(value);
+  }
+
+  function scopeLabel(scope) {
+    if (!scope || scope === 'global') return '全局';
+    return (YAH.state.state.projects || []).find(project => project.id === scope)?.name || '项目';
+  }
+
+  function conditionText(auto) {
+    const metric = metricById(auto.metric);
+    const label = metric?.label || auto.metric;
+    const unit = metric?.unit || '';
+    return `${label} ${operatorSymbol(auto.operator)} ${formatNumber(auto.threshold)}${unit}`;
+  }
+
+  function updateSidebarCount() {
+    const el = document.getElementById('rhsi-auto-count');
+    if (!el) return;
+    const enabled = automations.filter(auto => auto.enabled).length;
+    el.textContent = enabled ? String(enabled) : '';
+  }
+
+  function setActive(next) {
+    active = !!next;
+    if (panel) panel.hidden = !active;
+    chainPanel?.classList.toggle('automation-active', active);
+    document.body.classList.toggle('automation-active', active);
+    if (active) startPolling();
+    else stopPolling();
+  }
+
+  function startPolling() {
+    stopPolling();
+    pollTimer = setInterval(async () => {
+      if (!active) return;
+      try {
+        const res = await YAH.api.getAutomationStats();
+        stats = res.stats || stats;
+        if (active && tab === 'stats') renderStats();
+      } catch (_) {}
+    }, 10000);
+  }
+
+  function stopPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = 0;
+  }
+
+  async function refreshStats(renderNow = true) {
+    try {
+      const res = await YAH.api.getAutomationStats();
+      stats = res.stats || stats;
+      if (renderNow && active && tab === 'stats') renderStats();
+    } catch (_) {}
+  }
+
+  function scheduleStatsRefresh() {
+    if (!active || tab !== 'stats') return;
+    if (statsTimer) return;
+    statsTimer = setTimeout(() => {
+      statsTimer = 0;
+      refreshStats(true);
+    }, 500);
+  }
+
+  async function load(showLoading = false) {
+    if (loading) { reloadQueued = true; return; }
+    loading = true;
+    try {
+      const [meta, statsRes] = await Promise.all([
+        YAH.api.getAutomations(),
+        YAH.api.getAutomationStats(),
+      ]);
+      automations = Array.isArray(meta.automations) ? meta.automations : [];
+      runs = Array.isArray(meta.runs) ? meta.runs : [];
+      metrics = Array.isArray(meta.metrics) ? meta.metrics : [];
+      operators = Array.isArray(meta.operators) ? meta.operators : [];
+      stats = statsRes.stats || stats;
+      updateSidebarCount();
+      if (active && !(editing && tab === 'tasks')) render();
+      if (showLoading && !active) render();
+    } catch (error) {
+      callbacks.onToast?.(error.message || '读取自动化失败', 'error');
+    } finally {
+      loading = false;
+      if (reloadQueued) {
+        reloadQueued = false;
+        if (active) load();
+      }
+    }
+  }
+
+  function open() {
+    const state = YAH.state.state;
+    state.automationActive = true;
+    editing = null;
+    setActive(true);
+    YAH.sidebar?.render?.();
+    render();
+    load(true);
+  }
+
+  function close() {
+    const state = YAH.state.state;
+    const wasActive = active;
+    state.automationActive = false;
+    editing = null;
+    setActive(false);
+    if (statsTimer) { clearTimeout(statsTimer); statsTimer = 0; }
+    if (wasActive) YAH.sidebar?.render?.();
+  }
+
+  function readEditorForm() {
+    const nameEl = document.getElementById('auto-f-name');
+    if (!nameEl) return null;
+    const metricEl = document.getElementById('auto-f-metric');
+    const opEl = document.getElementById('auto-f-op');
+    const thresholdEl = document.getElementById('auto-f-threshold');
+    const scopeEl = document.getElementById('auto-f-scope');
+    const promptEl = document.getElementById('auto-f-prompt');
+    const cooldownEl = document.getElementById('auto-f-cooldown');
+    const enabledEl = document.getElementById('auto-f-enabled');
+    return {
+      name: nameEl.value,
+      metric: metricEl?.value || 'blocks_error',
+      operator: opEl?.value || '>=',
+      threshold: thresholdEl?.value ?? '',
+      scope: scopeEl?.value || 'global',
+      prompt: promptEl?.value || '',
+      cooldownMinutes: cooldownEl?.value ?? 30,
+      enabled: !!enabledEl?.checked,
+    };
+  }
+
+  function renderTasks() {
+    if (!tasksPane) return;
+    if (editing) { renderEditor(); return; }
+    const rowsHtml = automations.map(auto => {
+      const scope = scopeLabel(auto.scope);
+      const metaParts = [
+        `<code class="auto-cond">${esc(conditionText(auto))}</code>`,
+        `<span class="auto-dot"></span><span>→ ${esc(scope)}</span>`,
+      ];
+      if (auto.triggerCount) metaParts.push(`<span class="auto-dot"></span><span>已触发 ${auto.triggerCount} 次</span>`);
+      if (auto.lastTriggeredAt) metaParts.push(`<span class="auto-dot"></span><span>${esc(timeAgo(auto.lastTriggeredAt))}</span>`);
+      return `<div class="auto-row${auto.enabled ? '' : ' off'}" data-auto-id="${esc(auto.id)}">
+        <button class="auto-switch${auto.enabled ? ' on' : ''}" type="button" data-auto-toggle="${esc(auto.id)}" title="${auto.enabled ? '停用' : '启用'}" aria-label="${auto.enabled ? '停用' : '启用'}" aria-pressed="${auto.enabled ? 'true' : 'false'}"><i></i></button>
+        <button class="auto-row-main" type="button" data-auto-edit="${esc(auto.id)}">
+          <span class="auto-row-name">${esc(auto.name)}</span>
+          <span class="auto-row-meta">${metaParts.join('')}</span>
+        </button>
+        <button class="auto-row-btn" type="button" data-auto-run="${esc(auto.id)}" title="立即运行" aria-label="立即运行">${ICON_PLAY}</button>
+        <button class="auto-row-btn danger" type="button" data-auto-delete="${esc(auto.id)}" title="删除" aria-label="删除">${ICON_X}</button>
+      </div>`;
+    }).join('');
+    const listHtml = rowsHtml || '<div class="auto-empty">EMPTY</div>';
+    const runsHtml = runs.length
+      ? `<div class="auto-section-label">最近触发</div><div class="auto-runs">${runs.slice(0, 12).map(run => `<button class="auto-run-row" type="button" data-auto-open-conv="${esc(run.conversationId || '')}"${run.conversationId ? '' : ' disabled'}>
+          <span class="auto-run-dot${run.status === 'error' ? ' error' : ''}"></span>
+          <span class="auto-run-name">${esc(run.automationName || '自动化')}</span>
+          <span class="auto-run-scope">${esc(scopeLabel(run.scope))}</span>
+          <span class="auto-run-time">${esc(formatTime(run.createdAt))}</span>
+        </button>`).join('')}</div>`
+      : '';
+    tasksPane.innerHTML = `<div class="auto-list">${listHtml}</div>${runsHtml}`;
+  }
+
+  function renderEditor() {
+    if (!tasksPane || !editing) return;
+    const draft = editing;
+    const isNew = !draft.id;
+    const metricOptions = metrics.map(metric => `<option value="${esc(metric.id)}"${metric.id === draft.metric ? ' selected' : ''}>${esc(metric.label)}${metric.unit ? ` (${esc(metric.unit)})` : ''}</option>`).join('');
+    const operatorOptions = operators.map(op => `<option value="${esc(op.id)}"${op.id === draft.operator ? ' selected' : ''}>${esc(op.label)}</option>`).join('');
+    const projects = normalProjects();
+    const scopeOptions = [
+      `<option value="global"${draft.scope === 'global' ? ' selected' : ''}>全局</option>`,
+      ...projects.map(project => `<option value="${esc(project.id)}"${draft.scope === project.id ? ' selected' : ''}>${esc(project.name)}</option>`),
+    ].join('');
+    tasksPane.innerHTML = `<div class="auto-editor">
+      <div class="auto-editor-head">${isNew ? '新建自动化' : '编辑自动化'}</div>
+      <label class="auto-field"><span>名称</span><input id="auto-f-name" type="text" maxlength="80" value="${esc(draft.name || '')}" autocomplete="off" spellcheck="false" /></label>
+      <div class="auto-field"><span>触发条件</span>
+        <div class="auto-cond-row">
+          <select id="auto-f-metric">${metricOptions}</select>
+          <select id="auto-f-op" class="auto-op">${operatorOptions}</select>
+          <input id="auto-f-threshold" type="number" step="any" value="${esc(String(draft.threshold ?? 1))}" />
+        </div>
+      </div>
+      <label class="auto-field"><span>输出到</span><select id="auto-f-scope">${scopeOptions}</select></label>
+      <label class="auto-field"><span>提示词</span><textarea id="auto-f-prompt" rows="6" spellcheck="false">${esc(draft.prompt || '')}</textarea></label>
+      <div class="auto-field-row">
+        <label class="auto-field auto-field-inline"><span>冷却（分钟）</span><input id="auto-f-cooldown" type="number" min="0" max="10080" step="1" value="${esc(String(draft.cooldownMinutes ?? 30))}" /></label>
+        <label class="auto-check"><input id="auto-f-enabled" type="checkbox"${draft.enabled !== false ? ' checked' : ''} /><span>启用</span></label>
+      </div>
+      <div class="auto-editor-foot">
+        <button class="auto-foot-btn" type="button" id="auto-edit-cancel">取消</button>
+        <button class="auto-foot-btn primary" type="button" id="auto-edit-save">保存</button>
+      </div>
+    </div>`;
+    const nameEl = document.getElementById('auto-f-name');
+    setTimeout(() => { if (nameEl) { nameEl.focus(); nameEl.select?.(); } }, 20);
+  }
+
+  function renderStats() {
+    if (!statsPane) return;
+    if (!stats) { statsPane.innerHTML = '<div class="auto-empty">读取中…</div>'; return; }
+    const m = stats.metrics || {};
+    const cards = [
+      { label: '任务总数', value: m.tasks_total, sub: `今日 +${m.tasks_today || 0}` },
+      { label: '进行中', value: m.tasks_doing, sub: `异常 ${m.tasks_review || 0}` },
+      { label: '需求总数', value: m.requirements_total, sub: `今日 +${m.requirements_today || 0}` },
+      { label: 'Block 总数', value: m.blocks_total, sub: `今日 +${m.blocks_today || 0}` },
+      { label: '失败 Block', value: m.blocks_error, sub: `运行中 ${m.blocks_running || 0}`, tone: m.blocks_error ? 'warn' : '' },
+      { label: '工具调用', value: m.tool_calls_total, sub: `失败 ${m.tool_failures_total || 0} · ${m.tool_failure_rate || 0}%`, tone: m.tool_failures_total ? 'warn' : '' },
+      { label: 'Token 用量', value: formatCompact(m.tokens_total), sub: `今日 ${formatCompact(m.tokens_today || 0)}` },
+      { label: '自动触发', value: stats.runs?.total || 0, sub: `今日 ${stats.runs?.today || 0}` },
+    ];
+    const cardsHtml = cards.map(card => `<div class="auto-stat${card.tone ? ` ${card.tone}` : ''}">
+      <span class="auto-stat-label">${esc(card.label)}</span>
+      <span class="auto-stat-value">${esc(String(card.value ?? 0))}</span>
+      <span class="auto-stat-sub">${esc(card.sub || '')}</span>
+    </div>`).join('');
+    const projects = Array.isArray(stats.projects) ? stats.projects : [];
+    const projectsHtml = projects.map(project => `<div class="auto-proj-row">
+      <span class="auto-proj-name">${esc(project.name)}</span>
+      <span class="auto-proj-meta">任务 ${project.tasks} · Block ${project.blocks} · 失败 ${project.blocksError} · 工具 ${project.toolCalls}/${project.toolFailures} · Token ${formatCompact(project.tokens)}</span>
+    </div>`).join('');
+    statsPane.innerHTML = `<div class="auto-stats">
+      <div class="auto-stats-time">更新于 ${esc(formatClock(stats.generatedAt))}</div>
+      <div class="auto-stat-grid">${cardsHtml}</div>
+      ${projectsHtml ? `<div class="auto-section-label">按项目</div><div class="auto-proj-list">${projectsHtml}</div>` : ''}
+    </div>`;
+  }
+
+  function render() {
+    if (!active) return;
+    tabsEl?.querySelectorAll('.auto-tab').forEach(btn => btn.classList.toggle('active', btn.dataset.autoTab === tab));
+    document.querySelectorAll('.auto-pane').forEach(pane => pane.classList.toggle('active', pane.dataset.autoPane === tab));
+    if (subCount) subCount.textContent = automations.length ? String(automations.length) : '';
+    if (footEl) footEl.hidden = !!(editing && tab === 'tasks');
+    if (footPrimary) footPrimary.textContent = tab === 'stats' ? '刷新统计' : '新建自动化';
+    if (tab === 'tasks') renderTasks();
+    else renderStats();
+  }
+
+  async function saveEditor() {
+    if (!editing) return;
+    const form = readEditorForm();
+    if (!form) return;
+    const name = String(form.name || '').trim();
+    if (!name) { callbacks.onToast?.('请填写自动化名称', 'error'); return; }
+    const threshold = Number(form.threshold);
+    if (!Number.isFinite(threshold)) { callbacks.onToast?.('阈值必须是数字', 'error'); return; }
+    const prompt = String(form.prompt || '').trim();
+    if (!prompt) { callbacks.onToast?.('请填写提示词', 'error'); return; }
+    const payload = {
+      name,
+      metric: form.metric,
+      operator: form.operator,
+      threshold,
+      scope: form.scope,
+      prompt,
+      cooldownMinutes: Math.max(0, Math.round(Number(form.cooldownMinutes) || 0)),
+      enabled: !!form.enabled,
+    };
+    const saveBtn = document.getElementById('auto-edit-save');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = editing.id
+        ? await YAH.api.updateAutomation(editing.id, payload)
+        : await YAH.api.createAutomation(payload);
+      if (Array.isArray(res.automations)) automations = res.automations;
+      else if (res.automation) {
+        const idx = automations.findIndex(item => item.id === res.automation.id);
+        if (idx >= 0) automations[idx] = res.automation;
+        else automations.push(res.automation);
+      }
+      editing = null;
+      updateSidebarCount();
+      render();
+      callbacks.onToast?.('已保存', 'success');
+      refreshStats(false);
+    } catch (error) {
+      callbacks.onToast?.(error.message || '保存失败', 'error');
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  async function toggleAutomation(id) {
+    const auto = automations.find(item => item.id === id);
+    if (!auto) return;
+    try {
+      const res = await YAH.api.updateAutomation(id, { enabled: !auto.enabled });
+      if (Array.isArray(res.automations)) automations = res.automations;
+      updateSidebarCount();
+      if (!editing) renderTasks();
+    } catch (error) {
+      callbacks.onToast?.(error.message || '更新失败', 'error');
+    }
+  }
+
+  async function runNow(id) {
+    if (busy) return;
+    busy = true;
+    try {
+      const res = await YAH.api.runAutomation(id);
+      if (Array.isArray(res.automations)) automations = res.automations;
+      if (Array.isArray(res.runs)) runs = res.runs;
+      if (Array.isArray(res.projects)) {
+        YAH.state.state.projects = res.projects;
+        YAH.state.replaceProjectList(res.projects);
+        YAH.sidebar.render();
+      }
+      updateSidebarCount();
+      if (!editing) renderTasks();
+      refreshStats(false);
+      callbacks.onToast?.(`已触发到 ${scopeLabel(res.run?.scope || 'global')} RHSI`, 'success');
+    } catch (error) {
+      callbacks.onToast?.(error.message || '运行失败', 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
+  function confirmDelete(id) {
+    const auto = automations.find(item => item.id === id);
+    if (!auto) return;
+    const remove = async () => {
+      try {
+        const res = await YAH.api.deleteAutomation(id);
+        if (Array.isArray(res.automations)) automations = res.automations;
+        runs = runs.filter(run => run.automationId !== id);
+        updateSidebarCount();
+        render();
+        callbacks.onToast?.('已删除', 'success');
+      } catch (error) {
+        callbacks.onToast?.(error.message || '删除失败', 'error');
+      }
+    };
+    if (!YAH.modals?.open) { remove(); return; }
+    YAH.modals.open({
+      title: '删除自动化',
+      bodyHtml: `<div class="confirm-text">确定删除自动化「${esc(auto.name)}」？</div>`,
+      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn danger-solid" type="button" id="auto-delete-confirm">删除</button>`,
+      onMount() {
+        document.querySelector('[data-modal-cancel]')?.addEventListener('click', () => YAH.modals.close());
+        document.getElementById('auto-delete-confirm')?.addEventListener('click', () => {
+          YAH.modals.close();
+          remove();
+        });
+      },
+    });
+  }
+
+  async function checkNow() {
+    if (busy) return;
+    busy = true;
+    try {
+      const res = await YAH.api.checkAutomations();
+      if (Array.isArray(res.automations)) automations = res.automations;
+      if (Array.isArray(res.runs)) runs = res.runs;
+      if (Array.isArray(res.projects)) {
+        YAH.state.state.projects = res.projects;
+        YAH.state.replaceProjectList(res.projects);
+        YAH.sidebar.render();
+      }
+      updateSidebarCount();
+      await refreshStats(false);
+      if (!(editing && tab === 'tasks')) render();
+      const count = Array.isArray(res.triggered) ? res.triggered.length : 0;
+      callbacks.onToast?.(count ? `已触发 ${count} 个自动化` : '没有满足条件的自动化', 'success');
+    } catch (error) {
+      callbacks.onToast?.(error.message || '检查失败', 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
+  tabsEl?.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-auto-tab]');
+    if (!btn) return;
+    const next = btn.dataset.autoTab;
+    if (next === tab) return;
+    if (editing && tab === 'tasks') {
+      const form = readEditorForm();
+      if (form) editing = { ...editing, ...form };
+    }
+    tab = next;
+    render();
+    if (tab === 'stats') refreshStats(true);
+  });
+
+  tasksPane?.addEventListener('click', ev => {
+    const toggle = ev.target.closest('[data-auto-toggle]');
+    if (toggle) { ev.preventDefault(); ev.stopPropagation(); toggleAutomation(toggle.dataset.autoToggle); return; }
+    const edit = ev.target.closest('[data-auto-edit]');
+    if (edit) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const auto = automations.find(item => item.id === edit.dataset.autoEdit);
+      if (auto) { editing = { ...auto }; renderTasks(); }
+      return;
+    }
+    const run = ev.target.closest('[data-auto-run]');
+    if (run) { ev.preventDefault(); ev.stopPropagation(); runNow(run.dataset.autoRun); return; }
+    const del = ev.target.closest('[data-auto-delete]');
+    if (del) { ev.preventDefault(); ev.stopPropagation(); confirmDelete(del.dataset.autoDelete); return; }
+    const openConv = ev.target.closest('[data-auto-open-conv]');
+    if (openConv && openConv.dataset.autoOpenConv) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      callbacks.onOpenConversation?.(openConv.dataset.autoOpenConv);
+      return;
+    }
+    if (ev.target.closest('#auto-edit-cancel')) {
+      ev.preventDefault();
+      editing = null;
+      render();
+      return;
+    }
+    if (ev.target.closest('#auto-edit-save')) {
+      ev.preventDefault();
+      saveEditor();
+    }
+  });
+
+  tasksPane?.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return;
+    const target = ev.target;
+    if (!target || target.tagName !== 'INPUT') return;
+    if (target.id === 'auto-f-threshold' || target.id === 'auto-f-cooldown' || target.id === 'auto-f-name') {
+      ev.preventDefault();
+      saveEditor();
+    }
+  });
+
+  footPrimary?.addEventListener('click', () => {
+    if (tab === 'stats') { refreshStats(true); return; }
+    editing = {
+      id: '',
+      name: '',
+      metric: metrics.some(item => item.id === 'blocks_error') ? 'blocks_error' : (metrics[0]?.id || 'blocks_error'),
+      operator: '>=',
+      threshold: 1,
+      scope: 'global',
+      prompt: '',
+      cooldownMinutes: 30,
+      enabled: true,
+    };
+    render();
+  });
+
+  footCheck?.addEventListener('click', () => { checkNow(); });
+
+  function onEvent(event) {
+    if (!event || !active) return;
+    if (event.type === 'automations' || event.type === 'automation.run') {
+      load();
+      return;
+    }
+    if (event.type === 'block' || event.type === 'blocks.deleted' || event.type === 'blocks.cancelled' || event.type === 'projects') {
+      scheduleStatsRefresh();
+    }
+  }
+
+  function onProjectsChanged() {
+    if (!active) return;
+    if (!(editing && tab === 'tasks')) render();
+  }
+
+  YAH.automation = {
+    configure,
+    open,
+    close,
+    isActive: () => active,
+    reload: () => { if (active) load(); },
+    onEvent,
+    onProjectsChanged,
+    updateSidebarCount,
+  };
+})();

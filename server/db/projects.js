@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb, now, newId, clip, parseArray } = require('./connection');
+const { getDb, now, newId, clip, parseArray, parseObject } = require('./connection');
 const { normalizeEnv, validateEnv, defaultEnvForProject, mergeDefaultEnv } = require('../env');
 
 function projectFromRow(row) {
@@ -9,6 +9,7 @@ function projectFromRow(row) {
   return {
     id: row.id,
     name: row.name,
+    kind: row.kind || 'normal',
     directories,
     env: mergeDefaultEnv(normalizeEnv(parseArray(row.env, [])), { name: row.name, directories }),
     mainBranch: row.main_branch || '',
@@ -26,6 +27,7 @@ function listProjects() {
     const project = projectFromRow(row);
     const roots = db.prepare(`
       SELECT c.id AS conversation_id, c.title, c.status AS requirement_status, c.requirement_input,
+             c.rhsi_scope, c.rhsi_meta,
              c.created_at AS conversation_created_at, c.updated_at AS conversation_updated_at
       FROM conversations c
       WHERE c.project_id = ?
@@ -46,6 +48,8 @@ function listProjects() {
         status: r.requirement_status || 'done',
         requirementStatus: r.requirement_status || 'done',
         requirementInput: r.requirement_input || '',
+        rhsiScope: r.rhsi_scope || '',
+        rhsiMeta: parseObject(r.rhsi_meta, {}),
         createdAt: r.conversation_created_at,
         updatedAt: r.conversation_updated_at,
       };
@@ -66,10 +70,25 @@ function createProject({ name, directories } = {}) {
   const ts = now();
   const sort = Number(db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM projects').get().n) || 0;
   const pid = newId('prj');
-  db.prepare('INSERT INTO projects (id, name, directories, env, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    pid, cleanName, JSON.stringify(dirs), JSON.stringify(env), sort, ts, ts
+  db.prepare('INSERT INTO projects (id, name, directories, env, kind, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    pid, cleanName, JSON.stringify(dirs), JSON.stringify(env), 'normal', sort, ts, ts
   );
   return getProject(pid);
+}
+
+// RHSI is a fixed, system-managed project whose directory is the YAH install
+// root so it can inspect and modify the harness itself.
+function createRhsiProject({ name = 'RHSI', directories = [] } = {}) {
+  const db = getDb();
+  const existing = db.prepare("SELECT id FROM projects WHERE kind = 'rhsi' LIMIT 1").get();
+  if (existing) return getProject(existing.id);
+  const dirs = [...new Set((Array.isArray(directories) ? directories : []).map(d => String(d || '').trim()).filter(Boolean))].slice(0, 20);
+  const env = defaultEnvForProject({ name, directories: dirs });
+  const ts = now();
+  db.prepare('INSERT INTO projects (id, name, directories, env, kind, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    'prj_rhsi', name, JSON.stringify(dirs), JSON.stringify(env), 'rhsi', -1, ts, ts
+  );
+  return getProject('prj_rhsi');
 }
 
 function updateProject(id, patch = {}) {
@@ -119,7 +138,7 @@ function updateProjectEnv(id, input) {
 
 function deleteProject(id) {
   const db = getDb();
-  return db.prepare('DELETE FROM projects WHERE id = ?').run(id).changes > 0;
+  return db.prepare("DELETE FROM projects WHERE id = ? AND kind != 'rhsi'").run(id).changes > 0;
 }
 
-module.exports = { listProjects, getProject, createProject, updateProject, updateProjectMainBranch, updateProjectEnv, deleteProject };
+module.exports = { listProjects, getProject, createProject, createRhsiProject, updateProject, updateProjectMainBranch, updateProjectEnv, deleteProject };

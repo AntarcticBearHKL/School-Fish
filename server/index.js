@@ -4,12 +4,15 @@ const store = require('./store');
 const engine = require('./engine');
 const projectLayout = require('./project-layout');
 const worktrees = require('./worktrees');
+const rhsi = require('./rhsi');
+const automation = require('./automation');
 const { createAppServer } = require('./app');
 const providerRuntimeService = require('./provider-runtime-service');
 
 function start() {
   const dir = process.env.YAH_DATA_DIR || undefined;
   store.init(dir);
+  rhsi.ensure();
   try { require('./tools/legacy/process').reconcileBackgroundBlocks(); } catch (error) { console.error('background reconcile failed:', error?.message || error); }
   const hasActiveTasks = ['running', 'queued', 'waiting'].some(status => store.listBlocksWithStatus(status).length > 0);
   if (!hasActiveTasks) {
@@ -21,6 +24,7 @@ function start() {
   projectLayout.ensureAllProjectsLayout(projects);
   worktrees.ensureAllProjectWorktrees(projects);
   engine.init();
+  automation.init();
   const port = Number(process.env.YAH_LOCAL_PORT) || 3789;
   const host = process.env.YAH_HOST || '127.0.0.1';
   const server = createAppServer();

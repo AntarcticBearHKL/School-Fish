@@ -20,6 +20,8 @@ const projectLayout = require('./project-layout');
 const worktrees = require('./worktrees');
 const shellConfig = require('./shell-config');
 const githubAuth = require('./github-token');
+const rhsi = require('./rhsi');
+const automation = require('./automation');
 
 const ROOT = path.resolve(__dirname, '..');
 const STATIC_DIR = path.join(ROOT, 'src');
@@ -236,6 +238,57 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     });
   }
 
+  if (pathname === '/api/automations' && method === 'GET') {
+    return json(res, 200, {
+      automations: store.listAutomations(),
+      runs: store.listAutomationRuns({ limit: 30 }),
+      metrics: automation.metricDefs(),
+      operators: automation.operatorDefs(),
+      rhsiProjectId: rhsi.getRhsiProject()?.id || rhsi.RHSI_PROJECT_ID,
+    });
+  }
+  if (pathname === '/api/automations' && method === 'POST') {
+    const created = automation.createAutomation(body || {});
+    return json(res, 201, { automation: created, automations: store.listAutomations() });
+  }
+  if (pathname === '/api/automations/check' && method === 'POST') {
+    const triggered = await automation.evaluate();
+    return json(res, 200, {
+      triggered,
+      automations: store.listAutomations(),
+      runs: store.listAutomationRuns({ limit: 30 }),
+      projects: store.listProjects(),
+    });
+  }
+  if (pathname === '/api/automation-stats' && method === 'GET') {
+    return json(res, 200, { stats: automation.computeStats() });
+  }
+  if (pathname === '/api/automation-runs' && method === 'GET') {
+    return json(res, 200, {
+      runs: store.listAutomationRuns({
+        limit: Number(url.searchParams.get('limit')) || 30,
+        automationId: url.searchParams.get('automationId') || '',
+      }),
+    });
+  }
+  if (segments[1] === 'automations' && segments[2] && segments[3] === 'run' && !segments[4] && method === 'POST') {
+    const result = automation.runAutomationNow(segments[2]);
+    return json(res, 200, {
+      ...result,
+      automations: store.listAutomations(),
+      runs: store.listAutomationRuns({ limit: 30 }),
+      projects: store.listProjects(),
+    });
+  }
+  if (segments[1] === 'automations' && segments[2] && !segments[3] && method === 'PATCH') {
+    const updated = automation.updateAutomation(segments[2], body || {});
+    return json(res, 200, { automation: updated, automations: store.listAutomations() });
+  }
+  if (segments[1] === 'automations' && segments[2] && !segments[3] && method === 'DELETE') {
+    automation.deleteAutomation(segments[2]);
+    return json(res, 200, { ok: true, automations: store.listAutomations() });
+  }
+
   if (segments[1] === 'agents' && segments[2] && segments[3] === 'memory') {
     const agent = agents.getAgent(segments[2]);
     if (!agent) throw Object.assign(new Error('agent not found'), { status: 404 });
@@ -254,6 +307,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const created = store.createProject({ name: body.name, directories: body.directories });
     const before = store.listProjects();
     projectLayout.ensureProjectLayout(created, before);
+    rhsi.syncProjects();
     const projects = store.listProjects();
     const project = store.getProject(created.id);
     return json(res, 201, { project, projects });
@@ -379,10 +433,12 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (method === 'PATCH') {
       const projectsBefore = store.listProjects();
       const previous = store.getProject(segments[2]);
+      if (rhsi.isRhsi(previous)) throw Object.assign(new Error('RHSI 项目由系统管理，不能修改'), { status: 400 });
       const project = store.updateProject(segments[2], body || {});
       if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
       let projects = store.listProjects();
       if (previous) projectLayout.syncProjectLayout(previous, project, projectsBefore, projects);
+      rhsi.syncProjects();
       const fresh = store.getProject(segments[2]);
       projects = store.listProjects();
       return json(res, 200, { project: fresh, projects });
@@ -390,6 +446,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (method === 'DELETE') {
       const project = store.getProject(segments[2]);
       if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+      if (rhsi.isRhsi(project)) throw Object.assign(new Error('RHSI 项目由系统管理，不能删除'), { status: 400 });
       const projectsBefore = store.listProjects();
       const summary = projectsBefore.find(item => item.id === project.id);
       for (const root of summary?.roots || []) {
@@ -402,6 +459,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       projectLayout.removeProjectLayout(project, projectsBefore);
       try { board.clearProject(segments[2]); } catch (_) {}
       store.deleteProject(segments[2]);
+      rhsi.syncProjects();
       engine.publish({ type: 'projects', projects: store.listProjects() });
       return json(res, 200, { ok: true, projects: store.listProjects() });
     }

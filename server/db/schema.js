@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 39;
+const SCHEMA_VERSION = 40;
 let freshDatabase = false;
 
 const SCHEMA = `
@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS projects (
   env TEXT NOT NULL DEFAULT '[]',
   main_branch TEXT NOT NULL DEFAULT '',
   verify_command TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'normal',
   sort_order INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -29,6 +30,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   title TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'done',
   requirement_input TEXT NOT NULL DEFAULT '',
+  rhsi_scope TEXT NOT NULL DEFAULT '',
+  rhsi_meta TEXT NOT NULL DEFAULT '{}',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -209,6 +212,40 @@ CREATE TABLE IF NOT EXISTS board_items (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_board_items_project ON board_items(project_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS automations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  scope TEXT NOT NULL DEFAULT 'global',
+  metric TEXT NOT NULL DEFAULT 'blocks_error',
+  operator TEXT NOT NULL DEFAULT '>=',
+  threshold REAL NOT NULL DEFAULT 1,
+  prompt TEXT NOT NULL DEFAULT '',
+  cooldown_minutes INTEGER NOT NULL DEFAULT 30,
+  last_triggered_at INTEGER,
+  trigger_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS automation_runs (
+  id TEXT PRIMARY KEY,
+  automation_id TEXT NOT NULL DEFAULT '',
+  automation_name TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT 'global',
+  metric TEXT NOT NULL DEFAULT '',
+  operator TEXT NOT NULL DEFAULT '',
+  threshold REAL NOT NULL DEFAULT 0,
+  metric_value REAL NOT NULL DEFAULT 0,
+  snapshot TEXT NOT NULL DEFAULT '{}',
+  conversation_id TEXT NOT NULL DEFAULT '',
+  block_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'triggered',
+  error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_automation_runs_created ON automation_runs(created_at DESC);
 `;
 
 function ensureSchema() {
@@ -1251,6 +1288,46 @@ function ensureSchema() {
           updated_at INTEGER NOT NULL
         )`);
         db.exec('CREATE INDEX IF NOT EXISTS idx_board_items_project ON board_items(project_id, created_at ASC)');
+      }
+      if (version > 0 && version < 40) {
+        // v40: RHSI project + automation definitions and runs.
+        const projectCols = db.prepare('PRAGMA table_info(projects)').all().map(col => col.name);
+        if (!projectCols.includes('kind')) db.exec("ALTER TABLE projects ADD COLUMN kind TEXT NOT NULL DEFAULT 'normal'");
+        const convCols = db.prepare('PRAGMA table_info(conversations)').all().map(col => col.name);
+        if (!convCols.includes('rhsi_scope')) db.exec("ALTER TABLE conversations ADD COLUMN rhsi_scope TEXT NOT NULL DEFAULT ''");
+        if (!convCols.includes('rhsi_meta')) db.exec("ALTER TABLE conversations ADD COLUMN rhsi_meta TEXT NOT NULL DEFAULT '{}'");
+        db.exec(`CREATE TABLE IF NOT EXISTS automations (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          scope TEXT NOT NULL DEFAULT 'global',
+          metric TEXT NOT NULL DEFAULT 'blocks_error',
+          operator TEXT NOT NULL DEFAULT '>=',
+          threshold REAL NOT NULL DEFAULT 1,
+          prompt TEXT NOT NULL DEFAULT '',
+          cooldown_minutes INTEGER NOT NULL DEFAULT 30,
+          last_triggered_at INTEGER,
+          trigger_count INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )`);
+        db.exec(`CREATE TABLE IF NOT EXISTS automation_runs (
+          id TEXT PRIMARY KEY,
+          automation_id TEXT NOT NULL DEFAULT '',
+          automation_name TEXT NOT NULL DEFAULT '',
+          scope TEXT NOT NULL DEFAULT 'global',
+          metric TEXT NOT NULL DEFAULT '',
+          operator TEXT NOT NULL DEFAULT '',
+          threshold REAL NOT NULL DEFAULT 0,
+          metric_value REAL NOT NULL DEFAULT 0,
+          snapshot TEXT NOT NULL DEFAULT '{}',
+          conversation_id TEXT NOT NULL DEFAULT '',
+          block_id TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'triggered',
+          error TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL
+        )`);
+        db.exec('CREATE INDEX IF NOT EXISTS idx_automation_runs_created ON automation_runs(created_at DESC)');
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

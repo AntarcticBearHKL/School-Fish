@@ -42,6 +42,7 @@
         </div>
         <div class="sidebar-scroll" id="sidebar-scroll">
           <div class="sidebar-trees" id="sidebar-trees">
+            <div class="rhsi-groups" id="rhsi-groups"></div>
             <div class="project-groups" id="project-groups"></div>
           </div>
         </div>
@@ -50,6 +51,29 @@
 
       <main class="workspace" id="canvas-wrap">
         <section class="chain-panel" id="chain-panel">
+          <div class="automation-panel" id="automation-panel" hidden>
+            <header class="auto-head">
+              <div class="auto-title">自动化</div>
+              <div class="auto-sub">
+                <span>RHSI</span>
+                <i class="auto-sub-sep"></i>
+                <span>统计条件触发新链</span>
+                <span class="auto-sub-count" id="auto-sub-count"></span>
+              </div>
+            </header>
+            <nav class="auto-tabs" id="auto-tabs" role="tablist">
+              <button class="auto-tab active" type="button" role="tab" data-auto-tab="tasks">自动化任务</button>
+              <button class="auto-tab" type="button" role="tab" data-auto-tab="stats">数据统计</button>
+            </nav>
+            <div class="auto-body">
+              <div class="auto-pane active" id="auto-pane-tasks" data-auto-pane="tasks"></div>
+              <div class="auto-pane" id="auto-pane-stats" data-auto-pane="stats"></div>
+            </div>
+            <div class="auto-foot">
+              <button class="auto-foot-btn primary" id="auto-foot-primary" type="button">新建自动化</button>
+              <button class="auto-foot-btn" id="auto-foot-check" type="button">立即检查</button>
+            </div>
+          </div>
           <button class="chain-head" id="chain-head" type="button" title="点击切换链" aria-expanded="false">
             <span class="chain-task-title" id="chain-task-title">—</span>
             <span class="chain-sub">
@@ -231,6 +255,7 @@
   <script src="/js/group-ui.js"></script>
   <script src="/js/task-switcher.js"></script>
   <script src="/js/chain.js"></script>
+  <script src="/js/automation.js"></script>
   <script src="/js/board.js"></script>
   <script src="/js/modals.js"></script>
   <script src="/js/contextmenu.js"></script>

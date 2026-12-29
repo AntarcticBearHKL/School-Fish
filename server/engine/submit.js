@@ -271,7 +271,7 @@ function submitBlock(input = {}) {
 
 // A requirement adds a new task Block under the conversation's Agent root.
 // Multiple requirements simply run side by side as parallel branches of it.
-function createRequirement(projectId, conversationId, input) {
+function createRequirement(projectId, conversationId, input, options = {}) {
   const project = store.getProject(String(projectId || '').trim());
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const convId = String(conversationId || '').trim();
@@ -285,13 +285,15 @@ function createRequirement(projectId, conversationId, input) {
   store.updateConversationStatus(convId, 'doing');
   events.publish({ type: 'projects', projects: store.listProjects() });
   memory.refreshProject(project.id);
+  const extraMeta = options?.inputMeta && typeof options.inputMeta === 'object' ? options.inputMeta : {};
+  const sender = options?.sender && typeof options.sender === 'object' ? options.sender : { kind: 'user', name: '用户' };
   const block = submitBlock({
     conversationId: convId,
     parentBlockId: agentBlock.id,
     input: text,
-    agentId: 'orch',
-    sender: { kind: 'user', name: '用户' },
-    inputMeta: { requirement: true },
+    agentId: options?.agentId || 'orch',
+    sender,
+    inputMeta: { requirement: true, ...extraMeta },
   });
   return { conversation: store.getConversation(convId), block, projects: store.listProjects() };
 }

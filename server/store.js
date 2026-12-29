@@ -11,6 +11,7 @@ const calls = require('./db/calls');
 const notifications = require('./db/notifications');
 const skills = require('./db/skills');
 const memory = require('./db/memory');
+const automations = require('./db/automations');
 
 function init(dir) {
   connection.open(dir);
@@ -37,6 +38,7 @@ const api = {
   ...notifications,
   ...skills,
   ...memory,
+  ...automations,
 };
 
 module.exports = api;

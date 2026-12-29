@@ -319,5 +319,5 @@
     overlay.querySelector('[data-modal-cancel]')?.addEventListener('click', close);
   }
 
-  YAH.modals = { configure, close, openNewProject, openRenameConversation, openDeleteConversation, openPublishConversation, openRenameProject, openDeleteProject };
+  YAH.modals = { configure, open, close, openNewProject, openRenameConversation, openDeleteConversation, openPublishConversation, openRenameProject, openDeleteProject };
 })();

@@ -231,7 +231,18 @@
   }
 
   function currentProjectId() {
-    return S.activeProjectId || S.conversation?.projectId || S.projects?.[0]?.id || null;
+    const normal = (S.projects || []).filter(project => project.kind !== 'rhsi');
+    return S.activeProjectId || S.conversation?.projectId || normal[0]?.id || S.projects?.[0]?.id || null;
+  }
+
+  function closeAutomationView() {
+    if (!S.automationActive) return;
+    S.automationActive = false;
+    YAH.automation?.close?.();
+  }
+
+  function openAutomation() {
+    YAH.automation?.open?.();
   }
 
   async function refreshProjects() {
@@ -250,10 +261,12 @@
         S.conversation.requirementInput = matched.root.requirementInput || S.conversation.requirementInput;
       }
       if (!S.activeProjectId || !S.projects.some(project => project.id === S.activeProjectId)) {
-        S.activeProjectId = matched?.project?.id || S.projects[0]?.id || null;
+        const normal = S.projects.filter(project => project.kind !== 'rhsi');
+        S.activeProjectId = matched?.project?.id || normal[0]?.id || S.projects[0]?.id || null;
       }
       saveActive();
       YAH.sidebar.render();
+      YAH.automation?.onProjectsChanged?.();
       YAH.canvas.render();
       YAH.questionDrawer.render();
     } catch (error) { toast(error.message); }
@@ -262,6 +275,7 @@
   /* ---------- conversation selection ---------- */
   async function selectConversation(conversationId) {
     if (!conversationId) return;
+    closeAutomationView();
     try {
       const res = await api.getConversation(conversationId);
       const conv = res.conversation;
@@ -296,6 +310,7 @@
 
   function handleTaskForked(res) {
     if (!res?.conversation) return;
+    closeAutomationView();
     if (Array.isArray(res.projects)) S.projects = res.projects;
     S.activeConversationId = res.conversation.id;
     S.activeProjectId = res.conversation.projectId;
@@ -465,6 +480,7 @@
   async function createTask(projectId, agentId = '', agentName = '') {
     const pid = projectId || currentProjectId();
     if (!pid) { toast('请先创建或选择一个项目'); return; }
+    closeAutomationView();
     try {
       const res = await api.createTask(pid, agentId ? { agentId } : {});
       S.projects = res.projects || S.projects;
@@ -533,6 +549,7 @@
     if (!text) { spaceInput.focus(); return; }
     const activeConv = S.conversation;
     if (!activeConv) { spaceError.textContent = '请先新建或选择一个任务'; return; }
+    closeAutomationView();
     const projectId = activeConv.projectId || currentProjectId();
     const parentId = YAH.canvas?.getActiveChainTailId?.() || conversationAgentBlock()?.id || null;
     const firstRequirement = !(activeConv.blocks || []).some(block => block.kind === 'task' && block.inputMeta?.optimistic !== true);
@@ -692,6 +709,7 @@
   function startEvents() {
     if (eventSource) eventSource.close();
     eventSource = api.subscribeEvents(event => {
+      YAH.automation?.onEvent?.(event);
       if (event.type === 'block') {
         const changed = event.block;
         if (changed) YAH.board?.onBlockUpdate?.(changed);
@@ -716,12 +734,14 @@
         }
         if (hadConversation && !S.conversation) {
           YAH.canvas.resetView();
-          const project = (S.projects || []).find(item => item.id === S.activeProjectId)
+          const project = (S.projects || []).find(item => item.kind !== 'rhsi' && item.id === S.activeProjectId)
+            || (S.projects || []).find(item => item.kind !== 'rhsi' && (item.roots || []).length)
             || (S.projects || []).find(item => (item.roots || []).length);
           const pick = project ? pickPreferredRoot(project) : null;
           if (pick) { selectConversation(pick.id); return; }
         }
         YAH.sidebar.render();
+        YAH.automation?.onProjectsChanged?.();
         YAH.canvas.render();
         YAH.questionDrawer.render();
       } else if (event.type === 'block') {
@@ -829,7 +849,8 @@
       }
       await refreshProjects();
       if (activeDeleted) {
-        S.activeProjectId = (S.projects || [])[0]?.id || null;
+        const normal = (S.projects || []).filter(item => item.kind !== 'rhsi');
+        S.activeProjectId = normal[0]?.id || (S.projects || [])[0]?.id || null;
         saveActive();
         const project = (S.projects || []).find(item => item.id === S.activeProjectId);
         const pick = pickPreferredRoot(project);
@@ -847,6 +868,7 @@
   /* ---------- configure modules ---------- */
   YAH.sidebar.configure({
     onSelectConversation: id => selectConversation(id),
+    onOpenAutomation: () => openAutomation(),
     onNewProject: () => YAH.modals.openNewProject(),
     onNewTask: projectId => createTask(projectId),
     onEnv: projectId => openEnvWindow(projectId),
@@ -896,6 +918,10 @@
   });
   YAH.questionDrawer.configure({
     onResolve: (blockId, payload) => resolveBlock(blockId, payload),
+  });
+  YAH.automation?.configure({
+    onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
+    onOpenConversation: id => selectConversation(id),
   });
 
   spaceInput.addEventListener('input', () => {
@@ -985,8 +1011,9 @@
         return;
       }
       let project = savedProject ? S.projects.find(item => item.id === savedProject) : null;
-      if (!project || !(project.roots || []).length) {
-        project = S.projects.find(item => (item.roots || []).length) || project || S.projects[0] || null;
+      if (!project || project.kind === 'rhsi' || !(project.roots || []).length) {
+        const normal = S.projects.filter(item => item.kind !== 'rhsi');
+        project = normal.find(item => (item.roots || []).length) || normal[0] || project || S.projects[0] || null;
       }
       S.activeProjectId = project?.id || null;
       if (project) {

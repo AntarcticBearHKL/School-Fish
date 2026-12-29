@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb, now, newId, clip } = require('./connection');
+const { getDb, now, newId, clip, parseObject } = require('./connection');
 const { parseSkillContent } = require('./skills');
 
 const STATUSES = ['inbox', 'doing', 'review', 'done'];
@@ -18,6 +18,8 @@ function conversationFromRow(row) {
     title: row.title,
     status: cleanStatus(row.status),
     requirementInput: row.requirement_input || '',
+    rhsiScope: row.rhsi_scope || '',
+    rhsiMeta: parseObject(row.rhsi_meta, {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -54,8 +56,10 @@ function createConversation(projectId, title = '', options = {}) {
   const cid = newId('conv');
   const status = cleanStatus(options?.status, 'done');
   const requirementInput = String(options?.requirementInput ?? '');
-  db.prepare('INSERT INTO conversations (id, project_id, title, status, requirement_input, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    cid, projectId, clip(title, 200), status, requirementInput, ts, ts
+  const rhsiScope = clip(options?.rhsiScope, 80);
+  const rhsiMeta = options?.rhsiMeta && typeof options.rhsiMeta === 'object' ? JSON.stringify(options.rhsiMeta) : '{}';
+  db.prepare('INSERT INTO conversations (id, project_id, title, status, requirement_input, rhsi_scope, rhsi_meta, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    cid, projectId, clip(title, 200), status, requirementInput, rhsiScope, rhsiMeta, ts, ts
   );
   return conversationFromRow(getConversationRow(cid));
 }

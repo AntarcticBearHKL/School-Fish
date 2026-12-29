@@ -98,6 +98,14 @@
     deprecateSkill: (id, options = {}) => request('POST', `/api/skills/${encodeURIComponent(id)}/deprecate${skillQuery(options)}`, {}),
     getSettings: () => request('GET', '/api/settings'),
     saveSettings: (payload) => request('PUT', '/api/settings', payload),
+    getAutomations: () => request('GET', '/api/automations'),
+    createAutomation: (payload) => request('POST', '/api/automations', payload),
+    updateAutomation: (id, payload) => request('PATCH', `/api/automations/${encodeURIComponent(id)}`, payload),
+    deleteAutomation: (id) => request('DELETE', `/api/automations/${encodeURIComponent(id)}`),
+    runAutomation: (id) => request('POST', `/api/automations/${encodeURIComponent(id)}/run`, {}),
+    checkAutomations: () => request('POST', '/api/automations/check', {}),
+    getAutomationStats: () => request('GET', '/api/automation-stats'),
+    getAutomationRuns: (limit = 30) => request('GET', `/api/automation-runs?limit=${Number(limit) || 30}`),
     subscribeEvents(handlers) {
       const source = new EventSource('/api/events');
       source.onmessage = event => {

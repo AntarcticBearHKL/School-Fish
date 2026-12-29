@@ -4,6 +4,7 @@
   const YAH = (window.YAH = window.YAH || {});
   const { esc, ICONS } = YAH.dom;
   const projectsEl = document.getElementById('project-groups');
+  const rhsiEl = document.getElementById('rhsi-groups');
   const addProjectBtn = document.getElementById('add-project');
   const appBody = document.getElementById('app-body');
   const sidebarEl = document.getElementById('sidebar');
@@ -41,8 +42,11 @@
     if (collapsed) collapsedProjects.add(projectId);
     else collapsedProjects.delete(projectId);
     saveCollapsedProjects();
-    const group = [...projectsEl.querySelectorAll('.project-group[data-project]')]
-      .find(el => el.dataset.project === projectId);
+    const groups = [
+      ...projectsEl.querySelectorAll('.project-group[data-project]'),
+      ...(rhsiEl ? rhsiEl.querySelectorAll('.project-group[data-project]') : []),
+    ];
+    const group = groups.find(el => el.dataset.project === projectId);
     if (!group) return;
     group.classList.toggle('collapsed', collapsed);
     group.querySelector('.project-row')?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
@@ -198,6 +202,64 @@
 
   function configure(next) { callbacks = { ...callbacks, ...(next || {}) }; }
 
+  function rhsiScopeLabel(scope, projects) {
+    if (!scope || scope === 'global') return '全局';
+    return (projects || []).find(project => project.id === scope)?.name || '项目';
+  }
+
+  function renderRhsi(projects) {
+    if (!rhsiEl) return;
+    const state = YAH.state.state;
+    const rhsiProject = projects.find(project => project.kind === 'rhsi');
+    if (!rhsiProject) { rhsiEl.innerHTML = ''; return; }
+    const collapsed = collapsedProjects.has(rhsiProject.id);
+    const automationActive = !!state.automationActive;
+    const roots = (rhsiProject.roots || []).slice().sort((a, b) => {
+      const sa = a.rhsiMeta?.source === 'system' ? 0 : 1;
+      const sb = b.rhsiMeta?.source === 'system' ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+    });
+    const rows = roots.map(root => {
+      const active = !automationActive && root.id === state.activeConversationId;
+      const title = root.title || '未命名';
+      const source = root.rhsiMeta?.source || '';
+      const scope = root.rhsiScope || '';
+      let tag = '';
+      if (source === 'paired') tag = '↔';
+      else if (source === 'automation') tag = rhsiScopeLabel(scope, projects);
+      else if (scope === 'global') tag = '全局';
+      const tipLines = [title];
+      if (source === 'automation') tipLines.push('自动触发');
+      if (tag && tag !== '↔') tipLines.push(`范围：${tag}`);
+      const tip = tipLines.join('\n');
+      return `<div class="root-item rhsi-root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
+        <button class="root-row" type="button" data-conversation="${esc(root.id)}" title="${esc(tip)}">
+          <span class="root-title">${esc(title)}</span>
+          ${tag ? `<span class="root-branch rhsi-scope-tag">${esc(tag)}</span>` : ''}
+        </button>
+      </div>`;
+    }).join('');
+    rhsiEl.innerHTML = `<section class="project-group rhsi-group${collapsed ? ' collapsed' : ''}" data-project="${esc(rhsiProject.id)}">
+      <div class="project-row rhsi-row" data-open-project="${esc(rhsiProject.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="RHSI · ${esc(rhsiProject.directories?.[0] || '')}">
+        <span class="rhsi-mark">R</span>
+        <span class="project-name">${esc(rhsiProject.name)}</span>
+        <span class="rhsi-row-sub">self</span>
+      </div>
+      <div class="project-roots">
+        <div class="root-item rhsi-auto-item${automationActive ? ' active' : ''}">
+          <button class="root-row rhsi-auto-row" type="button" data-open-automation title="自动化">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6Z"/></svg>
+            <span class="root-title">自动化</span>
+            <span class="root-branch rhsi-auto-count" id="rhsi-auto-count"></span>
+          </button>
+        </div>
+        ${rows}
+      </div>
+    </section>`;
+    YAH.automation?.updateSidebarCount?.();
+  }
+
   function render() {
     const state = YAH.state.state;
     const projects = state.projects || [];
@@ -207,11 +269,13 @@
       if (!existingIds.has(id)) { collapsedProjects.delete(id); pruned = true; }
     }
     if (pruned) saveCollapsedProjects();
-    projectsEl.innerHTML = projects.length ? projects.map(project => {
+    renderRhsi(projects);
+    const normalProjects = projects.filter(project => project.kind !== 'rhsi');
+    projectsEl.innerHTML = normalProjects.length ? normalProjects.map(project => {
       const roots = Array.isArray(project.roots) ? project.roots : [];
       const collapsed = collapsedProjects.has(project.id);
       const rows = roots.map(root => {
-        const active = root.id === state.activeConversationId;
+        const active = !state.automationActive && root.id === state.activeConversationId;
         const title = root.title || '未命名';
         const branch = String(root.branch || '').trim();
         const tip = branch ? `${title}\n分支：${branch}` : title;
@@ -236,8 +300,35 @@
           ${rows}
         </div>
       </section>`;
-    }).join('') : '<div class="sidebar-empty">EMPTY</div>';
+    }).join('') : '';
   }
+
+  rhsiEl?.addEventListener('contextmenu', ev => {
+    const row = ev.target.closest('.root-item[data-conversation-row]');
+    if (!row) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    callbacks.onConversationContextMenu?.(row.dataset.conversationRow, ev.clientX, ev.clientY);
+  });
+  rhsiEl?.addEventListener('click', ev => {
+    const automation = ev.target.closest('[data-open-automation]');
+    if (automation) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      callbacks.onOpenAutomation?.();
+      return;
+    }
+    const row = ev.target.closest('[data-conversation]');
+    if (row) {
+      callbacks.onSelectConversation?.(row.dataset.conversation);
+      return;
+    }
+    const project = ev.target.closest('[data-open-project]');
+    if (project) {
+      const projectId = project.dataset.openProject;
+      setProjectCollapsed(projectId, !collapsedProjects.has(projectId));
+    }
+  });
 
   projectsEl.addEventListener('contextmenu', ev => {
     const row = ev.target.closest('.root-item[data-conversation-row]');

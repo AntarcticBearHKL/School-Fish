@@ -12,6 +12,7 @@
     settings: null,
     activeProjectId: null,
     activeConversationId: null,
+    automationActive: false,
     conversation: null, // { id, title, projectId, status, requirementInput, blocks, skillVersions }
     selectedBlockId: null,
     selectedBlockIds: [],
