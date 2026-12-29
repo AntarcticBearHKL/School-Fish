@@ -12,6 +12,9 @@
   const listEl = document.getElementById('chain-list');
   const taskTitleEl = document.getElementById('chain-task-title');
   const taskBtn = document.getElementById('chain-task-btn');
+  const chainCurrentBtn = document.getElementById('chain-current');
+  const chainCurrentNameEl = document.getElementById('chain-current-name');
+  const chainCurrentBranchEl = document.getElementById('chain-current-branch');
   const chainDrawerEl = document.getElementById('chain-drawer');
   const chainDrawerListEl = document.getElementById('chain-drawer-list');
   const forkOriginBtn = document.getElementById('chain-fork-origin');
@@ -58,6 +61,7 @@
 
   const scrollPositions = new Map();
   const selectedChainByConv = new Map();
+  const expandedGroups = new Set();
   let lastConvId = '';
   let lastChainId = '';
   let selectedChainId = '';
@@ -116,53 +120,117 @@
     return !parent || parent.kind === 'agent';
   }
 
-  function chainsOf(blocks, allBlocks) {
-    const byId = new Map((allBlocks || []).map(block => [block.id, block]));
+  function chainNameOf(root) {
+    const meta = root?.inputMeta || {};
+    if (String(meta.agentId || '') === 'orch') return 'ORCH';
+    return String(meta.agentName || meta.agentId || 'CHAIN');
+  }
+
+  function chainBranchOf(root, blocks) {
+    const meta = root?.inputMeta || {};
+    const fromRoot = String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : '')).trim();
+    if (fromRoot) return fromRoot;
+    const withBranch = (blocks || []).find(block => String(block?.inputMeta?.worktreeBranch || '').trim());
+    return String(withBranch?.inputMeta?.worktreeBranch || '').trim();
+  }
+
+  function chainStatusOf(blocks) {
+    const list = blocks || [];
+    if (list.some(block => block.status === 'error')) return 'error';
+    if (list.some(block => ['running', 'waiting', 'queued'].includes(block.status) && !block.inputMeta?.pausedAt)) return 'running';
+    return 'done';
+  }
+
+  // A chain is everything descending from one root Agent node. All
+  // requirements (questions) under that root live on the same chain.
+  function chainsOf(allBlocks) {
+    const list = (allBlocks || []).filter(block => block && !block.archivedAt);
+    const byId = new Map(list.map(block => [block.id, block]));
+    const visible = visibleChainBlocks(list);
+    const groups = new Map();
+    for (const block of visible) {
+      let cur = block;
+      const seen = new Set();
+      let root = null;
+      let topId = block.id;
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        topId = cur.id;
+        if (cur.kind === 'agent') { root = cur; break; }
+        cur = cur.parentBlockId ? byId.get(cur.parentBlockId) : null;
+      }
+      const id = root ? root.id : topId;
+      if (!groups.has(id)) groups.set(id, { id, root, blocks: [] });
+      groups.get(id).blocks.push(block);
+    }
+    let colors = new Map();
+    try { colors = YAH.worktreeColors?.assign ? YAH.worktreeColors.assign(list) : new Map(); } catch (_) {}
     const chains = [];
-    blocks.forEach((block, index) => {
-      if (!isQuestionStart(block, byId)) return;
-      const nextIndex = blocks.findIndex((item, j) => j > index && isQuestionStart(item, byId));
-      const segment = blocks.slice(index, nextIndex > 0 ? nextIndex : blocks.length);
-      const meta = block.inputMeta || {};
-      const draft = meta.virtual === true;
-      const title = String(meta.question || '').trim()
-        || (draft ? '新问题' : '')
-        || YAH.nodeCard.cleanInline(block.input || '')
-        || meta.title
-        || block.id;
+    const seen = new Set();
+    const roots = list
+      .filter(block => block.kind === 'agent' && !block.parentBlockId)
+      .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    for (const root of roots) {
+      const entry = groups.get(root.id) || { id: root.id, root, blocks: [] };
+      const meta = root.inputMeta || {};
       chains.push({
-        id: block.id,
-        blockId: block.id,
-        title,
-        status: block.status || 'done',
-        paused: !!(meta.pausedAt || meta.pauseRequestedAt),
-        virtual: draft,
-        optimistic: meta.optimistic === true,
-        o: segment.filter(item => item.kind === 'task').length,
-        w: segment.filter(item => item.kind === 'group').length,
-        blocks: segment,
+        id: root.id,
+        root,
+        name: chainNameOf(root),
+        branch: chainBranchOf(root, entry.blocks),
+        branchColor: colors.get(String(meta.worktreeId || '')) || '',
+        status: chainStatusOf(entry.blocks),
+        blocks: entry.blocks,
       });
-    });
-    if (!chains.length && blocks.length) {
-      const first = blocks[0];
+      seen.add(root.id);
+    }
+    for (const [id, entry] of groups) {
+      if (seen.has(id)) continue;
+      const root = entry.root || null;
+      const meta = root?.inputMeta || {};
       chains.push({
-        id: first.id,
-        blockId: first.id,
-        title: '当前链',
-        status: first.status || 'done',
-        paused: false,
-        virtual: false,
-        optimistic: false,
-        o: blocks.filter(item => item.kind === 'task').length,
-        w: blocks.filter(item => item.kind === 'group').length,
-        blocks: blocks.slice(),
+        id,
+        root,
+        name: root ? chainNameOf(root) : 'CHAIN',
+        branch: chainBranchOf(root, entry.blocks),
+        branchColor: colors.get(String(meta.worktreeId || '')) || '',
+        status: chainStatusOf(entry.blocks),
+        blocks: entry.blocks,
       });
     }
     return chains;
   }
 
-  function setHeader(conv, allBlocks) {
+  function resolveChainId(chains, chainId) {
+    if (!chainId) return '';
+    if (chains.some(chain => chain.id === chainId)) return chainId;
+    const direct = chains.find(chain => chain.blocks.some(block => block.id === chainId));
+    return direct ? direct.id : '';
+  }
+
+  function chainForBlock(chains, allBlocks, blockId) {
+    const byId = new Map((allBlocks || []).map(block => [block.id, block]));
+    let cur = byId.get(blockId) || null;
+    const seen = new Set();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const chain = chains.find(item => item.id === cur.id || item.blocks.some(block => block.id === cur.id));
+      if (chain) return chain;
+      cur = cur.parentBlockId ? byId.get(cur.parentBlockId) : null;
+    }
+    return null;
+  }
+
+  function setHeader(conv, allBlocks, chains, currentChainId) {
     if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未选择任务';
+    const current = chains.find(chain => chain.id === currentChainId) || null;
+    if (chainCurrentBtn) chainCurrentBtn.hidden = !conv;
+    if (chainCurrentNameEl) chainCurrentNameEl.textContent = current ? current.name : '—';
+    if (chainCurrentBranchEl) {
+      chainCurrentBranchEl.textContent = current?.branch || '';
+      chainCurrentBranchEl.hidden = !current?.branch;
+      chainCurrentBranchEl.style.color = current?.branchColor || '';
+    }
     if (!conv) {
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
@@ -189,6 +257,7 @@
       chainDrawerEl.setAttribute('aria-hidden', chainDrawerOpen ? 'false' : 'true');
     }
     if (taskBtn) taskBtn.setAttribute('aria-expanded', chainDrawerOpen ? 'true' : 'false');
+    if (chainCurrentBtn) chainCurrentBtn.setAttribute('aria-expanded', chainDrawerOpen ? 'true' : 'false');
   }
 
   function renderChainDrawer(chains, currentChainId) {
@@ -198,18 +267,14 @@
       return;
     }
     const { esc } = YAH.dom;
-    chainDrawerListEl.innerHTML = chains.map((chain, index) => {
-      const dot = chain.virtual || chain.optimistic
-        ? 'idle'
-        : chain.status === 'running' || chain.status === 'waiting'
-          ? 'run'
-          : chain.status === 'error'
-            ? 'error'
-            : 'done';
+    chainDrawerListEl.innerHTML = chains.map(chain => {
+      const dot = chain.status === 'running' ? 'run' : chain.status === 'error' ? 'error' : 'done';
       const active = chain.id === currentChainId;
+      const branch = chain.branch
+        ? `<em class="chain-drawer-branch" style="${chain.branchColor ? `color:${esc(chain.branchColor)}` : ''}">${esc(chain.branch)}</em>`
+        : '';
       return `<button class="chain-drawer-item${active ? ' active' : ''}" type="button" data-chain-id="${esc(chain.id)}">
-        <span class="chain-drawer-item-head"><i class="chain-drawer-dot ${dot}"></i><span class="chain-drawer-index">链 ${index + 1}</span><em>O${chain.o}·W${chain.w}</em></span>
-        <span class="chain-drawer-title">${esc(chain.title)}</span>
+        <span class="chain-drawer-item-head"><i class="chain-drawer-dot ${dot}"></i><span class="chain-drawer-name">${esc(chain.name)}</span>${branch}</span>
       </button>`;
     }).join('');
   }
@@ -243,29 +308,47 @@
     return `<div class="${cls}" data-block-id="${YAH.dom.esc(block.id)}"${draggable ? ' draggable="true"' : ''}>${inner}</div>`;
   }
 
+  function renderGroupChildren(group, allBlocks, selectedSet) {
+    const threads = (allBlocks || [])
+      .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === group.id)
+      .sort((a, b) => (Number(a.inputMeta?.threadIndex) || 0) - (Number(b.inputMeta?.threadIndex) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    const open = expandedGroups.has(group.id);
+    const inner = threads.length
+      ? threads.map(thread => renderCard(thread, allBlocks, false, selectedSet)).join('')
+      : '<div class="chain-children-empty">暂无工作节点</div>';
+    return `<div class="chain-children${open ? ' open' : ''}" data-group-children="${YAH.dom.esc(group.id)}"><div class="chain-children-inner"><div class="chain-children-list">${inner}</div></div></div>`;
+  }
+
+  function toggleGroupExpanded(groupId) {
+    if (!groupId) return;
+    if (expandedGroups.has(groupId)) expandedGroups.delete(groupId);
+    else expandedGroups.add(groupId);
+    const wrap = listEl?.querySelector(`.chain-children[data-group-children="${CSS.escape(groupId)}"]`);
+    if (wrap) wrap.classList.toggle('open', expandedGroups.has(groupId));
+  }
+
   function render(options = {}) {
     const conv = YAH.state.state.conversation;
     const allBlocks = conv?.blocks || [];
     const convId = conv?.id || '';
-    const allVisible = visibleChainBlocks(allBlocks);
-    const chains = chainsOf(allVisible, allBlocks);
+    const chains = chainsOf(allBlocks);
     const convChanged = convId !== lastConvId;
     const previousChainId = selectedChainId;
     const previousLastChainId = lastChainId;
     const newLastChainId = chains[chains.length - 1]?.id || '';
 
     let chainId = '';
-    if (options.chainId && chains.some(chain => chain.id === options.chainId)) {
-      chainId = options.chainId;
+    const requested = resolveChainId(chains, options.chainId || '');
+    if (requested) {
+      chainId = requested;
     } else if (convChanged) {
-      const stored = selectedChainByConv.get(convId) || '';
-      chainId = chains.some(chain => chain.id === stored) ? stored : newLastChainId;
+      const stored = resolveChainId(chains, selectedChainByConv.get(convId) || '');
+      chainId = stored || newLastChainId;
     } else {
-      const stored = selectedChainByConv.get(convId) || selectedChainId;
-      if (chains.some(chain => chain.id === stored)) {
+      const stored = resolveChainId(chains, selectedChainByConv.get(convId) || selectedChainId);
+      if (stored) {
         chainId = stored;
-        // If the user was on the latest chain, follow a newly appended chain
-        // (new question, optimistic block, or draft) automatically.
+        // Follow a newly added root chain when the user was on the latest one.
         if (previousLastChainId && newLastChainId && newLastChainId !== previousLastChainId && stored === previousLastChainId) {
           chainId = newLastChainId;
         }
@@ -279,17 +362,21 @@
 
     const currentChain = chains.find(chain => chain.id === chainId) || null;
     const blocks = currentChain ? currentChain.blocks : [];
+    const chainChanged = convChanged || chainId !== previousChainId;
     if (convChanged) setChainDrawer(false);
-    setHeader(conv, allBlocks);
+    if (chainChanged && !options.preserveGroups) expandedGroups.clear();
+    setHeader(conv, allBlocks, chains, chainId);
     renderChainDrawer(chains, chainId);
 
     const byId = new Map(allBlocks.map(block => [block.id, block]));
     const selectedSet = new Set(selectedIds());
     const html = blocks.length
-      ? blocks.map(block => renderCard(block, allBlocks, isQuestionStart(block, byId), selectedSet)).join('')
+      ? blocks.map(block => {
+        const card = renderCard(block, allBlocks, isQuestionStart(block, byId), selectedSet);
+        return block.kind === 'group' ? `${card}${renderGroupChildren(block, allBlocks, selectedSet)}` : card;
+      }).join('')
       : `<div class="chain-empty">${conv ? '这个任务还没有 Block' : '从左栏选择一个任务'}</div>`;
 
-    const chainChanged = convChanged || chainId !== previousChainId;
     const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
     const previousScroll = scrollEl ? scrollEl.scrollTop : 0;
     const listKey = `${convId}|${chainId}|${html}`;
@@ -309,13 +396,6 @@
       scrollEl.scrollTop = previousScroll;
     }
 
-    // Keep an open parallel-thread overlay in sync with streaming updates.
-    for (const block of allVisible) {
-      if (block.kind === 'group' && YAH.groupUi?.isExpanded?.(block.id)) {
-        try { YAH.groupUi.sync(null, block, allBlocks); } catch (_) {}
-      }
-    }
-
     renderBackgroundDock((allBlocks || []).filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running'), selectedSet);
     updateFloatingToolbar();
     try { YAH.board?.render?.(); } catch (_) {}
@@ -323,12 +403,15 @@
 
   function selectChain(chainId, { keepSelection = false } = {}) {
     if (!chainId) return false;
-    const convId = YAH.state.state.conversation?.id || '';
+    const conv = YAH.state.state.conversation;
+    const convId = conv?.id || '';
     if (!convId) return false;
+    const resolved = resolveChainId(chainsOf(conv.blocks || []), chainId);
+    if (!resolved) return false;
     if (!keepSelection) YAH.state.clearSelection();
-    selectedChainByConv.set(convId, chainId);
-    selectedChainId = chainId;
-    render({ chainId });
+    selectedChainByConv.set(convId, resolved);
+    selectedChainId = resolved;
+    render({ chainId: resolved });
     return true;
   }
 
@@ -544,10 +627,16 @@
       return;
     }
     const blockId = card.dataset.blockId;
-    if (ev.target.closest('[data-group-toggle]')) {
+    const block = allBlocksOfActive().find(item => item.id === blockId);
+    if (block?.kind === 'group') {
       ev.preventDefault();
       ev.stopPropagation();
-      YAH.groupUi?.toggle?.(blockId);
+      YAH.state.setSelection([blockId], blockId);
+      for (const el of listEl.querySelectorAll('.chain-card.selected')) el.classList.remove('selected');
+      card.classList.add('selected');
+      clearAuxSelection();
+      updateFloatingToolbar();
+      toggleGroupExpanded(blockId);
       return;
     }
     if (ev.target.closest('[data-redispatch]')) {
@@ -568,11 +657,7 @@
     ev.stopPropagation();
     const block = allBlocksOfActive().find(item => item.id === card.dataset.blockId);
     if (!block) return;
-    if (block.kind === 'group') {
-      clearAuxSelection();
-      YAH.groupUi?.open?.(block.id);
-      return;
-    }
+    if (block.kind === 'group') return;
     const finished = block.kind === 'task' && block.status === 'done' && !!String(block.result || '').trim();
     if (finished) callbacks.onOpenReport?.(block.id);
     else callbacks.onOpen?.(block.id);
@@ -607,6 +692,10 @@
     ev.stopPropagation();
     setChainDrawer(!chainDrawerOpen);
   });
+  chainCurrentBtn?.addEventListener('click', ev => {
+    ev.stopPropagation();
+    setChainDrawer(!chainDrawerOpen);
+  });
   chainDrawerListEl?.addEventListener('click', ev => {
     const item = ev.target.closest('[data-chain-id]');
     if (!item) return;
@@ -616,7 +705,7 @@
   });
   document.addEventListener('click', ev => {
     if (!chainDrawerOpen) return;
-    if (ev.target.closest?.('#chain-drawer') || ev.target.closest?.('#chain-task-btn')) return;
+    if (ev.target.closest?.('#chain-drawer') || ev.target.closest?.('#chain-task-btn') || ev.target.closest?.('#chain-current')) return;
     setChainDrawer(false);
   });
   forkOriginBtn?.addEventListener('click', () => {
@@ -641,13 +730,17 @@
     if (!blockId) return false;
     const conv = YAH.state.state.conversation;
     const allBlocks = conv?.blocks || [];
-    const chains = chainsOf(visibleChainBlocks(allBlocks), allBlocks);
-    const owner = chains.find(chain => chain.blocks.some(block => block.id === blockId));
+    const block = allBlocks.find(item => item.id === blockId);
+    if (!block) return false;
+    const chains = chainsOf(allBlocks);
+    const owner = chainForBlock(chains, allBlocks, blockId);
     if (!owner) return false;
-    if (owner.id !== selectedChainId) {
+    const groupId = block.kind === 'task' && block.inputMeta?.threadGroupId ? String(block.inputMeta.threadGroupId) : '';
+    if (owner.id !== selectedChainId || (groupId && !expandedGroups.has(groupId))) {
+      if (groupId) expandedGroups.add(groupId);
       selectedChainByConv.set(conv.id, owner.id);
       selectedChainId = owner.id;
-      render({ chainId: owner.id, keepScroll: true });
+      render({ chainId: owner.id, keepScroll: true, preserveGroups: true });
     }
     const card = listEl?.querySelector(`.chain-card[data-block-id="${CSS.escape(blockId)}"]`);
     if (!card) return false;

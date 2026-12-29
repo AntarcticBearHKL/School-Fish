@@ -167,11 +167,8 @@
     const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从此 Block 分叉新任务" aria-label="从此 Block 分叉新任务">${FORK_ICON}<span>分叉</span></button>`;
     let primary = '';
     if (block?.kind === 'group') {
-      const open = !!YAH.groupUi?.isExpanded?.(block.id);
-      const label = open ? '收起' : '展开';
-      const tip = open ? '收起并行任务大框' : '展开并行任务大框';
-      const expand = `<button class="node-toolbar-btn node-toolbar-expand" type="button" data-expand-group="${esc(block.id || '')}" title="${esc(tip)}" aria-label="${esc(tip)}">${EXPAND_ICON}<span>${esc(label)}</span></button>`;
-      primary = `${fork}${expand}`;
+      const open = `<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>`;
+      primary = `${fork}${open}`;
     } else {
       const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
         ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="打开 worktree 文件夹" aria-label="打开 worktree 文件夹">${FOLDER_ICON}<span>文件夹</span></button>`
@@ -619,8 +616,8 @@
     };
   }
 
-  /* ---------------- middle chain nodes: subtitle / title / stats / progress ---------------- */
-  function chainFootHtml(block) {
+  /* ---------------- middle chain nodes: title line + stats/status line ---------------- */
+  function chainStatsHtml(block) {
     const { formatDuration, esc } = YAH.dom;
     const stats = statsOf(block);
     const durationMs = Number(block.stats?.durationMs) || 0;
@@ -629,45 +626,50 @@
     const firstToken = avgFirstTokenMs(block);
     const firstTokenText = firstToken == null ? '—' : formatDuration(firstToken);
     const speed = formatSpeed(speedOf(block));
-    return `<div class="node-foot chain-node-foot">
-      <span class="node-stat" title="耗时 ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
+    return `<span class="node-stat" title="耗时 ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
       <span class="node-stat" title="命中率 ${esc(hit)}">${STAT_ICONS.hit}<span>${esc(hit)}</span></span>
       <span class="node-stat" title="平均首字延迟 ${esc(firstTokenText)}">${STAT_ICONS.firstToken}<span>${esc(firstTokenText)}</span></span>
-      <span class="node-stat" title="平均速度 ${esc(speed)}">${STAT_ICONS.speed}<span>${esc(speed)}</span></span>
-    </div>`;
+      <span class="node-stat" title="平均速度 ${esc(speed)}">${STAT_ICONS.speed}<span>${esc(speed)}</span></span>`;
   }
 
-  function chainProgressHtml(block) {
+  function chainGroupStatsHtml(block, threads) {
+    const { formatDuration, esc } = YAH.dom;
+    const gm = block?.inputMeta?.group || {};
+    const total = threads.length || Number(gm.total) || 0;
+    let done = 0;
+    let outputTokens = 0;
+    let toolCalls = 0;
+    for (const thread of threads) {
+      if (thread.status === 'done') done += 1;
+      outputTokens += Number(thread.stats?.outputTokens) || 0;
+      toolCalls += Number(thread.stats?.toolCalls) || 0;
+    }
+    const startedAt = Number(block.startedAt) || 0;
+    const endAt = Number(block.endedAt) || Date.now();
+    const durationMs = startedAt > 0 ? Math.max(0, endAt - startedAt) : 0;
+    const duration = formatDuration(durationMs);
+    return `<span class="node-stat" title="已完成线程 ${done}/${total}"><span>完成 ${done}/${total}</span></span>
+      <span class="node-stat" title="总耗时 ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
+      <span class="node-stat" title="累计输出 token">${STAT_ICONS.speed}<span>${esc(formatTokens(outputTokens))} tok</span></span>
+      <span class="node-stat" title="工具调用 ${toolCalls} 次"><span>工具 ${toolCalls}</span></span>`;
+  }
+
+  function chainStatusHtml(block) {
     const { esc } = YAH.dom;
     const info = statusInfoOf(block);
-    const icon = STATUS_ICONS[info.status] || STATUS_ICONS.queued;
-    return `<div class="chain-progress status-${esc(info.status)}" title="${esc(info.label)}" role="img" aria-label="${esc(info.label)}">
-      <span class="chain-progress-head">${icon}<span class="chain-progress-label">${esc(info.label)}</span></span>
-      <span class="chain-progress-track"><span class="chain-progress-fill"></span></span>
-    </div>`;
+    let icon = '';
+    if (info.status === 'running' || info.status === 'waiting' || info.status === 'queued') {
+      icon = '<span class="chain-spinner" aria-hidden="true"></span>';
+    } else if (info.status === 'done') {
+      icon = CHECK_ICON;
+    } else {
+      icon = STATUS_ICONS[info.status] || STATUS_ICONS.queued;
+    }
+    return `<span class="chain-status status-${esc(info.status)}" title="${esc(info.label)}" role="img" aria-label="${esc(info.label)}">${icon}<span class="chain-status-label">${esc(info.label)}</span></span>`;
   }
 
-  function chainEyebrowHtml(block, allBlocks, options = {}) {
-    const { esc } = YAH.dom;
-    const kind = block?.kind || 'task';
-    const isOrch = kind === 'task' && String(block?.inputMeta?.agentId || '') === 'orch';
-    const roleLabel = kind === 'group' ? 'PARALLEL'
-      : kind === 'agent' ? 'AGENT'
-      : kind === 'compact' ? 'COMPACT'
-      : isOrch ? 'ORCH' : 'WORKER';
-    const qmark = options?.question && kind === 'task' ? '<span class="chain-qmark" aria-hidden="true">Q</span>' : '';
-    const tag = `<span class="node-role-tag${isOrch ? ' orch' : ''}">${roleLabel}</span>`;
-    const branchHtml = branchSpanHtml(block, allBlocks, true);
-    const right = [];
-    if (kind === 'group') {
-      const threads = (allBlocks || []).filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === block.id);
-      const total = threads.length || Number(block.inputMeta?.group?.total) || 0;
-      right.push(`<span class="group-count-badge">${total}</span>`);
-      right.push(`<button class="node-mini-btn" type="button" data-group-toggle title="展开并行任务" aria-label="展开并行任务">${EXPAND_ICON}</button>`);
-    } else if (canRedispatch(block, allBlocks)) {
-      right.push(`<button class="node-mini-btn node-redispatch-btn" type="button" data-redispatch title="再次分派并行任务" aria-label="再次分派并行任务">${REDISPATCH_ICON}</button>`);
-    }
-    return `<div class="chain-node-eyebrow">${qmark}${tag}${branchHtml}${right.length ? `<span class="chain-node-eyebrow-right">${right.join('')}</span>` : ''}</div>`;
+  function chainMetaRowHtml(block, statsHtml) {
+    return `<div class="chain-meta-row"><div class="chain-stats">${statsHtml}</div>${chainStatusHtml(block)}</div>`;
   }
 
   function chainTitleText(block, options = {}) {
@@ -689,30 +691,46 @@
   function chainTitleHtml(block, options = {}) {
     const { esc } = YAH.dom;
     const text = chainTitleText(block, options);
-    return `<div class="node-title chain-node-title" title="${esc(text)}">${esc(text)}</div>`;
-  }
-
-  function compactBodyHtml(block) {
-    const { esc } = YAH.dom;
-    const rows = Array.isArray(block.compactSkills) ? block.compactSkills : [];
-    const preview = rows.length ? cleanInline(rows[0]?.content || '') : '暂无压缩内容';
-    return `<div class="node-body"><div class="node-sub">${esc(rows.length ? `${rows.length} 条压缩 Skill · ${preview}` : '等待 compact 写入压缩 Skill')}</div></div>`;
+    const qmark = options?.question && (block?.kind || 'task') === 'task' ? '<span class="chain-qmark" aria-hidden="true">Q</span>' : '';
+    return `<div class="node-title chain-node-title" title="${esc(text)}">${qmark}<span class="chain-node-title-text">${esc(text)}</span></div>`;
   }
 
   function chainParts(block, role, allBlocks, options = {}) {
     if (block?.inputMeta?.virtual) return virtualParts(block);
     if (block?.inputMeta?.optimistic) return optimisticParts();
     const kind = block?.kind || 'task';
-    const title = `${chainEyebrowHtml(block, allBlocks, options)}${chainTitleHtml(block, options)}`;
-    const progress = chainProgressHtml(block);
+    const title = chainTitleHtml(block, options);
     if (kind === 'group') {
-      return { status: '', toolbar: '', title, body: groupBodyHtml(block, allBlocks, false), merge: '', foot: progress };
+      const threads = (allBlocks || [])
+        .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === block.id)
+        .sort((a, b) => (Number(a.inputMeta?.threadIndex) || 0) - (Number(b.inputMeta?.threadIndex) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
+      const total = threads.length || Number(block.inputMeta?.group?.total) || 0;
+      const cols = Math.max(1, Math.ceil(Math.sqrt(Math.max(1, total))));
+      const cells = [];
+      for (let i = 0; i < total; i += 1) {
+        const thread = threads[i];
+        const done = thread ? thread.status === 'done' : block.status === 'done';
+        cells.push(`<span class="group-heat-cell ${done ? 'done' : 'open'}"></span>`);
+      }
+      if (!cells.length) cells.push(`<span class="group-heat-cell ${block.status === 'done' ? 'done' : 'open'}"></span>`);
+      const heatmap = `<div class="group-heatmap" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${cells.join('')}</div>`;
+      return {
+        status: '',
+        toolbar: '',
+        title,
+        body: heatmap,
+        merge: '',
+        foot: chainMetaRowHtml(block, chainGroupStatsHtml(block, threads)),
+      };
     }
-    if (kind === 'compact') {
-      return { status: '', toolbar: '', title, body: compactBodyHtml(block), merge: '', foot: `${chainFootHtml(block)}${progress}` };
-    }
-    const merge = kind === 'task' ? mergeLedgerHtml(block, allBlocks) : '';
-    return { status: '', toolbar: '', title, body: '', merge, foot: `${chainFootHtml(block)}${progress}` };
+    return {
+      status: '',
+      toolbar: '',
+      title,
+      body: '',
+      merge: '',
+      foot: chainMetaRowHtml(block, chainStatsHtml(block)),
+    };
   }
 
   function virtualParts(block) {
