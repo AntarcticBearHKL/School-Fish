@@ -14,11 +14,12 @@
   const itemsEl = document.getElementById('board-items');
   const drawLayer = document.getElementById('board-draw-layer');
   const emptyEl = document.getElementById('board-empty');
+  const marqueeEl = document.getElementById('board-marquee');
   const zoomBtn = document.getElementById('board-zoom');
   const toastEl = document.getElementById('board-toast');
   const toolBtns = document.querySelectorAll('.board-tool');
 
-  const MIN_SCALE = 0.35;
+  const MIN_SCALE = 0.12;
   const MAX_SCALE = 2.5;
   const VIEW_KEY_PREFIX = 'yah.boardView.';
 
@@ -30,10 +31,12 @@
   let activeTool = 'select';
   let dragState = null;
   let panState = null;
+  let marquee = null;
   let drawing = null;
-  let selectedItemId = '';
+  let selectedItemIds = new Set();
   let view = { x: 0, y: 0, scale: 1 };
   let viewProjectId = '';
+  let viewFromStorage = false;
   let refreshTimer = 0;
   let toastTimer = 0;
   let pendingRerender = false;
@@ -122,15 +125,14 @@
     const ty = Math.round(view.y);
     if (worldEl) worldEl.style.transform = `translate(${tx}px, ${ty}px)`;
     if (zoomLayerEl) zoomLayerEl.style.zoom = String(view.scale);
-    if (surface) {
-      const grid = Math.max(12, 22 * view.scale);
-      surface.style.backgroundPosition = `${tx}px ${ty}px`;
-      surface.style.backgroundSize = `${grid}px ${grid}px`;
-    }
+    // Restore the old canvas backdrop behavior: the dot grid keeps its fixed
+    // 22px spacing and only moves with pan, never scaling with zoom.
+    if (surface) surface.style.backgroundPosition = `${tx}px ${ty}px`;
     if (zoomBtn) zoomBtn.textContent = `${Math.round(view.scale * 100)}%`;
   }
   function loadView(pid) {
     viewProjectId = pid || '';
+    viewFromStorage = false;
     let next = { x: 0, y: 0, scale: 1 };
     if (pid) {
       try {
@@ -142,6 +144,7 @@
           const scale = Number(parsed?.scale);
           if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(scale)) {
             next = { x, y, scale: Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale)) };
+            viewFromStorage = true;
           }
         }
       } catch (_) {}
@@ -158,16 +161,82 @@
     applyView();
     persistView();
   }
-  function setSelected(itemId) {
-    const next = itemId || '';
-    if (next === selectedItemId) return;
-    selectedItemId = next;
+  function fitView() {
+    if (!surface) return;
+    const W = surface.clientWidth;
+    const H = surface.clientHeight;
+    if (!W || !H) return;
+    const rect = surface.getBoundingClientRect();
+    const boxes = [];
+    for (const el of itemsEl?.querySelectorAll('[data-item-id]') || []) {
+      const r = el.getBoundingClientRect();
+      const x = (r.left - rect.left - view.x) / view.scale;
+      const y = (r.top - rect.top - view.y) / view.scale;
+      const w = r.width / view.scale;
+      const h = r.height / view.scale;
+      if (w > 0 && h > 0) boxes.push({ x, y, w, h });
+    }
+    for (const item of items) {
+      if (item.kind !== 'stroke') continue;
+      const points = Array.isArray(item.data?.points) ? item.data.points : [];
+      if (!points.length) continue;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const point of points) {
+        const x = Number(point?.[0]) || 0;
+        const y = Number(point?.[1]) || 0;
+        minX = Math.min(minX, x); minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+      }
+      boxes.push({ x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) });
+    }
+    if (!boxes.length) { resetView(); return; }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const box of boxes) {
+      minX = Math.min(minX, box.x); minY = Math.min(minY, box.y);
+      maxX = Math.max(maxX, box.x + box.w); maxY = Math.max(maxY, box.y + box.h);
+    }
+    const bw = Math.max(1, maxX - minX);
+    const bh = Math.max(1, maxY - minY);
+    const pad = 40;
+    const availW = Math.max(80, W - pad * 2);
+    const availH = Math.max(80, H - pad * 2);
+    const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(1.15, availW / bw, availH / bh)));
+    view = {
+      x: Math.round(pad + (availW - bw * scale) / 2 - minX * scale),
+      y: Math.round(pad + (availH - bh * scale) / 2 - minY * scale),
+      scale,
+    };
+    applyView();
+    persistView();
+  }
+  function clearSelection() {
+    if (!selectedItemIds.size) return;
+    selectedItemIds.clear();
+    applySelection();
+  }
+  function selectItem(itemId, { additive = false } = {}) {
+    if (!itemId) {
+      if (!additive) clearSelection();
+      return;
+    }
+    if (additive) {
+      if (selectedItemIds.has(itemId)) selectedItemIds.delete(itemId);
+      else selectedItemIds.add(itemId);
+    } else if (!selectedItemIds.has(itemId)) {
+      selectedItemIds.clear();
+      selectedItemIds.add(itemId);
+    }
+    applySelection();
+  }
+  function setSelection(ids, { additive = false } = {}) {
+    if (!additive) selectedItemIds = new Set();
+    for (const id of ids || []) if (id) selectedItemIds.add(id);
     applySelection();
   }
   function applySelection() {
     if (!itemsEl) return;
     for (const el of itemsEl.querySelectorAll('[data-item-id]')) {
-      el.classList.toggle('selected', el.dataset.itemId === selectedItemId);
+      el.classList.toggle('selected', selectedItemIds.has(el.dataset.itemId));
     }
   }
   function screenPoint(ev) {
@@ -180,6 +249,10 @@
   }
   zoomBtn?.addEventListener('click', ev => {
     ev.stopPropagation();
+    fitView();
+  });
+  zoomBtn?.addEventListener('dblclick', ev => {
+    ev.stopPropagation();
     resetView();
   });
 
@@ -190,7 +263,7 @@
     const y = Number.isFinite(Number(data.y)) ? Number(data.y) : 42;
     const width = Number(data.width) || 268;
     const running = snap.status === 'running' || snap.status === 'waiting' || snap.status === 'queued';
-    const selected = selectedItemId === item.id ? ' selected' : '';
+    const selected = selectedItemIds.has(item.id) ? ' selected' : '';
     return `<div class="board-card report${selected}" data-item-id="${esc(item.id)}" data-kind="report" data-conversation-id="${esc(snap.conversationId || item.conversationId || '')}" data-block-id="${esc(snap.blockId || item.blockId || '')}" style="left:${x}px;top:${y}px;width:${width}px">
       <div class="board-card-head">
         <span class="board-card-kind">报告</span>
@@ -212,7 +285,7 @@
     const sent = data.sent === true;
     const text = String(data.text || '');
     const hasText = !!text.trim();
-    const selected = selectedItemId === item.id ? ' selected' : '';
+    const selected = selectedItemIds.has(item.id) ? ' selected' : '';
     return `<div class="board-note${sent ? ' sent' : ''}${selected}" data-item-id="${esc(item.id)}" data-kind="note" data-conversation-id="${esc(item.conversationId || '')}" style="left:${x}px;top:${y}px;width:${width}px">
       <div class="board-note-head"><i></i><span>你的批注</span><button class="board-card-delete" type="button" data-board-delete title="删除批注" aria-label="删除批注">×</button></div>
       <div class="board-note-text${hasText ? '' : ' empty'}" contenteditable="${sent ? 'false' : 'true'}" spellcheck="false" data-placeholder="写下你的想法…" data-note-id="${esc(item.id)}">${esc(text)}</div>
@@ -225,16 +298,18 @@
 
   function renderItems() {
     if (!itemsEl) return;
-    if (isEditingNote() || dragState?.moved) {
+    if (isEditingNote() || dragState || marquee) {
       pendingRerender = true;
       renderStrokes();
       return;
     }
     pendingRerender = false;
-    if (selectedItemId && !items.some(item => item.id === selectedItemId)) selectedItemId = '';
+    for (const id of [...selectedItemIds]) {
+      if (!items.some(item => item.id === id)) selectedItemIds.delete(id);
+    }
     const visible = items.filter(item => item.kind === 'report' || item.kind === 'note');
     const html = visible.map(item => item.kind === 'report' ? renderReportCard(item) : renderNote(item)).join('');
-    const sig = JSON.stringify(visible.map(item => [item.id, item.updatedAt, item.data, item.id === selectedItemId ? 1 : 0]));
+    const sig = JSON.stringify(visible.map(item => [item.id, item.updatedAt, item.data, selectedItemIds.has(item.id) ? 1 : 0]));
     if (sig !== listSig) {
       listSig = sig;
       itemsEl.innerHTML = html;
@@ -251,7 +326,7 @@
       loaded = false;
       items = [];
       listSig = '';
-      selectedItemId = '';
+      selectedItemIds.clear();
       if (viewProjectId) loadView('');
       if (itemsEl) itemsEl.innerHTML = '';
       renderStrokes();
@@ -265,11 +340,13 @@
       loaded = false;
       items = [];
       listSig = '';
-      selectedItemId = '';
+      selectedItemIds.clear();
       dragState = null;
       panState = null;
+      marquee = null;
       drawing = null;
-      surface?.classList.remove('panning');
+      surface?.classList.remove('panning', 'selecting');
+      if (marqueeEl) marqueeEl.classList.remove('active');
       loadView(pid);
       if (itemsEl) itemsEl.innerHTML = '';
       renderStrokes();
@@ -283,6 +360,10 @@
       items = Array.isArray(res?.items) ? res.items : [];
       listSig = '';
       renderItems();
+      if (!viewFromStorage) {
+        if (items.length) fitView();
+        viewFromStorage = true;
+      }
     } catch (error) {
       if (pid === currentProjectId()) toast(error.message || '画布加载失败');
     }
@@ -299,7 +380,7 @@
   function scheduleRefresh() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
-      if (dragState || drawing || isEditingNote()) { pendingRerender = true; return; }
+      if (dragState || drawing || marquee || isEditingNote()) { pendingRerender = true; return; }
       load(true);
     }, 160);
   }
@@ -383,7 +464,7 @@
       path.setAttribute('stroke-linejoin', 'round');
       drawLayer.appendChild(path);
       drawing = { path, points: [[Math.round(p.x), Math.round(p.y)]] };
-      setSelected('');
+      clearSelection();
       try { surface.setPointerCapture(ev.pointerId); } catch (_) {}
       ev.preventDefault();
       return;
@@ -396,24 +477,44 @@
     }
     if (activeTool !== 'select') return;
     const el = ev.target.closest('.board-card, .board-note');
+    const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
     if (!el) {
-      setSelected('');
+      const rect = surface.getBoundingClientRect();
+      marquee = {
+        pointerId: ev.pointerId,
+        rect,
+        sx: ev.clientX - rect.left,
+        sy: ev.clientY - rect.top,
+        x1: 0, y1: 0, x2: 0, y2: 0,
+        additive,
+        moved: false,
+      };
+      try { surface.setPointerCapture(ev.pointerId); } catch (_) {}
       return;
     }
     const itemId = el.dataset.itemId || '';
-    setSelected(itemId);
+    if (additive) {
+      selectItem(itemId, { additive: true });
+      return;
+    }
+    selectItem(itemId);
     if (el.classList.contains('board-note') && ev.target.closest('.board-note-text') && !el.classList.contains('sent')) return;
-    const item = items.find(it => it.id === itemId);
-    const startX = Number.isFinite(Number(item?.data?.x)) ? Number(item.data.x) : (parseFloat(el.style.left) || 0);
-    const startY = Number.isFinite(Number(item?.data?.y)) ? Number(item.data.y) : (parseFloat(el.style.top) || 0);
+    const targets = [];
+    for (const targetEl of itemsEl.querySelectorAll('[data-item-id]')) {
+      const id = targetEl.dataset.itemId || '';
+      if (!selectedItemIds.has(id)) continue;
+      const item = items.find(it => it.id === id);
+      const startX = Number.isFinite(Number(item?.data?.x)) ? Number(item.data.x) : (parseFloat(targetEl.style.left) || 0);
+      const startY = Number.isFinite(Number(item?.data?.y)) ? Number(item.data.y) : (parseFloat(targetEl.style.top) || 0);
+      targets.push({ el: targetEl, itemId: id, startX, startY });
+    }
+    if (!targets.length) return;
     dragState = {
-      el,
       itemId,
       sx: ev.clientX,
       sy: ev.clientY,
-      startX,
-      startY,
       moved: false,
+      targets,
     };
   });
   /* block-task chip and delete/send actions */
@@ -461,6 +562,28 @@
       applyView();
       return;
     }
+    if (marquee) {
+      if (ev.pointerId !== marquee.pointerId) return;
+      const px = ev.clientX - marquee.rect.left;
+      const py = ev.clientY - marquee.rect.top;
+      if (!marquee.moved && Math.hypot(px - marquee.sx, py - marquee.sy) > 3) {
+        marquee.moved = true;
+        surface.classList.add('selecting');
+      }
+      if (!marquee.moved) return;
+      marquee.x1 = Math.min(marquee.sx, px);
+      marquee.y1 = Math.min(marquee.sy, py);
+      marquee.x2 = Math.max(marquee.sx, px);
+      marquee.y2 = Math.max(marquee.sy, py);
+      if (marqueeEl) {
+        marqueeEl.style.left = `${marquee.x1}px`;
+        marqueeEl.style.top = `${marquee.y1}px`;
+        marqueeEl.style.width = `${marquee.x2 - marquee.x1}px`;
+        marqueeEl.style.height = `${marquee.y2 - marquee.y1}px`;
+        marqueeEl.classList.add('active');
+      }
+      return;
+    }
     if (drawing) {
       const p = worldPoint(ev);
       const last = drawing.points[drawing.points.length - 1];
@@ -474,13 +597,15 @@
     if (!dragState.moved && Math.hypot(ev.clientX - dragState.sx, ev.clientY - dragState.sy) < 4) return;
     if (!dragState.moved) {
       dragState.moved = true;
-      dragState.el.classList.add('dragging');
+      for (const target of dragState.targets) target.el.classList.add('dragging');
       if (isEditingNote()) document.activeElement?.blur?.();
     }
     const dx = (ev.clientX - dragState.sx) / view.scale;
     const dy = (ev.clientY - dragState.sy) / view.scale;
-    dragState.el.style.left = `${Math.round(dragState.startX + dx)}px`;
-    dragState.el.style.top = `${Math.round(dragState.startY + dy)}px`;
+    for (const target of dragState.targets) {
+      target.el.style.left = `${Math.round(target.startX + dx)}px`;
+      target.el.style.top = `${Math.round(target.startY + dy)}px`;
+    }
   });
   document.addEventListener('pointerup', async ev => {
     if (panState) {
@@ -489,6 +614,35 @@
       surface.classList.remove('panning');
       try { surface.releasePointerCapture(ev.pointerId); } catch (_) {}
       if (state.moved) persistView();
+      return;
+    }
+    if (marquee) {
+      const m = marquee;
+      marquee = null;
+      surface.classList.remove('selecting');
+      if (marqueeEl) marqueeEl.classList.remove('active');
+      try { surface.releasePointerCapture(ev.pointerId); } catch (_) {}
+      if (!m.moved) {
+        if (!m.additive) clearSelection();
+        if (pendingRerender) renderItems();
+        return;
+      }
+      const rect = surface.getBoundingClientRect();
+      const wx1 = (Math.min(m.x1, m.x2) - view.x) / view.scale;
+      const wx2 = (Math.max(m.x1, m.x2) - view.x) / view.scale;
+      const wy1 = (Math.min(m.y1, m.y2) - view.y) / view.scale;
+      const wy2 = (Math.max(m.y1, m.y2) - view.y) / view.scale;
+      const ids = [];
+      for (const el of itemsEl.querySelectorAll('[data-item-id]')) {
+        const r = el.getBoundingClientRect();
+        const bx1 = (r.left - rect.left - view.x) / view.scale;
+        const by1 = (r.top - rect.top - view.y) / view.scale;
+        const bx2 = bx1 + r.width / view.scale;
+        const by2 = by1 + r.height / view.scale;
+        if (bx1 < wx2 && bx2 > wx1 && by1 < wy2 && by2 > wy1) ids.push(el.dataset.itemId || '');
+      }
+      setSelection(ids, { additive: m.additive });
+      if (pendingRerender) renderItems();
       return;
     }
     if (drawing) {
@@ -511,18 +665,23 @@
     if (!dragState) return;
     const state = dragState;
     dragState = null;
-    state.el.classList.remove('dragging');
+    for (const target of state.targets) target.el.classList.remove('dragging');
     if (!state.moved) {
+      selectItem(state.itemId);
       if (pendingRerender) renderItems();
       return;
     }
-    const item = items.find(it => it.id === state.itemId);
-    if (!item) return;
-    const x = parseFloat(state.el.style.left) || 0;
-    const y = parseFloat(state.el.style.top) || 0;
-    item.data = { ...(item.data || {}), x: Math.round(x), y: Math.round(y) };
+    const updates = [];
+    for (const target of state.targets) {
+      const item = items.find(it => it.id === target.itemId);
+      if (!item) continue;
+      const x = Math.round(parseFloat(target.el.style.left) || 0);
+      const y = Math.round(parseFloat(target.el.style.top) || 0);
+      item.data = { ...(item.data || {}), x, y };
+      updates.push({ id: item.id, x, y });
+    }
     listSig = '';
-    try { await api.updateBoardItem(item.id, { data: { x: item.data.x, y: item.data.y } }); } catch (_) {}
+    try { await Promise.all(updates.map(update => api.updateBoardItem(update.id, { data: { x: update.x, y: update.y } }))); } catch (_) {}
     renderItems();
   });
   window.addEventListener('pointercancel', () => {
@@ -531,10 +690,24 @@
       surface.classList.remove('panning');
       persistView();
     }
+    if (marquee) {
+      marquee = null;
+      surface.classList.remove('selecting');
+      if (marqueeEl) marqueeEl.classList.remove('active');
+    }
     if (dragState) {
-      dragState.el.classList.remove('dragging');
+      for (const target of dragState.targets) target.el.classList.remove('dragging');
       dragState = null;
     }
+  });
+  window.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape' || isEditingNote()) return;
+    if (marquee) {
+      marquee = null;
+      surface.classList.remove('selecting');
+      if (marqueeEl) marqueeEl.classList.remove('active');
+    }
+    if (selectedItemIds.size) clearSelection();
   });
 
   async function removeItem(itemId) {
@@ -543,7 +716,7 @@
     try {
       await api.deleteBoardItem(itemId);
       items = items.filter(it => it.id !== itemId);
-      if (selectedItemId === itemId) selectedItemId = '';
+      selectedItemIds.delete(itemId);
       listSig = '';
       renderItems();
       toast(item.kind === 'note' ? '批注已删除' : '已从画布移除卡片（Block 保留）', 'info');
@@ -563,7 +736,7 @@
       const res = await api.createBoardItem(pid, { kind: 'note', conversationId: convId, data: { x, y, width: 236, text: '' } });
       if (!res?.item) return;
       items.push(res.item);
-      selectedItemId = res.item.id;
+      selectedItemIds = new Set([res.item.id]);
       listSig = '';
       renderItems();
       const textEl = itemsEl.querySelector(`.board-note-text[data-note-id="${CSS.escape(res.item.id)}"]`);
@@ -682,7 +855,7 @@
       });
       if (res?.item) {
         items.push(res.item);
-        selectedItemId = res.item.id;
+        selectedItemIds = new Set([res.item.id]);
         listSig = '';
         renderItems();
         toast('已生成报告卡', 'success');
@@ -692,5 +865,5 @@
     }
   });
 
-  YAH.board = { configure, render, refresh, onBoardEvent, onBlockUpdate, toast, setTool };
+  YAH.board = { configure, render, refresh, onBoardEvent, onBlockUpdate, toast, setTool, fitView, resetView };
 })();
