@@ -704,26 +704,29 @@
     if (block?.inputMeta?.virtual) return virtualParts(block);
     if (block?.inputMeta?.optimistic) return optimisticParts();
     const kind = block?.kind || 'task';
-    const title = chainTitleHtml(block, options);
     if (kind === 'group') {
       const threads = (allBlocks || [])
         .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === block.id)
         .sort((a, b) => (Number(a.inputMeta?.threadIndex) || 0) - (Number(b.inputMeta?.threadIndex) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
       const total = threads.length || Number(block.inputMeta?.group?.total) || 0;
-      const cols = Math.max(1, Math.ceil(Math.sqrt(Math.max(1, total))));
-      const cells = [];
+      let doneCount = 0;
+      const pills = [];
       for (let i = 0; i < total; i += 1) {
         const thread = threads[i];
         const done = thread ? thread.status === 'done' : block.status === 'done';
-        cells.push(`<span class="group-heat-cell ${done ? 'done' : 'open'}"></span>`);
+        const running = !done && !!thread && (thread.status === 'running' || thread.status === 'waiting');
+        if (done) doneCount += 1;
+        pills.push(`<i class="thread-pill ${done ? 'done' : 'open'}${running ? ' running' : ''}"></i>`);
       }
-      if (!cells.length) cells.push(`<span class="group-heat-cell ${block.status === 'done' ? 'done' : 'open'}"></span>`);
-      const heatmap = `<div class="group-heatmap" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${cells.join('')}</div>`;
+      const pillHtml = pills.length
+        ? `<span class="group-thread-pills" title="${doneCount}/${total} 线程完成">${pills.join('')}</span>`
+        : '';
+      const title = `<div class="node-title chain-node-title"><span class="chain-node-title-text">并行任务</span>${pillHtml}</div>`;
       return {
         status: '',
         toolbar: '',
         title,
-        body: heatmap,
+        body: '',
         merge: '',
         foot: chainMetaRowHtml(block, chainGroupStatsHtml(block, threads)),
       };
@@ -731,7 +734,7 @@
     return {
       status: '',
       toolbar: '',
-      title,
+      title: chainTitleHtml(block, options),
       body: '',
       merge: '',
       foot: chainMetaRowHtml(block, chainStatsHtml(block)),

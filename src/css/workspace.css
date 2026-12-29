@@ -94,10 +94,7 @@ body.chain-resizing, body.chain-resizing * { cursor: col-resize !important; user
 @keyframes chainFlash { 0%, 100% { background: transparent; } 22% { background: #fdf5ef; } }
 .chain-card:last-child { border-bottom: 0; }
 .chain-card.dragging { opacity: 0.42; }
-.chain-card.role-group { margin: 4px 0; cursor: pointer; background: transparent; border-bottom: 0; }
-.chain-card.role-group:hover { background: transparent; }
-.chain-card.role-group.selected { background: transparent; }
-.chain-card.role-group.selected:hover { background: transparent; }
+.chain-card.role-group { cursor: pointer; }
 .chain-card.optimistic, .chain-card.virtual { cursor: default; }
 .chain-card.optimistic { border-color: #e8eaee; box-shadow: none; }
 .chain-card.virtual { border-bottom: 1px dashed #e3c7b1; background: #fffaf6; box-shadow: none; }
@@ -184,17 +181,13 @@ body.chain-resizing, body.chain-resizing * { cursor: col-resize !important; user
 .chain-card .chain-status.status-cancelled { color: #9aa3af; }
 .chain-card .chain-status.status-terminated { color: #667085; }
 
-/* parallel group node: soft macaron heatmap background, click to expand inline */
-.chain-card .group-heatmap { position: absolute; inset: 0; z-index: 0; display: grid; gap: 2px; background: #fbfbfa; pointer-events: none; }
-.chain-card .group-heat-cell { display: block; min-width: 0; min-height: 0; }
-.chain-card .group-heat-cell.done { background: #d2ead8; }
-.chain-card .group-heat-cell.open { background: #ffe4cc; }
-.chain-card.role-group .chain-node-title { color: #3f4a57; }
-.chain-card.role-group .chain-meta-row { color: #7f8b97; }
-.chain-card.role-group .node-stat { color: #7f8b97; }
-.chain-card.role-group:hover .group-heatmap { filter: brightness(0.975); }
-.chain-card.role-group.selected .group-heatmap { filter: brightness(0.95) saturate(1.15); }
-.chain-card > *:not(.group-heatmap) { position: relative; z-index: 1; }
+/* parallel group node: flat row with tiny per-thread pills; click to expand inline */
+.chain-card .group-thread-pills { display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: 2px; }
+.chain-card .thread-pill { display: block; width: 12px; height: 6px; border-radius: 999px; flex: none; }
+.chain-card .thread-pill.done { background: #b7ddc1; }
+.chain-card .thread-pill.open { background: #ffd1a8; }
+.chain-card .thread-pill.open.running { background: linear-gradient(90deg, #ffd1a8 50%, #f4b982 50%); background-size: 200% 100%; animation: threadPillMove 1.2s linear infinite; }
+@keyframes threadPillMove { to { background-position: -200% 0; } }
 .chain-children { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 200ms cubic-bezier(0.22, 0.9, 0.32, 1); }
 .chain-children.open { grid-template-rows: 1fr; }
 .chain-children-inner { overflow: hidden; min-height: 0; }
