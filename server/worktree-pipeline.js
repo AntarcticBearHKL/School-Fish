@@ -712,6 +712,49 @@ function conflictFilesFor(mergeBlock, options = {}) {
   return gitOps.unmergedFiles(cwd);
 }
 
+function conflictPromptText(files) {
+  return [
+    '【解决合并冲突】',
+    `当前 worktree 正在执行 git merge，存在以下冲突，需要你解决：${files.length ? files.map(file => `\n- ${file}`).join('') : '\n- （请用 git status 查看）'}`,
+    '要求：',
+    '1. 只解决冲突、保持双方意图完整，不要做无关改动；',
+    '2. 只能修改当前 worktree 里的文件，不要切换/创建分支，不要执行 git commit / git merge / git merge --abort / git rebase / git reset --hard；',
+    '3. 解决完成后直接给出简短总结，系统会检查冲突文件并自动提交合并。',
+  ].join('\n');
+}
+
+function createConflictResolverBlock({ conversationId, inputMeta, mergeBlock }) {
+  const config = agents.resolveAgent('worker');
+  const { files = [], ...meta } = inputMeta || {};
+  const created = store.createBlock({
+    conversationId,
+    parentBlockId: null,
+    kind: 'task',
+    input: conflictPromptText(files),
+    skills: config.skills,
+    tools: ['shell', 'read', 'edit', 'write', 'delete_paths'],
+    sender: { kind: 'system', name: 'Merge Agent' },
+    inputMeta: {
+      title: '解决合并冲突',
+      agentId: 'worker',
+      agentName: 'Worker',
+      ...meta,
+      system: true,
+    },
+  });
+  if (mergeBlock) {
+    mergeBlocks.updateMergeBlock(mergeBlock.id, {
+      meta: { resolverBlockId: created.id },
+      log: [{ text: '已让 Agent 解决冲突（系统子任务）', tone: 'info' }],
+    });
+  }
+  emitBlockSafe(created);
+  setImmediate(() => {
+    try { require('./engine/lifecycle').startBlockNow(created.id); } catch (error) { console.error('resolver start failed:', error); }
+  });
+  return created;
+}
+
 function spawnConflictResolver(mergeBlock, options = {}) {
   const task = store.getBlock(mergeBlock.inputMeta?.ownerBlockId);
   if (!task) throw Object.assign(new Error('owner task not found'), { status: 404 });
@@ -725,44 +768,66 @@ function spawnConflictResolver(mergeBlock, options = {}) {
       return { block: existing, mergeBlock, reused: true };
     }
   }
-  const config = agents.resolveAgent('worker');
-  const promptText = [
-    '【解决合并冲突】',
-    `当前 worktree 正在执行 git merge，存在以下冲突，需要你解决：${files.length ? files.map(file => `\n- ${file}`).join('') : '\n- （请用 git status 查看）'}`,
-    '要求：',
-    '1. 只解决冲突、保持双方意图完整，不要做无关改动；',
-    '2. 只能修改当前 worktree 里的文件，不要切换/创建分支，不要执行 git commit / git merge / git merge --abort / git rebase / git reset --hard；',
-    '3. 解决完成后直接给出简短总结，系统会检查冲突文件并自动提交合并。',
-  ].join('\n');
-  const created = store.createBlock({
+  const created = createConflictResolverBlock({
     conversationId: task.conversationId,
-    parentBlockId: null,
-    kind: 'task',
-    input: promptText,
-    skills: config.skills,
-    tools: ['shell'],
-    sender: { kind: 'system', name: 'Merge Agent' },
+    mergeBlock,
     inputMeta: {
-      title: '解决合并冲突',
-      agentId: 'worker',
-      agentName: 'Worker',
       worktreeId: ctx.worktreeId,
       worktreeBranch: ctx.branch,
       worktreeAction: 'resolve-conflict',
       ownerMergeBlockId: mergeBlock.id,
       ownerTaskId: task.id,
-      system: true,
+      files,
     },
   });
-  mergeBlocks.updateMergeBlock(mergeBlock.id, {
-    meta: { resolverBlockId: created.id },
-    log: [{ text: '已让 Agent 解决冲突（系统子任务）', tone: 'info' }],
-  });
-  emitBlockSafe(created);
-  setImmediate(() => {
-    try { require('./engine/lifecycle').startBlockNow(created.id); } catch (error) { console.error('resolver start failed:', error); }
-  });
   return { block: created, mergeBlock: store.getBlock(mergeBlock.id), reused: false };
+}
+
+// Generic conflict resolver for MergeManager jobs without a merge lip
+// (merge-work integration conflicts, or a merge-back lip fallback).
+function spawnConflictResolverForJob(job, options = {}) {
+  const current = mergeManager.getJob(job?.id) || job;
+  if (!current?.id) throw Object.assign(new Error('merge job not found'), { status: 404 });
+  const project = store.getProject(current.projectId);
+  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+  const projects = store.listProjects();
+  const isMergeWork = current.action === 'merge-work';
+  const targetId = String(isMergeWork
+    ? (current.options?.targetWorktreeId || current.worktreeId || '')
+    : (current.worktreeId || '')).trim();
+  const targetBranch = String(isMergeWork
+    ? (current.options?.targetBranch || '')
+    : (current.branch || '')).trim() || (targetId ? worktrees.branchNameFor(targetId) : '');
+  const targetPath = targetId ? worktrees.worktreePath(project, projects, targetId) : '';
+  if (!targetId || !targetPath || !fs.existsSync(targetPath)) {
+    throw Object.assign(new Error('worktree not found'), { status: 404 });
+  }
+  let conversationId = String(current.conversationId || current.options?.conversationId || '').trim();
+  if (!conversationId && current.blockId) conversationId = store.getBlock(current.blockId)?.conversationId || '';
+  if (!conversationId && current.mergeBlockId) conversationId = store.getBlock(current.mergeBlockId)?.conversationId || '';
+  if (!conversationId) throw Object.assign(new Error('无法确定冲突解决任务所属对话'), { status: 400 });
+  const blocks = store.listBlocks(conversationId, { includeCompacted: true });
+  const existing = blocks.find(block => block && block.kind === 'task'
+    && block.inputMeta?.worktreeAction === 'resolve-conflict'
+    && String(block.inputMeta?.mergeJobId || '') === String(current.id)
+    && ['queued', 'running', 'waiting'].includes(block.status));
+  if (existing) return { block: existing, job: current, reused: true };
+  const files = gitOps.unmergedFiles(targetPath);
+  const mergeBlock = current.mergeBlockId ? store.getBlock(current.mergeBlockId) : null;
+  const created = createConflictResolverBlock({
+    conversationId,
+    mergeBlock: mergeBlock && mergeBlock.kind === 'merge' ? mergeBlock : null,
+    inputMeta: {
+      worktreeId: targetId,
+      worktreeBranch: targetBranch,
+      worktreeAction: 'resolve-conflict',
+      mergeJobId: current.id,
+      ...(current.mergeBlockId ? { ownerMergeBlockId: current.mergeBlockId } : {}),
+      ...(current.blockId ? { ownerTaskId: current.blockId } : {}),
+      files,
+    },
+  });
+  return { block: created, job: mergeManager.getJob(current.id) || current, reused: false };
 }
 
 function emitBlockSafe(block) {
@@ -778,24 +843,45 @@ function onResolverFinished(block) {
   if (!block || block.kind !== 'task' || block.inputMeta?.worktreeAction !== 'resolve-conflict') return false;
   if (!['done', 'error', 'cancelled'].includes(block.status)) return false;
   const mergeBlockId = block.inputMeta?.ownerMergeBlockId;
+  const mergeJobId = block.inputMeta?.mergeJobId;
   const mergeBlock = mergeBlockId ? store.getBlock(mergeBlockId) : null;
-  if (!mergeBlock || mergeBlock.kind !== 'merge') return false;
+  const validMergeBlock = mergeBlock && mergeBlock.kind === 'merge' ? mergeBlock : null;
+  if (!validMergeBlock && !mergeJobId) return false;
   if (block.status !== 'done') {
-    mergeBlocks.updateMergeBlock(mergeBlock.id, {
-      log: [{ text: `解冲突任务未完成（${block.status === 'cancelled' ? '已取消' : '失败'}）：${block.error || ''}`.trim(), tone: 'error' }],
-      meta: { resolverBlockId: '' },
-    });
+    const text = `解冲突任务未完成（${block.status === 'cancelled' ? '已取消' : '失败'}）：${block.error || ''}`.trim();
+    if (validMergeBlock) {
+      mergeBlocks.updateMergeBlock(validMergeBlock.id, {
+        log: [{ text, tone: 'error' }],
+        meta: { resolverBlockId: '' },
+      });
+    }
+    if (mergeJobId) mergeManager.noteJob?.(mergeJobId, text, 'error');
     return true;
   }
   try {
-    const cwd = conflictWorktreePath(mergeBlock);
-    const resolved = cwd ? gitOps.checkResolvedConflicts(cwd) : { ok: false, unmerged: [] };
-    if (!resolved.ok) throw Object.assign(new Error(`仍有未解决的冲突文件：${resolved.unmerged.join(', ')}`), { status: 409 });
-    resolveMergeConflict(mergeBlock.id, { message: `YAH: 解决合并冲突 (${block.id})` });
+    if (validMergeBlock) {
+      const cwd = conflictWorktreePath(validMergeBlock);
+      const resolved = cwd ? gitOps.checkResolvedConflicts(cwd) : { ok: false, unmerged: [] };
+      if (!resolved.ok) throw Object.assign(new Error(`仍有未解决的冲突文件：${resolved.unmerged.join(', ')}`), { status: 409 });
+      resolveMergeConflict(validMergeBlock.id, { message: `YAH: 解决合并冲突 (${block.id})` });
+    } else if (mergeJobId) {
+      const job = mergeManager.getJob(mergeJobId);
+      if (!job) throw Object.assign(new Error('合并任务不存在'), { status: 404 });
+      const project = store.getProject(job.projectId);
+      const targetId = job.action === 'merge-work'
+        ? String(job.options?.targetWorktreeId || job.worktreeId || '')
+        : String(job.worktreeId || '');
+      const cwd = project && targetId
+        ? worktrees.worktreePath(project, store.listProjects(), targetId)
+        : '';
+      const resolved = cwd && fs.existsSync(cwd) ? gitOps.checkResolvedConflicts(cwd) : { ok: false, unmerged: [] };
+      if (!resolved.ok) throw Object.assign(new Error(`仍有未解决的冲突文件：${resolved.unmerged.join(', ')}`), { status: 409 });
+      mergeManager.resolveConflict(job.id, { message: `YAH: 解决合并冲突 (${block.id})` });
+    }
   } catch (error) {
-    mergeBlocks.updateMergeBlock(mergeBlock.id, {
-      log: [{ text: `解冲突后校验失败：${error?.message || error}`, tone: 'error' }],
-    });
+    const text = `解冲突后校验失败：${error?.message || error}`;
+    if (validMergeBlock) mergeBlocks.updateMergeBlock(validMergeBlock.id, { log: [{ text, tone: 'error' }] });
+    if (mergeJobId) mergeManager.noteJob?.(mergeJobId, text, 'error');
   }
   return true;
 }
@@ -826,6 +912,7 @@ module.exports = {
   retryMergeBlock,
   setMergeFlow,
   spawnConflictResolver,
+  spawnConflictResolverForJob,
   conflictFilesFor,
   contextForTask,
   publishBlock,

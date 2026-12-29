@@ -210,8 +210,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .project-group.collapsed .project-roots { display: none; }
 
 /* row actions / tooltips */
-.project-icons { display: flex; align-items: center; gap: 1px; flex: none; opacity: 0; transition: opacity 120ms ease; }
-.project-row:hover .project-icons, .project-row:focus-within .project-icons { opacity: 1; }
+.project-icons { display: flex; align-items: center; gap: 1px; flex: none; opacity: 1; }
 .project-icon-btn { position: relative; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--dim); transition: background 120ms ease, color 120ms ease; }
 .project-icon-btn:hover, .project-icon-btn:focus-visible { background: #eef1f4; color: var(--text); outline: none; }
 .project-merge-btn { overflow: visible; }
@@ -231,9 +230,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .root-item:hover .root-branch, .root-item.active .root-branch { opacity: 1; }
 .root-row:hover, .root-item:hover .root-row { color: var(--dim); }
 .root-item.active .root-row { color: var(--dim); font-weight: 400; }
-.root-memory-btn { position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; border-radius: 6px; color: var(--faint); opacity: 0; transition: background 120ms ease, color 120ms ease, opacity 120ms ease; }
-.root-memory-btn:hover, .root-memory-btn:focus-visible { background: #eef1f4; color: var(--text); opacity: 1; outline: none; }
-.root-item:hover .root-memory-btn, .root-item.active .root-memory-btn { opacity: 1; }
+.root-memory-btn { position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; border-radius: 6px; color: var(--faint); opacity: 1; transition: background 120ms ease, color 120ms ease; }
+.root-memory-btn:hover, .root-memory-btn:focus-visible { background: #eef1f4; color: var(--text); outline: none; }
 .root-memory-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Skeleton loading (detached windows open immediately, content fills async). */

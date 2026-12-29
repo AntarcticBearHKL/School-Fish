@@ -188,6 +188,7 @@
       const actions = [];
       if (conflict) {
         actions.push(`<button class="primary" type="button" data-job-act="resolve" data-job-id="${esc(running.id)}">已解决，继续</button>`);
+        actions.push(`<button type="button" data-job-act="agent" data-job-id="${esc(running.id)}">让 Agent 解决</button>`);
         if (currentWt?.path) actions.push(`<button type="button" data-open-path="${esc(currentWt.path)}">打开文件夹</button>`);
         actions.push(`<button class="danger" type="button" data-job-act="abort" data-job-id="${esc(running.id)}">取消</button>`);
       } else if (running.action === 'merge-back') {
@@ -618,7 +619,10 @@
       try {
         if (act === 'cancel') await api.cancelMergeJob(jobId);
         else if (act === 'resolve') await api.resolveMergeJob(jobId, {});
-        else if (act === 'abort') await api.abortMergeJob(jobId);
+        else if (act === 'agent') {
+          const res = await api.agentResolveMergeJob(jobId);
+          flash(res?.reused ? 'Agent 正在解决冲突' : '已交给 Agent 解决冲突');
+        } else if (act === 'abort') await api.abortMergeJob(jobId);
         await refresh();
       } catch (error) { flash(error?.message || '操作失败', true); }
       return;

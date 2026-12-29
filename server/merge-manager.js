@@ -110,6 +110,51 @@ function appendJobLog(jobId, text, tone = 'info') {
   return updateJobRow(jobId, { log });
 }
 
+function noteJob(jobId, text, tone = 'info') {
+  const updated = appendJobLog(jobId, text, tone);
+  if (updated) emitQueue(updated.projectId);
+  return updated;
+}
+
+// Hand a conflicted merge job to a Worker conflict-resolution task. Clean
+// merges stay deterministic git commands; only conflicts go to the LLM.
+function triggerConflictResolver(jobId) {
+  const job = getJob(jobId);
+  if (!job || job.status !== 'conflict') return null;
+  try {
+    const pipeline = require('./worktree-pipeline');
+    let result = null;
+    if (job.mergeBlockId) {
+      const block = store.getBlock(job.mergeBlockId);
+      if (block && block.kind === 'merge') {
+        try { result = pipeline.spawnConflictResolver(block); }
+        catch (error) { console.error('merge-block conflict resolver failed:', error?.message || error); }
+      }
+    }
+    if (!result && typeof pipeline.spawnConflictResolverForJob === 'function') {
+      result = pipeline.spawnConflictResolverForJob(job);
+    }
+    if (result?.block) {
+      appendJobLog(jobId, result.reused ? 'Agent 正在解决冲突…' : '已自动交给 Agent 解决冲突', 'info');
+      emitQueue(job.projectId);
+    }
+    return result;
+  } catch (error) {
+    appendJobLog(jobId, `无法自动交给 Agent 解决冲突：${error?.message || error}`, 'error');
+    emitQueue(job.projectId);
+    return null;
+  }
+}
+
+function agentResolveConflict(jobId) {
+  const job = getJob(jobId);
+  if (!job) throw Object.assign(new Error('merge job not found'), { status: 404 });
+  if (job.status !== 'conflict') throw Object.assign(new Error('merge job is not in conflict'), { status: 409 });
+  const result = triggerConflictResolver(jobId);
+  if (!result?.block) throw Object.assign(new Error('无法创建 Agent 冲突解决任务'), { status: 500 });
+  return { ...result, job: getJob(jobId) };
+}
+
 function setJobPhase(jobId, phase, extra = {}) {
   const updated = updateJobRow(jobId, { phase, ...extra });
   const job = updated || getJob(jobId);
@@ -463,6 +508,7 @@ async function runMergeBack(jobId, entry = {}) {
           log: [{ text: `并入主分支发生冲突，等待解决：${files.join(', ')}`, tone: 'error' }],
         });
         emitQueue(job.projectId);
+        triggerConflictResolver(jobId);
         return 'wait';
       }
       if (!merged.ok) return failJob(jobId, merged.error || '合并主分支失败');
@@ -643,6 +689,7 @@ async function runMergeWork(jobId, entry = {}) {
       });
       appendJobLog(jobId, `合并 ${sourceBranch} 发生冲突：${files.join(', ') || '存在未解决冲突'}`, 'error');
       emitQueue(job.projectId);
+      triggerConflictResolver(jobId);
       return 'wait';
     }
     if (!merged.ok) return failJob(jobId, merged.error || `合并 ${sourceBranch} 失败`);
@@ -1018,6 +1065,8 @@ module.exports = {
   cancelJob,
   resolveConflict,
   abortConflict,
+  agentResolveConflict,
+  noteJob,
   activeJobForBlock,
   activeJobForMergeBlock,
   buildProjectSnapshot,

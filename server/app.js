@@ -460,6 +460,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       mergeManager.resolveConflict(jobId, { message: body?.message });
       return json(res, 200, { job: mergeManager.getJobForWindow(jobId) });
     }
+    if (segments[3] === 'agent-resolve' && method === 'POST') {
+      const result = mergeManager.agentResolveConflict(jobId);
+      return json(res, 200, { ...result, job: mergeManager.getJobForWindow(jobId) });
+    }
     if (segments[3] === 'abort' && method === 'POST') {
       mergeManager.abortConflict(jobId);
       return json(res, 200, { job: mergeManager.getJobForWindow(jobId) });

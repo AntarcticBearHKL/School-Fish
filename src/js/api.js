@@ -85,6 +85,7 @@
     getMergeJob: (jobId) => request('GET', `/api/merge-jobs/${encodeURIComponent(jobId)}`),
     cancelMergeJob: (jobId) => request('POST', `/api/merge-jobs/${encodeURIComponent(jobId)}/cancel`, {}),
     resolveMergeJob: (jobId, payload = {}) => request('POST', `/api/merge-jobs/${encodeURIComponent(jobId)}/resolve`, payload),
+    agentResolveMergeJob: (jobId) => request('POST', `/api/merge-jobs/${encodeURIComponent(jobId)}/agent-resolve`, {}),
     abortMergeJob: (jobId) => request('POST', `/api/merge-jobs/${encodeURIComponent(jobId)}/abort`, {}),
     getMergeBlock: (blockId) => request('GET', `/api/blocks/${encodeURIComponent(blockId)}/merge`),
     resolveMergeBlock: (blockId, payload = {}) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/merge/resolve`, payload),
