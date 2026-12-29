@@ -407,11 +407,16 @@
     const meta = block.inputMeta || {};
     const name = meta.agentName || meta.agentId || 'Agent';
     const prompts = Array.isArray(block.skills) ? block.skills.length : 0;
+    const branch = branchInfoOf(block);
+    const branchColor = branch ? branchColorOf(block, allBlocks) : '';
+    const branchHtml = branch
+      ? `<span class="agent-root-branch" title="${esc(`分支 ${branch.branch} · worktree ${branch.worktreeId}`)}" aria-label="${esc(`分支 ${branch.branch}`)}" style="${branchColor ? `color:${esc(branchColor)}` : ''}">${esc(branch.branch)}</span>`
+      : '';
     return {
-      status: statusBar(block, allBlocks),
+      status: '',
       toolbar: '',
-      title: `<div class="node-title">${esc(name)}</div>`,
-      body: `<div class="node-body"><div class="node-sub">${esc(`Agent · ${prompts} 个提示词`)}</div></div>`,
+      title: `<div class="node-title agent-root-title"><span class="node-role-tag">AGENT</span><span class="goal-title-text">${esc(name)}</span>${branchHtml}</div>`,
+      body: `<div class="node-body agent-root-body"><span class="goal-dot agent-root-dot" aria-hidden="true"></span><span class="goal-meta">${esc(`就绪 · ${prompts} 个提示词`)}</span></div>`,
       merge: '',
       foot: '',
     };

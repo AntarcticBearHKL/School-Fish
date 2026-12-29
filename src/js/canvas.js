@@ -1303,7 +1303,7 @@
         if (!el) continue;
         el.style.left = `${pos.x}px`;
         el.style.top = `${pos.y}px`;
-        el.style.width = `${NODE_W}px`;
+        el.style.width = `${pos.width || NODE_W}px`;
       }
     }
 

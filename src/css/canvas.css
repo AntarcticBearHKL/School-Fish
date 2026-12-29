@@ -45,9 +45,23 @@
 .node-toolbar-stop:hover { color: var(--error); background: rgba(180, 85, 73, 0.10); }
 .node-toolbar-btn.node-toolbar-terminate { color: var(--error); }
 .node-toolbar-btn.node-toolbar-terminate:hover { color: var(--error); background: rgba(180, 85, 73, 0.10); }
-.node.role-agent { border-color: #d9c6b5; background: #fffdfb; min-height: 180px; }
-.node.role-agent.selected { border-color: var(--accent); }
-.node.role-agent.chain:not(.selected) { border-color: var(--accent); }
+/* Root Agent node: same 282px width, radius, border/background and two-line
+   header rhythm as a collapsed task group so the top of the tree is uniform. */
+.node.role-agent {
+  min-height: 0;
+  padding: 6px 10px 4px;
+  border-color: #e1e3e7;
+  border-radius: 14px;
+  background: rgba(255, 253, 250, 0.82);
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+.node.role-agent:hover { border-color: #cfd8e2; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06); }
+.node.role-agent.selected { border-color: var(--accent); background: #fffaf6; box-shadow: 0 0 0 2px rgba(185, 111, 61, 0.16), 0 4px 14px rgba(15, 23, 42, 0.05); }
+.agent-root-title { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; overflow: visible; font-size: 11px; font-weight: 600; line-height: 1.4; }
+.agent-root-title .node-role-tag { color: #8a97a8; }
+.agent-root-branch { flex: none; margin-left: auto; padding-left: 8px; font-size: 10px; font-weight: 600; line-height: 1.2; letter-spacing: 0.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agent-root-body { display: flex; align-items: center; gap: 5px; height: 22px; overflow: visible; }
+.agent-root-body .goal-meta { margin-left: 0; }
 .node.status-running { border-color: #d8b399; box-shadow: 0 0 0 3px rgba(185, 111, 61, 0.07), 0 5px 16px rgba(15, 23, 42, 0.06); }
 .node.status-queued { border-style: dashed; border-color: #d4d8df; background: #fcfcfd; box-shadow: none; }
 .node.status-queued.selected { opacity: 1; }

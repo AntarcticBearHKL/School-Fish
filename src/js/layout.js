@@ -18,6 +18,7 @@
   const EDGE_GAP = 16;
 
   function unitWidth(unit) {
+    if (unit?.wide) return GOAL_WIDTH;
     return unit?.type === 'goal' ? GOAL_WIDTH : NODE_W;
   }
 
@@ -127,13 +128,15 @@
     const addUnit = (type, members) => {
       const ids = members.map(block => block.id);
       const prefix = type === 'goal' ? 'goal' : type === 'stack' ? 'stack' : '';
+      const wide = type === 'node' && members.length === 1 && members[0]?.kind === 'agent';
       const unit = {
         id: prefix ? `${prefix}:${ids[0]}` : ids[0],
         type,
+        wide,
         blockIds: ids,
         parentId: null,
         childIds: [],
-        width: unitWidth({ type }),
+        width: unitWidth({ type, wide }),
       };
       units.push(unit);
       for (const id of unit.blockIds) { assigned.add(id); unitByBlock.set(id, unit); }
