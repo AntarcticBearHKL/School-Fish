@@ -192,9 +192,9 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .sidebar-icon-btn:hover { background: var(--surface-hover); color: var(--text); }
 .sidebar-icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .sidebar-topbar .add-project { margin-left: auto; }
-.sidebar-toggle, .sidebar-system-btn { flex: none; width: 35px; height: 35px; border: 1px solid rgba(229, 231, 235, 0.72); border-radius: 10px; background: rgba(255, 255, 255, 0.72); color: var(--dim); box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: background 120ms ease, color 120ms ease; }
-.sidebar-toggle:hover, .sidebar-system-btn:hover, .sidebar-system-btn[aria-expanded="true"] { background: rgba(255, 255, 255, 0.96); color: var(--text); }
-.sidebar-toggle svg, .sidebar-system-btn svg { width: 17px; height: 17px; }
+.sidebar-toggle, .sidebar-system-btn, .sidebar-topbar .add-project { flex: none; width: 35px; height: 35px; border: 1px solid rgba(229, 231, 235, 0.72); border-radius: 10px; background: rgba(255, 255, 255, 0.72); color: var(--dim); box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: background 120ms ease, color 120ms ease; }
+.sidebar-toggle:hover, .sidebar-system-btn:hover, .sidebar-system-btn[aria-expanded="true"], .sidebar-topbar .add-project:hover { background: rgba(255, 255, 255, 0.96); color: var(--text); }
+.sidebar-toggle svg, .sidebar-system-btn svg, .sidebar-topbar .add-project svg { width: 17px; height: 17px; }
 .sidebar-restore { display: none; position: absolute; z-index: 60; top: 14px; left: 14px; place-items: center; width: 35px; height: 35px; border: 1px solid rgba(229, 231, 235, 0.72); border-radius: 10px; background: rgba(255, 255, 255, 0.72); color: var(--dim); box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: background 120ms ease, color 120ms ease; }
 .app-body.sidebar-collapsed .sidebar-restore { display: grid; }
 .sidebar-system-float { left: 57px; }
