@@ -190,6 +190,11 @@
     return `<div class="node-toolbar">${primary}${sep}${lifecycle.join('')}</div>`;
   }
 
+  function idleToolbar() {
+    const btn = (icon, label) => `<span class="node-toolbar-btn is-static">${icon}<span>${label}</span></span>`;
+    return `<div class="node-toolbar node-toolbar-idle" aria-label="选择一个节点以使用工具条">${btn(FOLDER_ICON, '文件夹')}${btn(FORK_ICON, '分叉')}${btn(OPEN_ICON, '详情')}${btn(REPORT_ICON, '报告')}</div>`;
+  }
+
   function softLimit(text, max) {
     const value = String(text || '');
     return value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -804,5 +809,5 @@
     return `${p.status}${p.toolbar}${p.title}${p.body}${p.merge || ''}${p.foot}`;
   }
 
-  YAH.nodeCard = { markup, parts, goalParts, chainParts, roleOf, toolbarHtml: nodeToolbar, backgroundCard, cleanInline, firstLine };
+  YAH.nodeCard = { markup, parts, goalParts, chainParts, roleOf, toolbarHtml: nodeToolbar, idleToolbarHtml: idleToolbar, backgroundCard, cleanInline, firstLine };
 })();

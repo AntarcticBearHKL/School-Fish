@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('yah', {
   isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
   getWindowBounds: () => ipcRenderer.invoke('window:get-bounds'),
   moveWindow: (x, y) => ipcRenderer.send('window:move', { x, y }),
+  resizeWindow: (width, height) => ipcRenderer.send('window:resize', { width, height }),
   version: () => ipcRenderer.invoke('app:version'),
   pickDirectories: () => ipcRenderer.invoke('dialog:pick-directories'),
   isDirectory: (target) => ipcRenderer.invoke('fs:is-directory', target),

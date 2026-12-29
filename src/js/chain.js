@@ -442,14 +442,17 @@
     }
     const html = target ? floatingNodeToolbar(target) : '';
     if (!target || !html) {
-      if (floatingToolbarSig) {
-        floatingToolbarSig = '';
-        floatingToolbarEl.innerHTML = '';
-      }
-      floatingToolbarEl.classList.remove('active');
+      // Resident toolbar: keep the bar docked at the bottom even without a
+      // selected node, showing its actions in a disabled idle state.
       delete floatingToolbarEl.dataset.blockId;
+      if (floatingToolbarSig !== 'idle') {
+        floatingToolbarSig = 'idle';
+        floatingToolbarEl.innerHTML = YAH.nodeCard?.idleToolbarHtml ? YAH.nodeCard.idleToolbarHtml() : '';
+      }
+      floatingToolbarEl.classList.add('active', 'idle');
       return;
     }
+    floatingToolbarEl.classList.remove('idle');
     floatingToolbarEl.dataset.blockId = target.id;
     const sig = `${target.id}|${html}`;
     if (sig !== floatingToolbarSig) {
@@ -769,6 +772,78 @@
     callbacks.onOpenReport(blockId);
     return true;
   }
+
+  /* ---------------- middle column width resizer ---------------- */
+  const chainResizerEl = document.getElementById('chain-resizer');
+  const CHAIN_MIN = 280;
+  const CHAIN_MAX = 640;
+  const CHAIN_DEFAULT = 356;
+  let chainWidth = CHAIN_DEFAULT;
+  let chainResizeRaf = 0;
+
+  function maxChainWidth() {
+    const workspace = document.getElementById('canvas-wrap');
+    const total = workspace?.clientWidth || window.innerWidth;
+    return Math.max(CHAIN_MIN, Math.min(CHAIN_MAX, Math.round(total - 320)));
+  }
+
+  function applyChainWidth(raw) {
+    const value = Number(raw);
+    const width = Math.max(CHAIN_MIN, Math.min(maxChainWidth(), Math.round(Number.isFinite(value) && value > 0 ? value : CHAIN_DEFAULT)));
+    chainWidth = width;
+    document.documentElement.style.setProperty('--chain-w', `${width}px`);
+    return width;
+  }
+
+  function notifyChainResize() {
+    cancelAnimationFrame(chainResizeRaf);
+    chainResizeRaf = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+
+  function initChainResizer() {
+    let saved = CHAIN_DEFAULT;
+    try {
+      const raw = Number(localStorage.getItem('yah.chainWidth'));
+      if (Number.isFinite(raw) && raw > 0) saved = raw;
+    } catch (_) {}
+    applyChainWidth(saved);
+    if (!chainResizerEl) return;
+    let drag = null;
+    chainResizerEl.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      drag = {
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startWidth: chainPanel ? chainPanel.getBoundingClientRect().width : chainWidth,
+      };
+      document.body.classList.add('chain-resizing');
+      try { chainResizerEl.setPointerCapture(ev.pointerId); } catch (_) {}
+    });
+    chainResizerEl.addEventListener('pointermove', ev => {
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      applyChainWidth(drag.startWidth + (ev.clientX - drag.startX));
+      notifyChainResize();
+    });
+    const endResize = ev => {
+      if (!drag || (ev && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId)) return;
+      drag = null;
+      document.body.classList.remove('chain-resizing');
+      try { chainResizerEl.releasePointerCapture(ev.pointerId); } catch (_) {}
+      try { localStorage.setItem('yah.chainWidth', String(chainWidth)); } catch (_) {}
+      notifyChainResize();
+    };
+    chainResizerEl.addEventListener('pointerup', endResize);
+    chainResizerEl.addEventListener('pointercancel', endResize);
+    chainResizerEl.addEventListener('dblclick', () => {
+      applyChainWidth(CHAIN_DEFAULT);
+      try { localStorage.setItem('yah.chainWidth', String(chainWidth)); } catch (_) {}
+      notifyChainResize();
+    });
+    window.addEventListener('resize', () => { applyChainWidth(chainWidth); });
+  }
+  initChainResizer();
 
   // Compatibility API used by app.js / group-ui.js / space composer.
   function renderStatusPill() {}

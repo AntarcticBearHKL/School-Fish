@@ -2,7 +2,7 @@
 
 (function () {
   const YAH = (window.YAH = window.YAH || {});
-  const HARD_BLOCK = 'button, a, input, textarea, select, option, label, [contenteditable="true"], [role="button"], [role="menuitem"], .project-row, .sidebar-resizer, .scroll-control, .space-dock';
+  const HARD_BLOCK = 'button, a, input, textarea, select, option, label, [contenteditable="true"], [role="button"], [role="menuitem"], .project-row, .sidebar-resizer, .chain-resizer, .window-resize, .scroll-control, .space-dock';
   const SOFT_BLOCK = `${HARD_BLOCK}, .modal, .context-menu, .question-drawer, .node, .canvas-viewport, .pane`;
   const SURFACES = '.sidebar, .window-controls, .space-overlay, .subrail, .subcontent';
   const SCROLLERS = '.sidebar-scroll, .subrail, .subcontent, .tool-list, .skill-list, .skill-rules';
@@ -127,6 +127,80 @@
 
   document.addEventListener('contextmenu', ev => {
     if (surfaceFor(ev.target, ev)) ev.preventDefault();
+  }, true);
+
+  /* ---------------- bottom-right window resize ---------------- */
+  const resizeHandle = document.getElementById('window-resize');
+  let resizeDrag = null;
+  const MIN_WIN_W = 900;
+  const MIN_WIN_H = 560;
+
+  function applyResize() {
+    if (!resizeDrag || !resizeDrag.bounds) return;
+    const width = Math.max(MIN_WIN_W, Math.round(resizeDrag.bounds.width + (resizeDrag.lastX - resizeDrag.startX)));
+    const height = Math.max(MIN_WIN_H, Math.round(resizeDrag.bounds.height + (resizeDrag.lastY - resizeDrag.startY)));
+    if (width === resizeDrag.width && height === resizeDrag.height) return;
+    resizeDrag.width = width;
+    resizeDrag.height = height;
+    window.yah?.resizeWindow?.(width, height);
+  }
+
+  function scheduleResize() {
+    if (!resizeDrag || resizeDrag.raf) return;
+    resizeDrag.raf = requestAnimationFrame(() => {
+      if (!resizeDrag) return;
+      resizeDrag.raf = 0;
+      applyResize();
+    });
+  }
+
+  function endResize(ev) {
+    if (!resizeDrag || (ev && ev.pointerId !== undefined && ev.pointerId !== resizeDrag.pointerId)) return;
+    if (resizeDrag.raf) cancelAnimationFrame(resizeDrag.raf);
+    applyResize();
+    const { pointerId } = resizeDrag;
+    resizeDrag = null;
+    document.body.classList.remove('window-resizing');
+    try { resizeHandle?.releasePointerCapture?.(pointerId); } catch (_) {}
+  }
+
+  resizeHandle?.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 || !window.yah?.resizeWindow || !window.yah?.getWindowBounds) return;
+    if (document.body.classList.contains('window-maximized')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    resizeDrag = {
+      pointerId: ev.pointerId,
+      startX: ev.screenX,
+      startY: ev.screenY,
+      lastX: ev.screenX,
+      lastY: ev.screenY,
+      bounds: null,
+      width: 0,
+      height: 0,
+      raf: 0,
+    };
+    document.body.classList.add('window-resizing');
+    try { resizeHandle.setPointerCapture(ev.pointerId); } catch (_) {}
+    Promise.resolve(window.yah.getWindowBounds()).then(bounds => {
+      if (!resizeDrag || !bounds) return;
+      resizeDrag.bounds = bounds;
+      resizeDrag.width = bounds.width;
+      resizeDrag.height = bounds.height;
+      applyResize();
+    }).catch(() => {});
+  });
+
+  document.addEventListener('pointermove', ev => {
+    if (!resizeDrag || ev.pointerId !== resizeDrag.pointerId) return;
+    resizeDrag.lastX = ev.screenX;
+    resizeDrag.lastY = ev.screenY;
+    scheduleResize();
+  }, true);
+  document.addEventListener('pointerup', endResize, true);
+  document.addEventListener('pointercancel', endResize, true);
+  document.addEventListener('lostpointercapture', ev => {
+    if (resizeDrag && ev.pointerId === resizeDrag.pointerId) endResize(ev);
   }, true);
 
   YAH.windowDrag = { surfaceFor };

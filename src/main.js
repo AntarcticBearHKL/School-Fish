@@ -336,6 +336,20 @@ if (gotLock) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       win.setPosition(Math.round(x), Math.round(y));
     });
+    ipcMain.on('window:resize', (event, payload = {}) => {
+      const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+      if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+      const rawWidth = Number(payload?.width);
+      const rawHeight = Number(payload?.height);
+      if (!Number.isFinite(rawWidth) || !Number.isFinite(rawHeight)) return;
+      const bounds = win.getBounds();
+      const display = screen.getDisplayMatching(bounds).workArea;
+      const maxWidth = Math.max(900, display.x + display.width - bounds.x);
+      const maxHeight = Math.max(560, display.y + display.height - bounds.y);
+      const width = Math.min(maxWidth, Math.max(900, Math.round(rawWidth)));
+      const height = Math.min(maxHeight, Math.max(560, Math.round(rawHeight)));
+      win.setSize(width, height);
+    });
     ipcMain.handle('app:version', () => app.getVersion());
     ipcMain.handle('dialog:pick-directories', async event => {
       const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;

@@ -77,6 +77,15 @@ svg { display: block; }
   background: var(--surface);
 }
 
+/* Frameless window bottom-right resize grip */
+.window-resize { position: absolute; right: 0; bottom: 0; z-index: 520; width: 24px; height: 24px; cursor: nwse-resize; touch-action: none; }
+.window-resize::before, .window-resize::after { content: ""; position: absolute; right: 6px; bottom: 6px; height: 1.5px; border-radius: 2px; background: #c3c9d2; transform-origin: right center; transform: rotate(-45deg); opacity: 0.8; transition: background 120ms ease, opacity 120ms ease; }
+.window-resize::before { width: 14px; }
+.window-resize::after { width: 8px; bottom: 11px; }
+.window-resize:hover::before, .window-resize:hover::after, body.window-resizing .window-resize::before, body.window-resizing .window-resize::after { background: var(--accent); opacity: 1; }
+body.window-maximized .window-resize { display: none; }
+body.window-resizing, body.window-resizing * { cursor: nwse-resize !important; user-select: none !important; }
+
 /* ---------- floating window controls ---------- */
 .window-controls {
   position: absolute;

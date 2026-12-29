@@ -1,8 +1,13 @@
 /* ================= Three-column workspace: flat task chain + project board ================= */
+:root { --chain-w: 356px; }
 .workspace { position: relative; display: flex; min-width: 0; min-height: 0; overflow: hidden; overflow: clip; background: #f6f6f4; }
 
 /* ---------- middle task chain panel ---------- */
-.chain-panel { position: relative; flex: none; width: 356px; display: flex; flex-direction: column; min-height: 0; background: #fbfbfa; border-right: 1px solid #e7e9ed; z-index: 2; }
+.chain-panel { position: relative; flex: none; width: var(--chain-w); display: flex; flex-direction: column; min-height: 0; background: #fbfbfa; border-right: 1px solid #e7e9ed; z-index: 2; }
+.chain-resizer { position: absolute; z-index: 45; top: 0; bottom: 0; left: calc(var(--chain-w) - 4px); width: 9px; cursor: col-resize; touch-action: none; }
+.chain-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background 120ms ease, width 120ms ease, left 120ms ease; }
+.chain-resizer:hover::after, body.chain-resizing .chain-resizer::after { left: 3px; width: 2px; background: #d6bfa9; }
+body.chain-resizing, body.chain-resizing * { cursor: col-resize !important; user-select: none !important; }
 .chain-head { position: relative; flex: none; padding: 12px 14px; border-bottom: 1px solid #eceef1; background: #fbfbfa; z-index: 5; }
 .chain-head-top { display: flex; align-items: center; min-width: 0; }
 .chain-task-btn { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; height: 28px; padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; color: #1f2937; text-align: left; }
@@ -177,8 +182,10 @@
 .chain-btn.primary:hover { background: var(--accent-deep); border-color: var(--accent-deep); }
 .chain-btn:disabled { opacity: 0.6; cursor: default; }
 
-/* block toolbar docked to the very bottom of the chain panel */
-.chain-panel .floating-toolbar { left: 0; right: 0; bottom: 0; z-index: 30; transform: none; justify-content: center; padding: 8px 12px 9px; border-top: 1px solid #eceef1; background: rgba(251, 251, 250, 0.96); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+/* resident block toolbar docked to the very bottom of the chain panel */
+.chain-panel .floating-toolbar { display: flex; pointer-events: auto; left: 0; right: 0; bottom: 0; z-index: 30; transform: none; justify-content: center; padding: 8px 12px 9px; border-top: 1px solid #eceef1; background: rgba(251, 251, 250, 0.96); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.chain-panel .floating-toolbar.idle .node-toolbar { pointer-events: none; }
+.chain-panel .floating-toolbar.idle .node-toolbar-btn { opacity: 0.32; }
 .chain-panel .floating-toolbar .node-toolbar { gap: 4px; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .chain-panel .floating-toolbar .node-toolbar-btn { width: 50px; height: 46px; padding: 4px 2px; gap: 3px; border-radius: 8px; font-size: 10px; }
 .chain-panel .floating-toolbar .node-toolbar-btn > svg { width: 16px; height: 16px; }
@@ -216,7 +223,7 @@
 .board-items { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2; }
 .board-empty { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 1; color: #b0b7c1; font-size: 13px; font-weight: 500; letter-spacing: 0.18em; line-height: 1; text-align: center; pointer-events: none; white-space: nowrap; }
 .board-empty[hidden] { display: none; }
-.board-zoom { position: absolute; right: 14px; bottom: 14px; z-index: 15; height: 24px; padding: 0 8px; border: 1px solid #e3e5e9; border-radius: 7px; background: rgba(255, 255, 255, 0.92); color: #7b8494; font-family: var(--font); font-size: 9px; font-variant-numeric: tabular-nums; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06); }
+.board-zoom { position: absolute; right: 36px; bottom: 14px; z-index: 15; height: 24px; padding: 0 8px; border: 1px solid #e3e5e9; border-radius: 7px; background: rgba(255, 255, 255, 0.92); color: #7b8494; font-family: var(--font); font-size: 9px; font-variant-numeric: tabular-nums; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06); }
 .board-zoom:hover { border-color: #d7dce3; color: #374151; }
 .board-marquee { display: none; position: absolute; z-index: 12; border: 1px solid rgba(185, 111, 61, 0.85); border-radius: 2px; background: rgba(185, 111, 61, 0.1); pointer-events: none; }
 .board-marquee.active { display: block; }
@@ -261,8 +268,8 @@
 .board-panel .background-dock { left: 16px; bottom: 16px; }
 
 /* overlays inside the workspace: Space composer and question/approval drawer center on the board */
-.workspace .space-overlay { left: 356px; }
-.workspace .question-drawer { left: calc(50% + 178px); width: min(680px, calc(100% - 400px)); }
+.workspace .space-overlay { left: var(--chain-w); }
+.workspace .question-drawer { left: calc(50% + var(--chain-w) / 2); width: min(680px, calc(100% - var(--chain-w) - 44px)); }
 
 /* task switcher */
 .task-switcher-mask { position: fixed; inset: 0; z-index: 420; display: flex; align-items: flex-start; justify-content: center; padding-top: 96px; background: rgba(26, 32, 44, 0.22); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
@@ -289,8 +296,3 @@
 .task-switcher-hint { margin-left: auto; }
 .task-switcher-empty { padding: 26px 10px; color: #a0a8b3; font-size: 10.5px; text-align: center; }
 
-@media (max-width: 980px) {
-  .chain-panel { width: 320px; }
-  .workspace .space-overlay { left: 320px; }
-  .workspace .question-drawer { left: calc(50% + 160px); width: min(680px, calc(100% - 364px)); }
-}
