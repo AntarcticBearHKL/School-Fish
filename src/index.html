@@ -104,8 +104,10 @@
               </button>
             </div>
             <div class="board-world" id="board-world">
-              <svg class="board-draw-layer" id="board-draw-layer" aria-hidden="true"></svg>
-              <div class="board-items" id="board-items"></div>
+              <div class="board-zoom-layer" id="board-zoom-layer">
+                <svg class="board-draw-layer" id="board-draw-layer" aria-hidden="true"></svg>
+                <div class="board-items" id="board-items"></div>
+              </div>
             </div>
             <div class="board-empty" id="board-empty" hidden>从中间拖入 Block 到画布，或圈注 / 写下批注<span class="board-empty-sub">左键选中 / 拖动 · 中键拖动平移 · 滚轮缩放</span></div>
             <button class="board-zoom" id="board-zoom" type="button" title="点击重置画布视图" aria-label="重置画布视图">100%</button>

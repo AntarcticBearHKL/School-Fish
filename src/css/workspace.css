@@ -159,7 +159,10 @@
 .board-tool:hover { background: #eef1f4; color: #374151; }
 .board-tool.active { background: #fdf5ef; color: var(--accent); }
 .board-tool svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.board-world { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2; transform-origin: 0 0; will-change: transform; }
+.board-world { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2; will-change: transform; }
+/* CSS zoom re-lays out and re-rasterizes text/SVG at the target scale, so
+   zooming in/out stays sharp instead of scaling a cached bitmap. */
+.board-zoom-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .board-draw-layer { position: absolute; left: 0; top: 0; width: 1px; height: 1px; z-index: 3; pointer-events: none; overflow: visible; }
 .board-items { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2; }
 .board-empty { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); z-index: 1; color: #a4acb7; font-size: 11px; line-height: 1.6; text-align: center; pointer-events: none; white-space: nowrap; }

@@ -10,6 +10,7 @@
 
   const surface = document.getElementById('board-surface');
   const worldEl = document.getElementById('board-world');
+  const zoomLayerEl = document.getElementById('board-zoom-layer');
   const itemsEl = document.getElementById('board-items');
   const drawLayer = document.getElementById('board-draw-layer');
   const emptyEl = document.getElementById('board-empty');
@@ -114,10 +115,16 @@
 
   /* ---------------- viewport (pan / zoom) + selection ---------------- */
   function applyView() {
-    if (worldEl) worldEl.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+    // Pan with a plain translate; zoom with CSS zoom (not transform: scale) so
+    // Chromium re-lays out and re-rasterizes every card, note and stroke at the
+    // target scale — text stays crisp at any zoom level.
+    const tx = Math.round(view.x);
+    const ty = Math.round(view.y);
+    if (worldEl) worldEl.style.transform = `translate(${tx}px, ${ty}px)`;
+    if (zoomLayerEl) zoomLayerEl.style.zoom = String(view.scale);
     if (surface) {
       const grid = Math.max(12, 22 * view.scale);
-      surface.style.backgroundPosition = `${view.x}px ${view.y}px`;
+      surface.style.backgroundPosition = `${tx}px ${ty}px`;
       surface.style.backgroundSize = `${grid}px ${grid}px`;
     }
     if (zoomBtn) zoomBtn.textContent = `${Math.round(view.scale * 100)}%`;
@@ -348,7 +355,7 @@
     if (nextScale === view.scale) return;
     const wx = (p.x - view.x) / view.scale;
     const wy = (p.y - view.y) / view.scale;
-    view = { x: p.x - wx * nextScale, y: p.y - wy * nextScale, scale: nextScale };
+    view = { x: Math.round(p.x - wx * nextScale), y: Math.round(p.y - wy * nextScale), scale: nextScale };
     applyView();
     persistView();
   }, { passive: false });
