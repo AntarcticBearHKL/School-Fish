@@ -792,8 +792,9 @@
       if (action === 'pause') await api.pauseBlock(blockId);
       else if (action === 'restart') await api.restartBlock(blockId);
       else if (action === 'terminate') await api.terminateBlock(blockId);
+      else if (action === 'redispatch') await api.redispatchBlock(blockId);
     } catch (error) {
-      const label = action === 'pause' ? '暂停失败' : action === 'terminate' ? '终止失败' : '重启失败';
+      const label = action === 'pause' ? '暂停失败' : action === 'terminate' ? '终止失败' : action === 'redispatch' ? '再次分派失败' : '重启失败';
       toast(error.message || label);
     }
   }

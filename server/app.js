@@ -611,6 +611,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
       return json(res, 200, { block, conversation: store.getConversation(block.conversationId) });
     }
+    if (segments[3] === 'redispatch' && method === 'POST') {
+      const block = await engine.redispatchBlock(blockId);
+      return json(res, 200, { block, conversation: store.getConversation(block.conversationId) });
+    }
     if (segments[3] === 'stop-background' && method === 'POST') {
       const result = require('./tools/legacy/process').stopBackgroundBlock(blockId);
       if (!result) throw Object.assign(new Error('background task not found'), { status: 404 });

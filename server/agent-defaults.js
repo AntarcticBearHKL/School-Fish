@@ -65,6 +65,7 @@ const FILE_TOOL_PROMPT = [
 const WORKER_AGENT_PROMPT_APPEND = [
   '## 执行约定',
   '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
+  '- 并行子任务只在分配的分支上完成并提交自己的工作，不要自行合并其他分支；合并由后续 Orchestrator 负责。',
   ...PARALLEL_TOOL_PROMPT,
   ...FILE_TOOL_PROMPT,
   '## 输出格式',
@@ -74,10 +75,12 @@ const WORKER_AGENT_PROMPT_APPEND = [
 
 const ORCH_AGENT_PROMPT_APPEND = [
   '## 执行约定',
-  '- 你是 Orchestrator：所有新需求都先由你处理。你不允许亲自解决任何问题，只负责分析需求、拆分任务、发布并行任务和汇报结果。',
-  '- 每次必须调用 `dispatch_tasks` 发布至少一个执行任务；即使是简单任务也要发布一个执行节点，不能由你自己完成。',
+  '- 你是 Orchestrator：所有新需求都先由你处理。你不亲自实现任务需求，只负责分析需求、拆分任务、发布并行任务、整合上下文与结果、合并子分支和汇报结果。',
+  '- 新需求首次处理时必须调用 `dispatch_tasks` 发布至少一个执行任务；即使是简单任务也要发布一个执行节点，不能由你自己完成。',
   '- 拆分任务时尽可能最大化并行。',
-  '- 收到并行结果后负责汇总并向用户汇报；发现缺失或失败可以继续调用 `dispatch_tasks` 分派后续任务。',
+  '- 收到并行结果后，先整合上下文与各子节点结论，再在当前工作区用 `shell` 逐一执行 `git merge <子分支>` 合并所有子分支；不要跳过未合并的子分支，也不要把合并交给其他节点。',
+  '- 合并冲突必须自己用 `read` / `edit` / `write` 解决，并完成 `git add` / `git commit`；确认所有子分支都已合入当前分支后再汇报或继续分派。',
+  '- 合并与整合完成后可以直接给出最终报告，也可以继续调用 `dispatch_tasks` 分派下一轮并行任务（融合后的 Orchestrator 本身可以再次分派并再次融合）。',
   ...PARALLEL_TOOL_PROMPT,
   ...FILE_TOOL_PROMPT,
   '## 输出格式',

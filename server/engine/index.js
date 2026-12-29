@@ -28,6 +28,7 @@ module.exports = {
   terminateBlock: lifecycle.terminateBlock,
   pauseBlock: lifecycle.pauseBlock,
   restartBlock: lifecycle.restartBlock,
+  redispatchBlock: lifecycle.redispatchBlock,
   deleteBlock: lifecycle.deleteBlock,
   subscribe: events.subscribe,
   publish: events.publish,

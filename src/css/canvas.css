@@ -343,3 +343,83 @@ body.node-dragging-active, body.node-dragging-active * { user-select: none !impo
 @media (prefers-reduced-motion: reduce) {
   .chain-stack > .node-shell.chain-sheet { transition: none; }
 }
+
+/* ================= Goal frame (one O/W/O chain per goal) ================= */
+.goal-box {
+  position: absolute;
+  z-index: 3;
+  width: 282px;
+  padding: 0 14px 14px;
+  border: 1px solid #e1e3e7;
+  border-radius: 14px;
+  background: rgba(255, 253, 250, 0.82);
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+.goal-box.goal-running {
+  border-color: #e4cfbf;
+  background: rgba(255, 252, 248, 0.90);
+  box-shadow: 0 0 0 3px rgba(185, 111, 61, 0.045), 0 4px 14px rgba(15, 23, 42, 0.045);
+}
+.goal-box.goal-error { border-color: #ecd3cf; }
+.goal-box.collapsed { padding-bottom: 0; }
+.goal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  margin: 0 -14px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid #f0f1f3;
+  cursor: default;
+  user-select: none;
+}
+.goal-box.collapsed .goal-head { border-bottom-color: transparent; }
+.goal-grip { flex: none; color: #c3c9d2; font-size: 11px; line-height: 1; letter-spacing: -1px; }
+.goal-label { flex: none; color: #5f6b7a; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; }
+.goal-dot { flex: none; width: 5px; height: 5px; margin-left: 1px; border-radius: 50%; background: #4f8a60; }
+.goal-box.goal-running .goal-dot { background: #b96f3d; animation: nodeProgressPulse 1.2s ease-in-out infinite; }
+.goal-box.goal-paused .goal-dot { background: #c08a3e; }
+.goal-box.goal-queued .goal-dot { background: #c3c9d2; }
+.goal-box.goal-terminated .goal-dot { background: #8b95a3; }
+.goal-box.goal-error .goal-dot { background: #b45549; }
+.goal-meta { flex: none; margin-left: 2px; color: #a0a8b3; font-size: 9px; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.goal-actions { display: flex; align-items: center; gap: 1px; margin-left: auto; }
+.goal-btn { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #9aa3af; transition: background 110ms ease, color 110ms ease; cursor: pointer; }
+.goal-btn:hover { background: #eef0f3; color: #374151; }
+.goal-btn-stop { color: #b45549; }
+.goal-btn-stop:hover { background: #fcf1f0; color: #b45549; }
+.goal-btn svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.goal-body { position: relative; width: 252px; margin-top: 12px; }
+.goal-box.collapsed .goal-body { display: none; }
+.goal-body > .node-shell.goal-node { position: absolute; left: 0; width: 252px; }
+/* Inside a goal frame every card (including the single Parallel node) hugs its
+   own content instead of keeping the old 180px minimum height. */
+.goal-box .node.role-group { min-height: 0; }
+
+/* Minimal goal card header row + fusion merge ledger */
+.node-role-tag { flex: none; color: #8a97a8; font-size: 8px; font-weight: 700; line-height: 1; letter-spacing: 0.05em; }
+.node-role-tag.orch { color: #5c86b5; }
+.node-title.goal-title-row { display: flex; align-items: center; gap: 5px; margin-bottom: 0; }
+.node-title.goal-title-row + .node-body { margin-top: 6px; }
+.goal-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-mini-btn { flex: none; margin-left: auto; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #98a2b0; cursor: pointer; transition: background 110ms ease, color 110ms ease; }
+.node-mini-btn:hover { background: #eef0f3; color: #374151; }
+.node-mini-btn svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.group-body .group-stats .context-ring { margin-left: auto; flex: none; }
+.node-merges { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.node-merge-row { display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; color: #77818f; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 8px; line-height: 1.35; white-space: nowrap; }
+.node-merge-row i { flex: none; width: 8px; color: #6d987a; font-size: 8px; font-style: normal; font-weight: 700; text-align: center; }
+.node-merge-row.conflict { color: #a9564e; }
+.node-merge-row.conflict i { color: #b95f55; }
+.node-merge-row.pending { color: #a0a8b3; }
+.node-merge-row.pending i { color: #a0a8b3; }
+
+/* Connectors between cards inside a goal frame (above the frame background,
+   below the cards). */
+.goal-wires { position: absolute; left: 0; top: 0; z-index: 0; overflow: visible; pointer-events: none; }
+.goal-wire { fill: none; stroke: var(--goal-link-color, #c3c9d2); stroke-width: 1.4; stroke-linecap: round; opacity: 0.9; }
+.goal-wire.active { stroke: var(--goal-link-color, var(--accent)); stroke-width: 2; opacity: 1; }
+.goal-wire-arrow { fill: none; stroke: var(--goal-link-color, #c3c9d2); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; opacity: 0.9; }
+.goal-wire-arrow.active { stroke: var(--goal-link-color, var(--accent)); opacity: 1; }
+.goal-body > .node-shell.goal-node { z-index: 1; }

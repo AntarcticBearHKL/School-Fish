@@ -312,7 +312,7 @@ async function runWorkLoop(blockId, runtime, signal, saver) {
       const needsDispatch = current?.kind === 'task'
         && current.inputMeta?.agentId === 'orch'
         && !current.inputMeta?.dispatchGroupId
-        && !current.inputMeta?.groupResultOf;
+        && (!current.inputMeta?.groupResultOf || current.inputMeta?.redispatchRequested === true);
       if (needsDispatch && Number(runtime.orchNudgeCount || 0) < 2) {
         runtime.orchNudgeCount = Number(runtime.orchNudgeCount || 0) + 1;
         const feedback = '系统反馈：所有新需求必须由 Orchestrator 先分析拆分并调用 dispatch_tasks 发布至少一个执行任务，不能直接结束。请立即调用 dispatch_tasks。';
@@ -370,6 +370,9 @@ function finishDispatch(blockId, groupId, runtime) {
   meta.dispatchGroupId = groupId;
   delete meta.verifyAttempts;
   delete meta.mergeJobId;
+  delete meta.redispatchRequested;
+  delete meta.mergedMain;
+  delete meta.mergedBranch;
   const updated = store.updateBlock(blockId, { inputMeta: meta, result: summary, process: runtime.process });
   if (updated) publishBlock(updated);
   return markBlockTerminal(blockId, 'done', { result: summary, endedAt: Date.now() });

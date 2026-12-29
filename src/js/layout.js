@@ -4,6 +4,8 @@
   const YAH = (window.YAH = window.YAH || {});
 
   const NODE_W = 252;
+  // Goal frame: 252px card + 14px padding on both sides + 1px border.
+  const GOAL_WIDTH = 282;
   const COL_SPACING = 274;
   // Vertical connector distance leaves room for the taller node shell (task
   // card + entry/exit Merge lips) and the selected node's bottom toolbar.
@@ -14,6 +16,10 @@
   // Vertical connector distance between connected units: tight, so the
   // canvas chain reads as one compact column with only a hairline connector.
   const EDGE_GAP = 10;
+
+  function unitWidth(unit) {
+    return unit?.type === 'goal' ? GOAL_WIDTH : NODE_W;
+  }
 
   /**
    * Pure tidy-tree layout for a conversation canvas:
@@ -93,14 +99,12 @@
     };
   }
 
-  /* ---------------- stacked chain units ---------------- */
+  /* ---------------- goal frames + legacy serial stacks ---------------- */
 
-  function stackable(block) {
-    return !!block;
-  }
-
-  // Group the canvas tree into layout units: every maximal serial run
-  // (length >= 2) becomes one stack unit; single/isolated nodes stay standalone.
+  // A goal chain is the serial O -> W(group) -> O -> W -> O ... run that
+  // starts at a requirement task (or a task directly under an Agent node) and
+  // stops before the next requirement root / fork. Every block in it stays a
+  // normal Block; the goal unit is only a visual frame + fold/focus container.
   function buildUnits(blocks) {
     const list = (blocks || []).filter(Boolean).slice().sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
     const byId = new Map(list.map(block => [block.id, block]));
@@ -110,32 +114,68 @@
       if (!children.has(block.parentBlockId)) children.set(block.parentBlockId, []);
       children.get(block.parentBlockId).push(block.id);
     }
-    const isRunStart = block => {
-      if (!stackable(block)) return false;
+    const isThread = block => !!block?.inputMeta?.threadGroupId;
+    const isGoalRoot = block => {
+      if (!block || block.kind !== 'task') return false;
+      if (block.inputMeta?.requirement === true) return true;
       const parent = block.parentBlockId ? byId.get(block.parentBlockId) : null;
-      if (!parent) return true;
-      if (!stackable(parent)) return true;
-      return (children.get(parent.id) || []).length !== 1;
+      return !parent || parent.kind === 'agent';
     };
     const assigned = new Set();
     const units = [];
     const unitByBlock = new Map();
     const addUnit = (type, members) => {
       const ids = members.map(block => block.id);
-      const unit = { id: type === 'stack' ? `stack:${ids[0]}` : ids[0], type, blockIds: ids, parentId: null, childIds: [] };
+      const prefix = type === 'goal' ? 'goal' : type === 'stack' ? 'stack' : '';
+      const unit = {
+        id: prefix ? `${prefix}:${ids[0]}` : ids[0],
+        type,
+        blockIds: ids,
+        parentId: null,
+        childIds: [],
+        width: unitWidth({ type }),
+      };
       units.push(unit);
       for (const id of unit.blockIds) { assigned.add(id); unitByBlock.set(id, unit); }
       return unit;
+    };
+
+    // 1. Goal frames: maximal serial chains rooted at a goal root.
+    for (const block of list) {
+      if (assigned.has(block.id) || isThread(block) || !isGoalRoot(block)) continue;
+      const members = [block];
+      assigned.add(block.id);
+      let cursor = block;
+      while (cursor) {
+        const candidates = (children.get(cursor.id) || [])
+          .map(id => byId.get(id))
+          .filter(kid => kid && !assigned.has(kid.id) && !isThread(kid) && !isGoalRoot(kid) && kid.kind !== 'background');
+        if (candidates.length !== 1) break;
+        const next = candidates[0];
+        members.push(next);
+        assigned.add(next.id);
+        cursor = next;
+      }
+      addUnit('goal', members);
+    }
+
+    // 2. Remaining blocks keep the original serial-stack behaviour.
+    const legacyChildren = id => (children.get(id) || []).filter(cid => !assigned.has(cid));
+    const isRunStart = block => {
+      if (assigned.has(block.id)) return false;
+      const parent = block.parentBlockId ? byId.get(block.parentBlockId) : null;
+      if (!parent || assigned.has(parent.id)) return true;
+      return legacyChildren(parent.id).length !== 1;
     };
     for (const block of list) {
       if (assigned.has(block.id)) continue;
       if (!isRunStart(block)) continue;
       const run = [];
       let cursor = block;
-      while (cursor && stackable(cursor) && !assigned.has(cursor.id)) {
+      while (cursor && !assigned.has(cursor.id)) {
         run.push(cursor);
         assigned.add(cursor.id);
-        const kids = (children.get(cursor.id) || []).map(id => byId.get(id)).filter(Boolean);
+        const kids = legacyChildren(cursor.id).map(id => byId.get(id)).filter(Boolean);
         if (kids.length !== 1) break;
         cursor = kids[0];
       }
@@ -144,6 +184,7 @@
     for (const block of list) {
       if (!assigned.has(block.id)) addUnit('node', [block]);
     }
+
     const unitById = new Map(units.map(unit => [unit.id, unit]));
     for (const unit of units) {
       const first = byId.get(unit.blockIds[0]);
@@ -166,6 +207,7 @@
     const list = Array.isArray(units) ? units : [];
     const gap = Number.isFinite(Number(options.gap)) ? Number(options.gap) : EDGE_GAP;
     const colSpacing = Number.isFinite(Number(options.colSpacing)) ? Number(options.colSpacing) : COL_SPACING;
+    const colGap = Math.max(0, colSpacing - NODE_W);
     const unitById = new Map(list.map(unit => [unit.id, unit]));
     const roots = list.filter(unit => !unit.parentId || !unitById.has(unit.parentId));
     const cx = new Map();
@@ -179,18 +221,21 @@
       }
       if (cx.has(id)) {
         const existing = cx.get(id);
-        const box = bounds.get(id) || { min: existing - NODE_W / 2, max: existing + NODE_W / 2 };
+        const width = unitWidth(unit);
+        const box = bounds.get(id) || { min: existing - width / 2, max: existing + width / 2 };
         return { cx: existing, ...box };
       }
+      const width = unitWidth(unit);
+      const half = width / 2;
       const kids = (unit.childIds || []).filter(kid => unitById.has(kid));
       let center;
       let min;
       let max;
       if (!kids.length) {
-        center = cursor + NODE_W / 2;
-        cursor += colSpacing;
-        min = center - NODE_W / 2;
-        max = center + NODE_W / 2;
+        center = cursor + half;
+        cursor += width + colGap;
+        min = center - half;
+        max = center + half;
       } else {
         const boxes = kids.map(kid => placeX(kid));
         min = Math.min(...boxes.map(box => box.min));
@@ -198,10 +243,10 @@
         // A single chain stays straight. Forks are centered over the full
         // horizontal span of all child subtrees, so two branches are
         // symmetrical left/right and odd counts stay balanced (one centered,
-        // the rest evenly on both sides) regardless of stack/circle collapse.
+        // the rest evenly on both sides) regardless of fold state.
         center = boxes.length === 1 ? boxes[0].cx : (min + max) / 2;
-        min = Math.min(min, center - NODE_W / 2);
-        max = Math.max(max, center + NODE_W / 2);
+        min = Math.min(min, center - half);
+        max = Math.max(max, center + half);
       }
       cx.set(id, center);
       bounds.set(id, { min, max });
@@ -215,7 +260,7 @@
     const placeY = (id, y) => {
       if (!unitById.has(id) || raw.has(id)) return;
       const h = resolvedHeights(id);
-      raw.set(id, { id, y, h, cx: cx.get(id) || 0 });
+      raw.set(id, { id, y, h, cx: cx.get(id) || 0, width: unitWidth(unitById.get(id)) });
       const kids = (unitById.get(id).childIds || []).filter(kid => unitById.has(kid));
       const childY = y + h + gap;
       for (const kid of kids) placeY(kid, childY);
@@ -227,8 +272,8 @@
     let maxRight = -Infinity;
     let maxBottom = 0;
     for (const item of raw.values()) {
-      minLeft = Math.min(minLeft, item.cx - NODE_W / 2);
-      maxRight = Math.max(maxRight, item.cx + NODE_W / 2);
+      minLeft = Math.min(minLeft, item.cx - item.width / 2);
+      maxRight = Math.max(maxRight, item.cx + item.width / 2);
       maxBottom = Math.max(maxBottom, item.y + item.h);
     }
     if (!Number.isFinite(minLeft)) return { positions: new Map(), edges: [], width: 0, height: 0, nodeWidth: NODE_W, gap };
@@ -236,8 +281,8 @@
     const positions = new Map();
     for (const item of raw.values()) {
       const center = Math.round(item.cx + shift);
-      const x = Math.round(center - NODE_W / 2);
-      positions.set(item.id, { id: item.id, x, y: Math.round(item.y), cx: center, width: NODE_W, height: item.h });
+      const x = Math.round(center - item.width / 2);
+      positions.set(item.id, { id: item.id, x, y: Math.round(item.y), cx: center, width: item.width, height: item.h });
     }
     const edges = [];
     for (const unit of list) {
@@ -265,5 +310,5 @@
     };
   }
 
-  YAH.layout = { compute, buildUnits, placeUnits, NODE_W, ROW_GAP, EDGE_GAP, Y0 };
+  YAH.layout = { compute, buildUnits, placeUnits, unitWidth, NODE_W, GOAL_WIDTH, ROW_GAP, EDGE_GAP, Y0 };
 })();

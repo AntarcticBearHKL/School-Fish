@@ -25,6 +25,7 @@
   const REPORT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.5h8l4 4v11H6z"/><path d="M14 4.5v4h4"/><path d="M9 13h6M9 16.5h4"/></svg>';
   const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/></svg>';
   const RESTART_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2.05 4.95"/><path d="M5 4.5v4h4"/></svg>';
+  const REDISPATCH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4.5v6h-6"/></svg>';
   const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.2v11.6l9-5.8z"/></svg>';
   const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.2l2.7 2.7 5.3-5.8"/></svg>';
   const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
@@ -466,10 +467,121 @@
           <span class="node-stat" title="总耗时 ${esc(YAH.dom.formatDuration(durationMs))}">${STAT_ICONS.time}<span>${esc(YAH.dom.formatDuration(durationMs))}</span></span>
           <span class="node-stat" title="累计输出 token">${STAT_ICONS.speed}<span>${esc(formatTokens(outputTokens))} tok</span></span>
           <span class="node-stat" title="工具调用 ${toolCalls} 次"><span>工具 ${toolCalls}</span></span>
+          ${contextRing(block, allBlocks)}
         </div>
       </div>`,
       merge: '',
       foot: '',
+    };
+  }
+
+  /* ---------------- goal-frame cards (minimal: status + title + stats) ---------------- */
+  function fusionGroupIdOf(block, allBlocks) {
+    if (!block || block.kind !== 'task') return '';
+    const direct = String(block.inputMeta?.groupResultOf || '').trim();
+    if (direct) return direct;
+    // Legacy fallback only for the auto-created next node of a group; a new
+    // requirement submitted under a group is a new goal, not a fusion/merge node.
+    if (block.inputMeta?.requirement) return '';
+    const parent = (allBlocks || []).find(item => item && item.id === block.parentBlockId);
+    if (!parent || parent.kind !== 'group') return '';
+    return String(parent.inputMeta?.group?.nextBlockId || '') === block.id ? parent.id : '';
+  }
+
+  function canRedispatch(block, allBlocks) {
+    if (!block || block.kind !== 'task') return false;
+    if (String(block.inputMeta?.agentId || '') !== 'orch') return false;
+    if (!fusionGroupIdOf(block, allBlocks)) return false;
+    if (block.status !== 'done' || block.inputMeta?.terminated) return false;
+    if (String(block.inputMeta?.dispatchGroupId || '').trim()) return false;
+    return !(allBlocks || []).some(item => item
+      && item.parentBlockId === block.id
+      && item.kind !== 'background'
+      && !item.inputMeta?.threadGroupId);
+  }
+
+  function mergeStatusOf(thread) {
+    if (!thread) return 'pending';
+    const meta = thread.inputMeta || {};
+    if (meta.mergedMain) return 'merged';
+    if (meta.mergeConflict || meta.terminated || thread.status === 'error' || thread.status === 'cancelled') return 'conflict';
+    return 'pending';
+  }
+
+  function mergeLedgerHtml(block, allBlocks) {
+    const groupId = fusionGroupIdOf(block, allBlocks);
+    if (!groupId) return '';
+    const threads = (allBlocks || [])
+      .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === groupId)
+      .sort((a, b) => (Number(a.inputMeta?.threadIndex) || 0) - (Number(b.inputMeta?.threadIndex) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
+    if (!threads.length) return '';
+    const { esc } = YAH.dom;
+    const rows = threads.map(thread => {
+      const meta = thread.inputMeta || {};
+      const branch = String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : '')).trim();
+      if (!branch) return '';
+      const status = mergeStatusOf(thread);
+      const icon = status === 'merged' ? '✓' : status === 'conflict' ? '!' : '○';
+      const tip = status === 'merged' ? '已合入' : status === 'conflict' ? '合并冲突' : '待合入';
+      return `<span class="node-merge-row ${status}" title="${esc(`${branch} · ${tip}`)}"><i>${icon}</i>${esc(branch)}</span>`;
+    }).filter(Boolean).join('');
+    if (!rows) return '';
+    return `<div class="node-merges">${rows}</div>`;
+  }
+
+  function goalTitleHtml(block, role, allBlocks) {
+    const { esc } = YAH.dom;
+    const kind = block?.kind || 'task';
+    const isOrch = kind === 'task' && String(block?.inputMeta?.agentId || '') === 'orch';
+    const roleLabel = kind === 'group' ? 'PARALLEL'
+      : kind === 'agent' ? 'AGENT'
+      : kind === 'compact' ? 'COMPACT'
+      : isOrch ? 'ORCH' : 'WORKER';
+    const tag = `<span class="node-role-tag${isOrch ? ' orch' : ''}">${roleLabel}</span>`;
+    if (kind === 'group') {
+      const threads = (allBlocks || []).filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === block.id);
+      const total = threads.length || Number(block.inputMeta?.group?.total) || 0;
+      const expandIcon = EXPAND_ICON;
+      return `<div class="node-title goal-title-row">${tag}<span class="goal-title-text">并行任务</span><span class="group-count-badge">${total}</span><button class="node-mini-btn" type="button" data-group-toggle title="展开并行任务" aria-label="展开并行任务">${expandIcon}</button></div>`;
+    }
+    const meta = block?.inputMeta || {};
+    const title = kind === 'compact' ? '压缩上下文'
+      : kind === 'agent' ? (meta.agentName || meta.agentId || 'Agent')
+      : (meta.title || firstLine(block?.input, 32) || (isOrch ? 'Orchestrator' : 'Worker'));
+    const redispatch = canRedispatch(block, allBlocks)
+      ? `<button class="node-mini-btn node-redispatch-btn" type="button" data-redispatch title="再次分派并行任务" aria-label="再次分派并行任务">${REDISPATCH_ICON}</button>`
+      : '';
+    return `<div class="node-title goal-title-row">${tag}<span class="goal-title-text">${esc(title)}</span>${redispatch}</div>`;
+  }
+
+  // Card markup inside a goal frame. Every statistic from the normal card is
+  // kept (duration / hit rate / first token / speed / context ring; group
+  // counts + duration + tokens + tools + ring); only the text preview and the
+  // enter/leave merge lips are removed, and the fusion Orchestrator shows the
+  // child-branch merge ledger instead.
+  function goalParts(block, role, allBlocks) {
+    if (block?.inputMeta?.virtual) return virtualParts(block);
+    if (block?.inputMeta?.optimistic) return optimisticParts();
+    const resolvedRole = role || roleOf(block);
+    const status = statusBar(block, allBlocks);
+    if (block?.kind === 'group' || resolvedRole === 'group') {
+      const base = groupParts(block, allBlocks);
+      return {
+        status,
+        toolbar: '',
+        title: goalTitleHtml(block, 'group', allBlocks),
+        body: base.body,
+        merge: '',
+        foot: '',
+      };
+    }
+    return {
+      status,
+      toolbar: '',
+      title: goalTitleHtml(block, resolvedRole, allBlocks),
+      body: '',
+      merge: block?.kind === 'task' ? mergeLedgerHtml(block, allBlocks) : '',
+      foot: footHtml(block, allBlocks),
     };
   }
 
@@ -547,5 +659,5 @@
     return `${p.status}${p.toolbar}${p.title}${p.body}${p.merge || ''}${p.foot}`;
   }
 
-  YAH.nodeCard = { markup, parts, roleOf, toolbarHtml: nodeToolbar, backgroundCard, cleanInline, firstLine };
+  YAH.nodeCard = { markup, parts, goalParts, roleOf, toolbarHtml: nodeToolbar, backgroundCard, cleanInline, firstLine };
 })();

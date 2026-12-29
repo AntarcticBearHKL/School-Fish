@@ -4,7 +4,8 @@
 //   A Worker task calls dispatch_tasks -> a new kind='group' Block is inserted
 //   as its child in the chain. The group contains N normal task Blocks (one
 //   per dispatched subtask). Every subtask forks its own worktree from the
-//   orchestrator's branch and merges back into the orchestrator's branch.
+//   orchestrator's branch and finishes there; the next Orchestrator node owns
+//   merging all child branches itself (LLM tool calls, no fixed merge command).
 //   When every subtask is done, all their results are packed into one text
 //   Block result; the next normal task node is created automatically as the
 //   group's child with that packed text as its input (context = orchestrator
@@ -244,6 +245,29 @@ function dispatchTasks(parentBlockId, args = {}) {
   const ctx = pipeline.contextForTask(parent);
   if (!ctx?.project) throw Object.assign(new Error('project not found for current node'), { status: 400 });
   if (!ctx.path || !ctx.worktreeId) throw Object.assign(new Error('current node has no worktree to fork subtasks from'), { status: 400 });
+  // A fusion Orchestrator must merge every branch of its previous parallel
+  // round itself before it is allowed to dispatch the next round.
+  const previousGroupId = String(parentMeta.groupResultOf || '').trim();
+  if (previousGroupId) {
+    const head = gitOps.revParse(ctx.path, 'HEAD');
+    if (head) {
+      const missing = [];
+      const previousThreads = store.listBlocks(parent.conversationId)
+        .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === previousGroupId);
+      for (const child of previousThreads) {
+        const cm = child.inputMeta || {};
+        if (cm.mergedMain) continue;
+        const branch = cm.worktreeBranch || (cm.worktreeId ? worktrees.branchNameFor(cm.worktreeId) : '');
+        if (!branch) continue;
+        const tip = gitOps.revParse(ctx.path, `refs/heads/${branch}`) || '';
+        if (tip && gitOps.isAncestor(ctx.path, tip, head)) continue;
+        missing.push(branch);
+      }
+      if (missing.length) {
+        throw Object.assign(new Error(`并行子分支尚未全部合并：${missing.join('、')}。请先在当前分支 git merge 所有子分支并解决冲突，再分派下一轮任务。`), { status: 409 });
+      }
+    }
+  }
   const parentBranch = ctx.branch || worktrees.branchNameFor(ctx.worktreeId);
 
   // Freeze everything the parent has done so far into one snapshot commit so
@@ -356,15 +380,71 @@ function dispatchTasks(parentBlockId, args = {}) {
     groupId: groupBlock.id,
     count: created.length,
     total: childIds.length,
-    message: `已创建并行任务节点 ${groupBlock.id}，包含 ${created.length} 个子任务。它们从当前分支 fork 并自动合入当前分支；全部完成后所有结果会打包交给后续节点处理。`,
+    message: `已创建并行任务节点 ${groupBlock.id}，包含 ${created.length} 个子任务。它们从当前分支 fork；全部完成后结果会打包交给后续 Orchestrator，由它统一合并所有子分支。`,
     tasks: created,
   };
+}
+
+// After the fusion Orchestrator finishes, observe which child branches are now
+// ancestors of its branch HEAD: mark those threads merged (so the UI ledger
+// shows ✓ and their worktrees can be cleaned) and flag remaining conflicts.
+function reconcileGroupBranches(groupId, fusionBlock = null) {
+  const group = store.getBlock(groupId);
+  if (!group || group.kind !== 'group') return [];
+  const gm = groupMetaOf(group);
+  const next = fusionBlock
+    || (gm.nextBlockId ? store.getBlock(gm.nextBlockId) : null)
+    || findExistingNext(groupId, group.conversationId);
+  const targetBlock = next || group;
+  let ctx = null;
+  try { ctx = require('./worktree-pipeline').contextForTask(targetBlock); } catch (_) { ctx = null; }
+  if (!ctx?.path) return [];
+  const head = gitOps.revParse(ctx.path, 'HEAD');
+  if (!head) return [];
+  const terminalNext = !next || ['done', 'error', 'cancelled'].includes(next.status);
+  const conflictNow = terminalNext && !!(gitOps.mergeHead(ctx.path) || gitOps.unmergedFiles(ctx.path).length);
+  const merged = [];
+  const children = groupChildren(group);
+  for (const child of children) {
+    const cm = child.inputMeta || {};
+    if (cm.mergedMain) continue;
+    const branch = cm.worktreeBranch || (cm.worktreeId ? worktrees.branchNameFor(cm.worktreeId) : '');
+    if (!branch) continue;
+    const tip = gitOps.revParse(ctx.path, `refs/heads/${branch}`) || '';
+    if (tip && gitOps.isAncestor(ctx.path, tip, head)) {
+      const meta = { ...cm, mergedMain: head, mergedBranch: ctx.branch || '', pipelinePhase: 'merged' };
+      delete meta.mergeConflict;
+      const updated = store.updateBlock(child.id, { inputMeta: meta });
+      const leave = mergeBlocks.forOwnerTask(child.id).leave;
+      if (leave && leave.inputMeta?.mergeState !== 'merged') {
+        mergeBlocks.updateMergeBlock(leave.id, {
+          status: 'done',
+          error: null,
+          meta: { mergeState: 'merged', mainCommit: head, mergedBranch: ctx.branch || '', error: '', conflictFiles: [], mergedAt: Date.now() },
+          result: '已由 Orchestrator 合并',
+          log: [{ text: `已由 Orchestrator 合并到 ${ctx.branch || '当前分支'} @ ${String(head).slice(0, 7)}`, tone: 'ok' }],
+        });
+      }
+      publishBlock(updated);
+      merged.push(child.id);
+    } else if (terminalNext) {
+      const hasConflict = !!conflictNow;
+      if (!!cm.mergeConflict !== hasConflict) {
+        const meta = { ...cm };
+        if (hasConflict) meta.mergeConflict = true;
+        else delete meta.mergeConflict;
+        publishBlock(store.updateBlock(child.id, { inputMeta: meta }));
+      }
+    }
+  }
+  try { cleanupMergedChildWorktrees(store.getBlock(groupId), groupChildren(store.getBlock(groupId))); } catch (_) {}
+  return merged;
 }
 
 // Once every parallel branch has merged back into the orchestrator branch,
 // delete the merged subtask worktree folders/branches. A nested thread's
 // worktree is only released when its whole branch (including nested next
-// node) is done; the orchestrator's own worktree is never touched here.
+// node) is done and merged; the orchestrator's own worktree is never touched.
 function cleanupMergedChildWorktrees(group, children) {
   if (!group || !Array.isArray(children) || !children.length) return [];
   const meta = group.inputMeta || {};
@@ -382,6 +462,9 @@ function cleanupMergedChildWorktrees(group, children) {
   for (const child of children) {
     if (!child || branchState(child) !== 'done') continue;
     const cm = child.inputMeta || {};
+    // Never drop an unmerged child branch: delegated branches wait until the
+    // fusion Orchestrator has actually merged them (mergedMain written above).
+    if (!cm.mergedMain) continue;
     const wtId = String(cm.worktreeId || '').trim();
     if (!wtId || wtId === groupWorktreeId || cm.worktreeCleaned === true) continue;
     const activeRefs = [...blocks, ...mergeBlocks].filter(block => {
@@ -606,9 +689,15 @@ function recover() {
     try { syncGroup(group.id); } catch (error) { console.error('parallel group recovery failed:', error); }
     try {
       const fresh = store.getBlock(group.id);
-      const children = groupChildren(fresh);
-      if (!isTerminatedGroup(fresh) && children.length && children.every(child => branchState(child) === 'done')) {
-        cleanupMergedChildWorktrees(fresh, children);
+      const gm = groupMetaOf(fresh);
+      const next = (gm.nextBlockId ? store.getBlock(gm.nextBlockId) : null) || findExistingNext(group.id, fresh.conversationId);
+      if (next && ['done', 'error', 'cancelled'].includes(next.status)) {
+        reconcileGroupBranches(group.id, next);
+      }
+      const after = store.getBlock(group.id);
+      const children = groupChildren(after);
+      if (!isTerminatedGroup(after) && children.length && children.every(child => branchState(child) === 'done')) {
+        cleanupMergedChildWorktrees(after, children);
       }
     } catch (error) { console.error('parallel worktree cleanup recovery failed:', error); }
   }
@@ -625,6 +714,20 @@ function init() {
     if (event?.type !== 'block') return;
     const block = event.block;
     if (!block || (block.kind !== 'task' && block.kind !== 'group')) return;
+    // A fusion Orchestrator finished: observe which parallel child branches it
+    // merged into its branch and update the UI ledger / worktree cleanup.
+    if (block.kind === 'task' && ['done', 'error', 'cancelled'].includes(block.status)) {
+      let fusionGroupId = String(block.inputMeta?.groupResultOf || '').trim();
+      if (!fusionGroupId && !block.inputMeta?.threadGroupId && block.parentBlockId) {
+        const parent = store.getBlock(block.parentBlockId);
+        if (parent && parent.kind === 'group') fusionGroupId = parent.id;
+      }
+      if (fusionGroupId) {
+        setImmediate(() => {
+          try { reconcileGroupBranches(fusionGroupId, block); } catch (error) { console.error('parallel merge reconcile failed:', error); }
+        });
+      }
+    }
     const groupIds = new Set();
     if (block.kind === 'group') groupIds.add(block.id);
     if (block.kind === 'task' && block.inputMeta?.threadGroupId) groupIds.add(block.inputMeta.threadGroupId);
@@ -654,6 +757,8 @@ module.exports = {
   groupChildren,
   childIdsOf,
   failedTaskIdsForGroup,
+  reconcileGroupBranches,
+  cleanupMergedChildWorktrees,
   isPaused,
   isTerminal,
 };

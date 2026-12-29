@@ -4,7 +4,11 @@
 //   entry Merge lip  : merge latest main into the task worktree before work
 //   work + auto commit
 //   verify command in the worktree (fail -> feed output back to the same block, max 3 rounds)
-//   exit Merge lip   : queue merge-back to MergeManager (direct or pull-then-push)
+//   exit Merge lip   : top-level tasks queue merge-back to MergeManager
+// Parallel thread branches (and nested nodes under them) skip the fixed
+// merge-back: their enclosing fusion Orchestrator merges those child branches
+// itself via its prompt and shell/read/edit/write tools, then the merge
+// completeness check below confirms every child branch is an ancestor of HEAD.
 // The task only becomes 'done' after the merge-back succeeds. Conflicts pause
 // the flow and can be resolved by a system conflict-resolution Worker block,
 // manually in the folder, or aborted.
@@ -313,28 +317,112 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
     });
     return { action: 'done' };
   }
+  const meta = task.inputMeta || {};
+  const attempts = Number(meta.verifyAttempts) || 0;
+  const isChildWorktree = !!(ctx.path && ctx.workspace && ctx.path !== ctx.workspace);
+  const fusionGroupId = String(meta.groupResultOf || '').trim();
+  const isFusionTask = !!fusionGroupId;
+  // Never auto-stage a half-finished LLM merge: unresolved conflicts stay as
+  // they are and are surfaced by the merge completeness check below.
+  const unresolvedFusionMerge = isFusionTask && !!(gitOps.mergeHead(ctx.path) || gitOps.unmergedFiles(ctx.path).length);
+
   // 1. checkpoint commit of everything the task changed
-  const title = (task.input || '').split(/\r?\n/)[0].slice(0, 48).trim();
-  const commit = gitOps.commitAll(ctx.path, `YAH: ${title || 'task'} (${task.id})`);
-  if (commit.committed) {
+  let commit = { committed: false, hash: gitOps.revParse(ctx.path, 'HEAD') || '' };
+  if (!unresolvedFusionMerge) {
+    const title = (task.input || '').split(/\r?\n/)[0].slice(0, 48).trim();
+    commit = gitOps.commitAll(ctx.path, `YAH: ${title || 'task'} (${task.id})`);
+    if (commit.committed) {
+      mergeBlocks.updateMergeBlock(leave.id, {
+        status: 'queued',
+        meta: { mergeState: 'pending', error: '', committedAt: Date.now() },
+        log: [{ text: `已自动提交 worktree 改动 ${shortOid(commit.hash)}`, tone: 'info' }],
+      });
+    } else if (commit.error) {
+      const message = `自动提交失败：${commit.error}`;
+      mergeBlocks.updateMergeBlock(leave.id, { status: 'error', error: message, meta: { mergeState: 'error', error: message }, log: [{ text: message, tone: 'error' }] });
+      return { action: 'fail', error: message };
+    }
+  }
+
+  // 1b. Fusion Orchestrator: verify it actually merged every parallel child
+  // branch (visible feedback, same mechanism as verification auto-fix). The
+  // merge itself is done by the LLM via shell/read/edit/write, never here.
+  if (isFusionTask) {
+    const head = gitOps.revParse(ctx.path, 'HEAD');
+    const children = store.listBlocks(task.conversationId)
+      .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === fusionGroupId);
+    const missing = [];
+    for (const child of children) {
+      const cm = child.inputMeta || {};
+      if (cm.mergedMain) continue;
+      const branch = cm.worktreeBranch || (cm.worktreeId ? worktrees.branchNameFor(cm.worktreeId) : '');
+      if (!branch) continue;
+      const tip = head ? (gitOps.revParse(ctx.path, `refs/heads/${branch}`) || '') : '';
+      if (tip && head && gitOps.isAncestor(ctx.path, tip, head)) continue;
+      missing.push(branch);
+    }
+    const mergeAttempts = Number(meta.parallelMergeAttempts) || 0;
+    if (missing.length) {
+      const round = mergeAttempts + 1;
+      if (round < MAX_FIX_ROUNDS) {
+        patchTaskMeta(task.id, m => { m.parallelMergeAttempts = round; });
+        const message = [
+          '【并行子分支尚未全部合并】',
+          `以下并行子分支还没有合入当前分支（${ctx.branch || ctx.mainBranch}）：${missing.join('、')}。`,
+          '请立即用 `shell` 执行 `git merge <子分支>` 完成合并；遇到冲突用 `read` / `edit` / `write` 解决并 `git add` / `git commit`。',
+          '确认所有子分支都已合入当前分支后，再给出最终报告或继续分派下一轮任务。',
+        ].join('\n');
+        runtime.process.push({ kind: 'feedback', round: Number(runtime.round) || 0, text: message, at: Date.now() });
+        runtime.working.push({ role: 'user', content: message });
+        return { action: 'retry' };
+      }
+      const error = `并行子分支未全部合并：${missing.join('、')}`;
+      patchTaskMeta(task.id, m => { m.pipelinePhase = 'merge_incomplete'; });
+      mergeBlocks.updateMergeBlock(leave.id, {
+        status: 'error',
+        error,
+        meta: { mergeState: 'error', error, conflictFiles: [] },
+        log: [{ text: error, tone: 'error' }],
+      });
+      return { action: 'fail', error };
+    }
+    if (mergeAttempts > 0) patchTaskMeta(task.id, m => { delete m.parallelMergeAttempts; });
+  }
+
+  // A task that lives in a parallel thread's forked branch (the thread itself
+  // or any nested node created under it) is never merged by a fixed pipeline
+  // command: the fusion Orchestrator above that thread merges the branch itself
+  // after reading its result. Top-level forked chains still merge back to canvas.
+  // A nested fusion Orchestrator has already merged its own child branches
+  // above; only its resulting thread branch is handed to the outer Orchestrator.
+  let inThreadBranch = false;
+  for (let cur = task, hops = 0; cur && hops < 64; hops += 1) {
+    if (String(cur.inputMeta?.threadGroupId || '').trim()) { inThreadBranch = true; break; }
+    cur = cur.parentBlockId ? store.getBlock(cur.parentBlockId) : null;
+  }
+  if (isChildWorktree && inThreadBranch) {
+    const tip = gitOps.revParse(ctx.path, 'HEAD') || commit.hash || '';
     mergeBlocks.updateMergeBlock(leave.id, {
-      status: 'queued',
-      meta: { mergeState: 'pending', error: '', committedAt: Date.now() },
-      log: [{ text: `已自动提交 worktree 改动 ${shortOid(commit.hash)}`, tone: 'info' }],
+      status: 'done',
+      error: null,
+      meta: { mergeState: 'delegated', error: '', conflictFiles: [], delegatedAt: Date.now() },
+      result: `由后续 Orchestrator 合并 ${ctx.branch}`,
+      log: [{ text: `本分支不自动合并，交由后续 Orchestrator 合并 ${ctx.branch || '当前分支'}${tip ? ` @ ${shortOid(tip)}` : ''}`, tone: 'info' }],
     });
-  } else if (commit.error) {
-    const message = `自动提交失败：${commit.error}`;
-    mergeBlocks.updateMergeBlock(leave.id, { status: 'error', error: message, meta: { mergeState: 'error', error: message }, log: [{ text: message, tone: 'error' }] });
-    return { action: 'fail', error: message };
+    patchTaskMeta(task.id, m => {
+      m.pipelinePhase = 'delegated';
+      m.delegatedMerge = true;
+      delete m.mergedMain;
+      delete m.mergedBranch;
+      delete m.mergeJobId;
+    });
+    return { action: 'done' };
   }
 
   // 2. verification command: only when this task is already running in the
   // canvas/target worktree itself (which has its own installed dependencies).
   // Child worktrees are verified later, in the canvas worktree, after merging.
   const command = String(ctx.project.verifyCommand || '').trim();
-  const meta = task.inputMeta || {};
-  const attempts = Number(meta.verifyAttempts) || 0;
-  const isChildWorktree = !!(ctx.path && ctx.workspace && ctx.path !== ctx.workspace);
   if (command && !isChildWorktree) {
     mergeBlocks.updateMergeBlock(leave.id, {
       status: 'running',

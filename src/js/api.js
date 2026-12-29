@@ -75,6 +75,7 @@
     terminateBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/terminate`, {}),
     pauseBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/pause`, {}),
     restartBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/restart`, {}),
+    redispatchBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/redispatch`, {}),
     stopBackgroundBlock: (blockId) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/stop-background`, {}),
     deleteBlock: (blockId) => request('DELETE', `/api/blocks/${encodeURIComponent(blockId)}`),
     getBlock: (blockId) => request('GET', `/api/blocks/${encodeURIComponent(blockId)}`),

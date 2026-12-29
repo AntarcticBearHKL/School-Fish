@@ -55,6 +55,9 @@
     return drillLayers[drillLayers.length - 1] || null;
   }
   const stackOpenIds = new Set();
+  // Goal frames (one O/W/O... chain per requirement) fold in place without
+  // hiding their content permanently: only the header stays while collapsed.
+  const goalCollapsed = new Set();
   // Small gap between fully visible sheets in a stack. Cards never overlap;
   // long chains still fold older entries into the count circle.
   const STACK_GAP = 10;
@@ -194,9 +197,17 @@
     }
     return unitBox(blockId);
   }
+  function edgeEndpointBox(blockId) {
+    const unit = layoutData?.unitByBlock?.get(blockId);
+    if (unit && unit.type === 'goal') {
+      const box = unitBox(unit.id);
+      if (box) return box;
+    }
+    return blockBox(blockId);
+  }
   function edgePoints(edge) {
-    const a = blockBox(edge.fromBlockId);
-    const b = blockBox(edge.toBlockId);
+    const a = edgeEndpointBox(edge.fromBlockId);
+    const b = edgeEndpointBox(edge.toBlockId);
     if (!a || !b) return null;
     if (edge.type === 'branch') {
       const busY = b.y - (layoutData.gap || YAH.layout.EDGE_GAP) / 2;
@@ -232,7 +243,7 @@
         // below, so do not duplicate them while a sheet is dragged.
         const fromUnit = layoutData.unitByBlock?.get(fromId);
         const toUnit = layoutData.unitByBlock?.get(toId);
-        if (fromUnit && fromUnit === toUnit && fromUnit.type === 'stack') return;
+        if (fromUnit && fromUnit === toUnit && (fromUnit.type === 'stack' || fromUnit.type === 'goal')) return;
         existing.add(key);
         edges.push({ fromBlockId: fromId, toBlockId: toId, type: 'main', temp: true });
       };
@@ -385,15 +396,28 @@
     const W = viewport.clientWidth;
     const H = viewport.clientHeight;
     if (!W || !H) return;
-    const bounds = getBounds();
-    const bw = Math.max(1, bounds.maxX - bounds.minX);
-    const bh = Math.max(1, bounds.maxY - bounds.minY);
+    let bounds = getBounds();
     const leftPad = 26;
     const rightPad = 26;
     const topPad = 24;
     const bottomPad = 24;
     const availW = Math.max(80, W - leftPad - rightPad);
     const availH = Math.max(80, H - topPad - bottomPad);
+    const fullW = Math.max(1, bounds.maxX - bounds.minX);
+    const fullH = Math.max(1, bounds.maxY - bounds.minY);
+    const fullScale = Math.min(1.15, availW / fullW, availH / fullH);
+    // Tall multi-goal canvases zoom the whole history down to unreadable dots.
+    // When the full canvas cannot be shown at a readable scale, open on the
+    // newest goal frame instead (older goals remain one pan above).
+    const goalPositions = [...(layoutData.goalInfos?.keys?.() || [])]
+      .map(id => layoutData.positions.get(id))
+      .filter(Boolean);
+    if (goalPositions.length && fullScale < 0.55) {
+      const last = goalPositions[goalPositions.length - 1];
+      bounds = { minX: last.x, minY: last.y, maxX: last.x + last.width, maxY: last.y + last.height };
+    }
+    const bw = Math.max(1, bounds.maxX - bounds.minX);
+    const bh = Math.max(1, bounds.maxY - bounds.minY);
     const scale = Math.max(MIN_SCALE, Math.min(1.15, availW / bw, availH / bh));
     view.scale = scale;
     view.x = leftPad + (availW - bw * scale) / 2 - bounds.minX * scale;
@@ -456,7 +480,14 @@
   }
   function highlightBlock(blockId, { scroll = true } = {}) {
     if (!blockId) return false;
-    const el = nodeEls.get(blockId);
+    let el = nodeEls.get(blockId);
+    if (!el) return false;
+    const ownerGoal = el.closest?.('.goal-box');
+    if (ownerGoal && ownerGoal.classList.contains('collapsed')) {
+      goalCollapsed.delete(ownerGoal.dataset.unitId || '');
+      render({ preserveView: true });
+      el = nodeEls.get(blockId);
+    }
     const box = nodeBox(blockId);
     if (!el || !box) return false;
     if (scroll) revealBox(box);
@@ -728,6 +759,13 @@
         enterGroupView(blockId);
         return;
       }
+      const redispatchBtn = ev.target.closest?.('[data-redispatch]');
+      if (redispatchBtn && el.contains(redispatchBtn)) {
+        ev.preventDefault();
+        clearAuxSelection();
+        callbacks.onBlockControl(blockId, 'redispatch');
+        return;
+      }
       const worktreeBtn = ev.target.closest?.('[data-open-worktree]');
       if (worktreeBtn && el.contains(worktreeBtn)) {
         ev.preventDefault();
@@ -847,13 +885,111 @@
     exitDrillView();
   });
 
+  /* ---------------- goal frame header / actions ---------------- */
+  function isActiveGoalBlock(block) {
+    if (!block || block.kind === 'agent') return false;
+    if (['queued', 'running', 'waiting'].includes(block.status)) return true;
+    return block.status !== 'done' && !!block.inputMeta?.pausedAt;
+  }
+  function goalStatusOf(members) {
+    const running = members.some(block => (block.status === 'running' || block.status === 'waiting') && !block.inputMeta?.pausedAt);
+    if (running) return 'running';
+    const paused = members.some(block => block.status !== 'done' && !!block.inputMeta?.pausedAt);
+    if (paused) return 'paused';
+    const error = members.some(block => block.status === 'error' || (block.status === 'cancelled' && !block.inputMeta?.pausedAt));
+    if (error) return 'error';
+    const queued = members.some(block => block.status === 'queued');
+    if (queued) return 'queued';
+    if (members.some(block => block.inputMeta?.terminated)) return 'terminated';
+    return 'done';
+  }
+  function goalHeaderHtml(info) {
+    const { esc } = YAH.dom;
+    const toggleTitle = info.collapsed ? '展开目标' : '收起目标';
+    const toggleSvg = info.collapsed
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
+    const focusSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M9 20H4v-5"/><path d="M15 20h5v-5"/></svg>';
+    const stopSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+    const stop = info.canTerminate
+      ? `<button class="goal-btn goal-btn-stop" type="button" data-goal-action="terminate" title="终止目标" aria-label="终止目标">${stopSvg}</button>`
+      : '';
+    return `<span class="goal-grip" aria-hidden="true">⋮⋮</span><span class="goal-label">目标</span><span class="goal-dot" aria-hidden="true"></span><span class="goal-meta">O${info.orchCount} · W${info.groupCount}</span><div class="goal-actions"><button class="goal-btn" type="button" data-goal-action="toggle" title="${esc(toggleTitle)}" aria-label="${esc(toggleTitle)}">${toggleSvg}</button><button class="goal-btn" type="button" data-goal-action="focus" title="聚焦目标" aria-label="聚焦目标">${focusSvg}</button>${stop}</div>`;
+  }
+  function focusGoal(unitId) {
+    const pos = layoutData?.positions?.get(unitId);
+    if (!pos) return;
+    const W = viewport.clientWidth;
+    const H = viewport.clientHeight;
+    if (!W || !H) return;
+    const pad = 34;
+    const availW = Math.max(80, W - pad * 2);
+    const availH = Math.max(80, H - pad * 2);
+    const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.min(1.15, availW / Math.max(1, pos.width), availH / Math.max(1, pos.height))));
+    view.scale = scale;
+    view.x = Math.round(W / 2 - (pos.x + pos.width / 2) * scale);
+    view.y = Math.round(H / 2 - (pos.y + pos.height / 2) * scale);
+    userMovedView = true;
+    applyTransform();
+  }
+  async function terminateGoal(unitId) {
+    const info = layoutData?.goalInfos?.get(unitId);
+    const members = (info?.members || []).slice().reverse();
+    for (const block of members) {
+      if (!isActiveGoalBlock(block)) continue;
+      try { await callbacks.onBlockControl(block.id, 'terminate'); } catch (_) {}
+    }
+  }
+  nodesEl.addEventListener('pointerdown', ev => {
+    if (ev.target.closest?.('.goal-head')) ev.stopPropagation();
+  });
+  nodesEl.addEventListener('mousedown', ev => {
+    if (ev.target.closest?.('.goal-head')) ev.stopPropagation();
+  });
+  nodesEl.addEventListener('dblclick', ev => {
+    if (ev.target.closest?.('.goal-head')) ev.stopPropagation();
+  });
+  nodesEl.addEventListener('click', ev => {
+    const btn = ev.target.closest?.('[data-goal-action]');
+    if (!btn) return;
+    const wrapper = btn.closest?.('.goal-box');
+    const unitId = wrapper?.dataset.unitId || '';
+    if (!unitId) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const action = btn.dataset.goalAction || '';
+    if (action === 'toggle') {
+      if (goalCollapsed.has(unitId)) goalCollapsed.delete(unitId);
+      else goalCollapsed.add(unitId);
+      render({ preserveView: true });
+      scheduleDrawEdges();
+    } else if (action === 'focus') {
+      focusGoal(unitId);
+    } else if (action === 'terminate') {
+      terminateGoal(unitId);
+    }
+  });
+
   function render(options = {}) {
     const preserveView = options?.preserveView === true;
     const state = YAH.state.state;
     const conv = state.conversation;
     const allBlocks = conv?.blocks || [];
-    // Parallel thread blocks live inside their group node's expanded grid.
+    // Parallel thread blocks (and any nested groups/nodes created inside a
+    // thread's branch) live inside their group node's expanded grid, never as
+    // separate blocks on the main canvas.
     const isThread = block => !!(YAH.groupUi && YAH.groupUi.isThreadBlock(block));
+    const blockById = new Map(allBlocks.map(block => [block.id, block]));
+    const inThreadBranch = block => {
+      let cur = block;
+      const seen = new Set();
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        if (isThread(cur)) return true;
+        cur = cur.parentBlockId ? blockById.get(cur.parentBlockId) : null;
+      }
+      return false;
+    };
     let drill = activeDrill();
     if (drill && drill.conversationId !== (conv?.id || '')) {
       drillLayers = [];
@@ -862,7 +998,7 @@
     }
     // Running background services live in a fixed bottom-left floating dock,
     // never in the canvas tree, chain stacks, selection chain, or edge layer.
-    const baseBlocks = allBlocks.filter(block => !isThread(block) && block.kind !== 'background' && !block.archivedAt);
+    const baseBlocks = allBlocks.filter(block => !inThreadBranch(block) && block.kind !== 'background' && !block.archivedAt);
     let drillIds = drill ? new Set(drill.blockIds) : null;
     let blocks = drillIds
       ? allBlocks.filter(block => drillIds.has(block.id) && block.kind !== 'background' && !block.archivedAt)
@@ -883,6 +1019,7 @@
       lastConversationId = conv?.id || '';
       userMovedView = false;
       auxSelectedId = '';
+      goalCollapsed.clear();
     }
     if (!blocks.length) {
       layoutData = null;
@@ -905,12 +1042,32 @@
       seenBlocks.add(block.id);
       const unit = unitByBlock.get(block.id);
       const inStack = unit?.type === 'stack';
+      const inGoal = unit?.type === 'goal';
       let el = nodeEls.get(block.id);
       if (!el) {
         el = createShell(block.id);
         nodeEls.set(block.id, el);
       }
-      if (inStack) {
+      if (inGoal) {
+        let wrapper = unitEls.get(unit.id);
+        if (!wrapper) {
+          wrapper = document.createElement('section');
+          wrapper.className = 'goal-box';
+          wrapper.dataset.unitId = unit.id;
+          wrapper.innerHTML = '<header class="goal-head"></header><div class="goal-body"><svg class="goal-wires" aria-hidden="true"></svg></div>';
+          wrapper._goalHead = wrapper.querySelector(':scope > .goal-head');
+          wrapper._goalBody = wrapper.querySelector(':scope > .goal-body');
+          wrapper._goalWires = wrapper.querySelector(':scope > .goal-body > .goal-wires');
+          nodesEl.appendChild(wrapper);
+          unitEls.set(unit.id, wrapper);
+        }
+        const body = wrapper._goalBody || wrapper;
+        if (el.parentNode !== body) body.appendChild(el);
+        el.classList.remove('chain-sheet');
+        el.style.removeProperty('--stack-y');
+        el.style.transform = '';
+        el.style.zIndex = '';
+      } else if (inStack) {
         let wrapper = unitEls.get(unit.id);
         if (!wrapper) {
           wrapper = document.createElement('div');
@@ -921,6 +1078,7 @@
         }
         if (el.parentNode !== wrapper) wrapper.appendChild(el);
         el.classList.add('chain-sheet');
+        el.style.removeProperty('top');
       } else {
         if (el.parentNode !== nodesEl) nodesEl.appendChild(el);
         el.classList.remove('chain-sheet');
@@ -945,15 +1103,87 @@
       const groupOpen = block.kind === 'group' && !!YAH.groupUi?.isExpanded?.(block.id);
       const cardClass = `node status-${block.status}${paused ? ' paused' : ''} role-${role}${groupOpen ? ' group-expanded' : ''}${optimistic ? ' optimistic' : ''}${virtual ? ' virtual' : ''}${isSelected ? ' selected' : ''}${inChain && !isSelected ? ' chain' : ''}${flashIds.has(block.id) ? ' flash' : ''}`;
       if (card.className !== cardClass) card.className = cardClass;
-      const shellClass = `node-shell status-${block.status}${paused ? ' paused' : ''} role-${role}${inStack ? ' chain-sheet' : ''}${isSelected ? ' sel' : ''}${inChain ? ' chain' : ''}${flashIds.has(block.id) ? ' flash' : ''}`;
+      const shellClass = `node-shell status-${block.status}${paused ? ' paused' : ''} role-${role}${inStack ? ' chain-sheet' : ''}${inGoal ? ' goal-node' : ''}${isSelected ? ' sel' : ''}${inChain ? ' chain' : ''}${flashIds.has(block.id) ? ' flash' : ''}`;
       if (el.className !== shellClass) el.className = shellClass;
-      applyNodeParts(card, YAH.nodeCard.parts(block, role, allBlocks));
+      const parts = inGoal && YAH.nodeCard.goalParts
+        ? YAH.nodeCard.goalParts(block, role, allBlocks)
+        : YAH.nodeCard.parts(block, role, allBlocks);
+      applyNodeParts(card, parts);
       if (block.kind === 'group' && YAH.groupUi) YAH.groupUi.sync(el, block, allBlocks);
     }
 
-    // Phase 2: long chains keep only the latest two sheets visible and fold
-    // older ones into the count circle. Visible sheets are placed one under
-    // another with their full measured height + a small gap, never overlapping.
+    // Phase 2a: goal frames. Every member block stays visible inside its goal
+    // frame (header + vertical 252px card column); only an explicit fold hides
+    // the body. Wrapper height is measured after the body is laid out.
+    const goalInfos = new Map();
+    const GOAL_CARD_GAP = 18;
+    for (const unit of units) {
+      if (unit.type !== 'goal') continue;
+      const wrapper = unitEls.get(unit.id);
+      if (!wrapper) continue;
+      const members = unit.blockIds.map(id => byId.get(id)).filter(Boolean);
+      const collapsed = goalCollapsed.has(unit.id);
+      const info = {
+        members,
+        collapsed,
+        orchCount: members.filter(block => block.kind === 'task').length,
+        groupCount: members.filter(block => block.kind === 'group').length,
+        canTerminate: members.some(isActiveGoalBlock),
+      };
+      wrapper.className = `goal-box goal-${goalStatusOf(members)}${collapsed ? ' collapsed' : ''}`;
+      const head = wrapper._goalHead;
+      if (head) {
+        const html = goalHeaderHtml(info);
+        if (wrapper._headSig !== html) {
+          wrapper._headSig = html;
+          head.innerHTML = html;
+        }
+      }
+      const body = wrapper._goalBody;
+      const wires = wrapper._goalWires;
+      const positions = [];
+      let contentHeight = 0;
+      if (!collapsed) {
+        let cursorY = 0;
+        for (const block of members) {
+          const shell = nodeEls.get(block.id);
+          if (!shell) continue;
+          const height = shell.offsetHeight || 96;
+          positions.push({ block, shell, y: cursorY, height });
+          cursorY += height + GOAL_CARD_GAP;
+        }
+        contentHeight = positions.length ? Math.max(0, cursorY - GOAL_CARD_GAP) : 0;
+      }
+      if (body) body.style.height = `${contentHeight}px`;
+      for (const item of positions) {
+        item.shell.style.left = '0px';
+        item.shell.style.top = `${item.y}px`;
+      }
+      if (wires) {
+        const wireW = NODE_W;
+        const wireHtml = [];
+        for (let i = 1; i < positions.length; i += 1) {
+          const prev = positions[i - 1];
+          const next = positions[i];
+          const x = wireW / 2;
+          const y1 = prev.y + prev.height + 1;
+          const y2 = next.y - 3;
+          if (y2 - y1 < 2) continue;
+          const isActive = chainIds.has(prev.block.id) && chainIds.has(next.block.id);
+          wireHtml.push(`<path class="goal-wire${isActive ? ' active' : ''}" d="M ${x} ${y1} L ${x} ${y2}"/>`);
+          wireHtml.push(`<path class="goal-wire-arrow${isActive ? ' active' : ''}" d="M ${x - 3.1} ${y2 - 4} L ${x} ${y2} L ${x + 3.1} ${y2 - 4}"/>`);
+        }
+        wires.setAttribute('width', String(wireW));
+        wires.setAttribute('height', String(contentHeight));
+        wires.setAttribute('viewBox', `0 0 ${wireW} ${contentHeight}`);
+        wires.innerHTML = wireHtml.join('');
+      }
+      goalInfos.set(unit.id, info);
+    }
+
+    // Phase 2b: legacy long chains keep only the latest two sheets visible and
+    // fold older ones into the count circle. Visible sheets are placed one
+    // under another with their full measured height + a small gap.
     const stackInfos = new Map();
     for (const unit of units) {
       if (unit.type !== 'stack') continue;
@@ -990,7 +1220,10 @@
     }
     const heights = {};
     for (const unit of units) {
-      if (unit.type === 'stack') {
+      if (unit.type === 'goal') {
+        const wrapper = unitEls.get(unit.id);
+        heights[unit.id] = wrapper ? (wrapper.offsetHeight || 34) : 34;
+      } else if (unit.type === 'stack') {
         const info = stackInfos.get(unit.id);
         heights[unit.id] = info ? info.reservedHeight : 130;
       } else {
@@ -1002,10 +1235,19 @@
     layoutData.units = units;
     layoutData.unitByBlock = unitByBlock;
     layoutData.stackInfos = stackInfos;
+    layoutData.goalInfos = goalInfos;
 
     for (const unit of units) {
       const pos = layoutData.positions.get(unit.id);
       if (!pos) continue;
+      if (unit.type === 'goal') {
+        const wrapper = unitEls.get(unit.id);
+        if (!wrapper) continue;
+        wrapper.style.left = `${pos.x}px`;
+        wrapper.style.top = `${pos.y}px`;
+        wrapper.style.width = `${pos.width}px`;
+        continue;
+      }
       if (unit.type === 'stack') {
         const wrapper = unitEls.get(unit.id);
         if (!wrapper) continue;
@@ -1052,6 +1294,7 @@
         for (const sheet of info?.sheets || []) {
           if (!sheet.shell) continue;
           sheet.shell.style.left = '0px';
+          sheet.shell.style.removeProperty('top');
           sheet.shell.classList.remove('stack-expanded');
         }
       } else {

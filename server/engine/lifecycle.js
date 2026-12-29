@@ -676,6 +676,42 @@ async function restartBlock(blockId) {
   return store.getBlock(blockId);
 }
 
+// Continue a finished fusion Orchestrator so the same node can dispatch the
+// next parallel round. The node stays the same Block; its prior group was its
+// parent, and a new group becomes its child (O -> W -> O -> W -> O).
+async function redispatchBlock(blockId) {
+  const block = store.getBlock(blockId);
+  if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+  if (block.kind !== 'task') throw Object.assign(new Error('only task blocks can redispatch'), { status: 400 });
+  if (active.has(blockId)) throw Object.assign(new Error('block is already running'), { status: 409 });
+  if (String(block.inputMeta?.agentId || '') !== 'orch') {
+    throw Object.assign(new Error('only Orchestrator blocks can redispatch'), { status: 400 });
+  }
+  if (block.status !== 'done' || block.inputMeta?.terminated) {
+    throw Object.assign(new Error('只有已完成的 Orchestrator 可以再次分派并行任务'), { status: 409 });
+  }
+  const meta = { ...(block.inputMeta || {}) };
+  const currentGroupId = String(meta.dispatchGroupId || '').trim();
+  if (currentGroupId) throw Object.assign(new Error('该 Orchestrator 已分派过后续并行任务'), { status: 409 });
+  const childGroup = store.listBlocks(block.conversationId)
+    .find(item => item && item.kind === 'group' && item.parentBlockId === block.id);
+  if (childGroup) throw Object.assign(new Error('该 Orchestrator 已分派过后续并行任务'), { status: 409 });
+  delete meta.pausedAt;
+  delete meta.pauseRequestedAt;
+  delete meta.restartPending;
+  meta.redispatchRequested = true;
+  meta.pipelinePhase = 'working';
+  summaryJobs.invalidateSummary(blockId);
+  store.updateBlock(blockId, { inputMeta: meta, pending: null, error: null, endedAt: null });
+  blockRunner.publishBlock(store.getBlock(blockId));
+  publishProjects();
+  const message = '请基于当前分支的最新状态，再次调用 dispatch_tasks 分派下一轮并行任务。';
+  const run = continueBlock(blockId, message);
+  if (run && typeof run.catch === 'function') run.catch(error => console.error('redispatch continuation failed:', error?.message || error));
+  await new Promise(resolve => setImmediate(resolve));
+  return store.getBlock(blockId);
+}
+
 // Delete a block together with every downstream block in its conversation
 // (parent-chain descendants). Active work in that subtree is aborted first.
 async function deleteBlock(blockId) {
@@ -788,5 +824,6 @@ module.exports = {
   terminateBlock,
   pauseBlock,
   restartBlock,
+  redispatchBlock,
   deleteBlock,
 };
