@@ -620,7 +620,8 @@
     spaceOverlay.setAttribute('aria-hidden', 'false');
     document.body.classList.add('space-open');
     createVirtualDraft(parent?.id || null, spaceInput.value || '');
-    YAH.canvas.render();
+    if (virtualDraftId) YAH.canvas.selectChain?.(virtualDraftId);
+    else YAH.canvas.render();
     if (virtualDraftId) YAH.canvas.focusBlock(virtualDraftId, { scale: 1.15 });
     else if (parent?.id) YAH.canvas.focusBlock(parent.id, { scale: 1.15 });
     autoGrowSpace();
@@ -653,7 +654,6 @@
     if (!activeConv) { spaceError.textContent = '请先新建或选择一个任务'; return; }
     const projectId = activeConv.projectId || spaceProjectId || currentProjectId();
     const parentId = spaceParentId;
-    const parentBlock = parentId ? YAH.state.blockById(parentId) : null;
     const firstRequirement = !(activeConv.blocks || []).some(block => block.kind === 'task' && !block.inputMeta?.virtual);
     const agentRoot = (activeConv.blocks || []).find(block => block.kind === 'agent') || null;
     const optimistic = createOptimisticBlock(activeConv, parentId || agentRoot?.id || null, text);
@@ -666,7 +666,8 @@
     closeSpace();
     YAH.state.upsertBlock(optimistic);
     if (firstRequirement) YAH.canvas.resetView();
-    YAH.canvas.render();
+    if (YAH.canvas.selectChain) YAH.canvas.selectChain(optimistic.id);
+    else YAH.canvas.render();
     try {
       let res;
       if (parentId) {
@@ -684,10 +685,11 @@
       saveActive();
       if (firstRequirement) YAH.canvas.resetView();
       YAH.sidebar.render();
-      YAH.canvas.render();
+      if (res.block?.id && YAH.canvas.selectChain) YAH.canvas.selectChain(res.block.id, { keepSelection: true });
+      else YAH.canvas.render();
       YAH.questionDrawer.render();
       if (res.block?.id) {
-        requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: firstRequirement || parentBlock?.kind === 'agent' }));
+        requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: false }));
       }
     } catch (error) {
       removeOptimisticBlock(optimistic.id);

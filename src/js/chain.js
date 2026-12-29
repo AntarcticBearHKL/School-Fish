@@ -20,6 +20,8 @@
   const qJumpBtn = document.getElementById('chain-question-jump');
   const qJumpEl = document.getElementById('chain-qjump');
   const qJumpListEl = document.getElementById('chain-qjump-list');
+  const prevChainBtn = document.getElementById('chain-prev');
+  const nextChainBtn = document.getElementById('chain-next');
   const newQuestionBtn = document.getElementById('chain-new-question');
   const forkOriginBtn = document.getElementById('chain-fork-origin');
   const forkBoxEl = document.getElementById('chain-fork-box');
@@ -64,8 +66,11 @@
   };
 
   const scrollPositions = new Map();
+  const selectedChainByConv = new Map();
   let lastConvId = '';
-  let lastListHtml = '';
+  let lastChainId = '';
+  let selectedChainId = '';
+  let lastListKey = '';
   let auxSelectedId = '';
   let floatingToolbarSig = '';
   let backgroundDockSig = '';
@@ -119,32 +124,66 @@
     return !parent || parent.kind === 'agent';
   }
 
-  function questionsOf(blocks, allBlocks) {
+  function chainsOf(blocks, allBlocks) {
     const byId = new Map((allBlocks || []).map(block => [block.id, block]));
-    const starts = [];
+    const chains = [];
     blocks.forEach((block, index) => {
       if (!isQuestionStart(block, byId)) return;
       const nextIndex = blocks.findIndex((item, j) => j > index && isQuestionStart(item, byId));
       const segment = blocks.slice(index, nextIndex > 0 ? nextIndex : blocks.length);
-      starts.push({
+      const meta = block.inputMeta || {};
+      const draft = meta.virtual === true;
+      const title = String(meta.question || '').trim()
+        || (draft ? '新问题' : '')
+        || YAH.nodeCard.cleanInline(block.input || '')
+        || meta.title
+        || block.id;
+      chains.push({
+        id: block.id,
         blockId: block.id,
-        title: String(block.inputMeta?.question || '').trim() || YAH.nodeCard.cleanInline(block.input || '') || block.inputMeta?.title || block.id,
+        title,
         status: block.status || 'done',
-        paused: !!(block.inputMeta?.pausedAt || block.inputMeta?.pauseRequestedAt),
+        paused: !!(meta.pausedAt || meta.pauseRequestedAt),
+        virtual: draft,
+        optimistic: meta.optimistic === true,
         o: segment.filter(item => item.kind === 'task').length,
         w: segment.filter(item => item.kind === 'group').length,
+        blocks: segment,
       });
     });
-    return starts;
+    if (!chains.length && blocks.length) {
+      const first = blocks[0];
+      chains.push({
+        id: first.id,
+        blockId: first.id,
+        title: '当前链',
+        status: first.status || 'done',
+        paused: false,
+        virtual: false,
+        optimistic: false,
+        o: blocks.filter(item => item.kind === 'task').length,
+        w: blocks.filter(item => item.kind === 'group').length,
+        blocks: blocks.slice(),
+      });
+    }
+    return chains;
   }
 
-  function setHeader(conv, allBlocks) {
+  function setHeader(conv, allBlocks, chains, currentChainId) {
     if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未选择任务';
+    const chainIndex = chains.findIndex(chain => chain.id === currentChainId);
+    const currentChain = chainIndex >= 0 ? chains[chainIndex] : null;
+    if (qJumpBtn) {
+      qJumpBtn.textContent = chains.length ? `链 ${chainIndex + 1}/${chains.length}` : '链 0';
+      qJumpBtn.disabled = !chains.length;
+      qJumpBtn.title = currentChain ? `切换链 · ${currentChain.title}` : '切换链';
+    }
+    if (prevChainBtn) prevChainBtn.disabled = !chains.length || chainIndex <= 0;
+    if (nextChainBtn) nextChainBtn.disabled = !chains.length || chainIndex < 0 || chainIndex >= chains.length - 1;
     if (!conv) {
       if (statusEl) statusEl.textContent = '—';
       if (branchEl) branchEl.textContent = '';
       if (dotEl) dotEl.className = 'chain-dot';
-      if (qJumpBtn) { qJumpBtn.textContent = '问题 0'; qJumpBtn.disabled = true; }
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
       return;
@@ -168,11 +207,6 @@
     if (branchEl) {
       branchEl.textContent = branch;
       branchEl.title = branch ? `画布分支 ${branch}` : '';
-    }
-    const questions = questionsOf(blocks, allBlocks);
-    if (qJumpBtn) {
-      qJumpBtn.textContent = `问题 ${questions.length}`;
-      qJumpBtn.disabled = !questions.length;
     }
     const forked = (allBlocks || []).find(b => b && b.inputMeta?.forkedFrom);
     if (forked && forkOriginBtn) {
@@ -221,29 +255,61 @@
     const conv = YAH.state.state.conversation;
     const allBlocks = conv?.blocks || [];
     const convId = conv?.id || '';
-    setHeader(conv, allBlocks);
+    const allVisible = visibleChainBlocks(allBlocks);
+    const chains = chainsOf(allVisible, allBlocks);
+    const convChanged = convId !== lastConvId;
+    const previousChainId = selectedChainId;
+    const previousLastChainId = lastChainId;
+    const newLastChainId = chains[chains.length - 1]?.id || '';
 
-    const blocks = visibleChainBlocks(allBlocks);
+    let chainId = '';
+    if (options.chainId && chains.some(chain => chain.id === options.chainId)) {
+      chainId = options.chainId;
+    } else if (convChanged) {
+      const stored = selectedChainByConv.get(convId) || '';
+      chainId = chains.some(chain => chain.id === stored) ? stored : newLastChainId;
+    } else {
+      const stored = selectedChainByConv.get(convId) || selectedChainId;
+      if (chains.some(chain => chain.id === stored)) {
+        chainId = stored;
+        // If the user was on the latest chain, follow a newly appended chain
+        // (new question, optimistic block, or draft) automatically.
+        if (previousLastChainId && newLastChainId && newLastChainId !== previousLastChainId && stored === previousLastChainId) {
+          chainId = newLastChainId;
+        }
+      } else {
+        chainId = newLastChainId;
+      }
+    }
+    selectedChainId = chainId;
+    if (convId) selectedChainByConv.set(convId, chainId);
+    lastChainId = newLastChainId;
+
+    const currentChain = chains.find(chain => chain.id === chainId) || null;
+    const blocks = currentChain ? currentChain.blocks : [];
+    setHeader(conv, allBlocks, chains, chainId);
+
     const byId = new Map(allBlocks.map(block => [block.id, block]));
     const selectedSet = new Set(selectedIds());
     const html = blocks.length
       ? blocks.map(block => renderCard(block, allBlocks, isQuestionStart(block, byId), selectedSet)).join('')
       : `<div class="chain-empty">${conv ? '这个任务还没有 Block' : '从左栏选择一个任务'}</div>`;
 
-    const convChanged = convId !== lastConvId;
+    const chainChanged = convChanged || chainId !== previousChainId;
     const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
     const previousScroll = scrollEl ? scrollEl.scrollTop : 0;
+    const listKey = `${convId}|${chainId}|${html}`;
 
-    if (html !== lastListHtml || convChanged) {
-      lastListHtml = html;
+    if (listKey !== lastListKey) {
+      lastListKey = listKey;
       if (listEl) listEl.innerHTML = html;
     }
-    if (convChanged) {
-      lastConvId = convId;
+    lastConvId = convId;
+    if (chainChanged) {
       closeFork();
-      closeQuestionJump();
-      const saved = scrollPositions.get(convId);
-      if (scrollEl) scrollEl.scrollTop = Number.isFinite(saved) ? saved : scrollEl.scrollHeight;
+      if (convChanged) closeQuestionJump();
+      const saved = scrollPositions.get(`${convId}:${chainId}`);
+      if (scrollEl) scrollEl.scrollTop = Number.isFinite(saved) ? saved : 0;
     } else if (scrollEl && wasNearBottom && !options.keepScroll) {
       scrollEl.scrollTop = scrollEl.scrollHeight;
     } else if (scrollEl && options.keepScroll) {
@@ -251,7 +317,7 @@
     }
 
     // Keep an open parallel-thread overlay in sync with streaming updates.
-    for (const block of blocks) {
+    for (const block of allVisible) {
       if (block.kind === 'group' && YAH.groupUi?.isExpanded?.(block.id)) {
         try { YAH.groupUi.sync(null, block, allBlocks); } catch (_) {}
       }
@@ -261,6 +327,26 @@
     updateFloatingToolbar();
     if (!qJumpEl?.hidden) renderQuestionJump();
     try { YAH.board?.render?.(); } catch (_) {}
+  }
+
+  function selectChain(chainId, { keepSelection = false } = {}) {
+    if (!chainId) return false;
+    const convId = YAH.state.state.conversation?.id || '';
+    if (!convId) return false;
+    if (!keepSelection) YAH.state.clearSelection();
+    selectedChainByConv.set(convId, chainId);
+    selectedChainId = chainId;
+    render({ chainId });
+    return true;
+  }
+
+  function stepChain(delta) {
+    const conv = YAH.state.state.conversation;
+    if (!conv) return;
+    const chains = chainsOf(visibleChainBlocks(conv.blocks || []), conv.blocks || []);
+    const index = chains.findIndex(chain => chain.id === selectedChainId);
+    const next = chains[index + delta];
+    if (next) selectChain(next.id);
   }
 
   /* ---------------- selection / toolbar ---------------- */
@@ -427,15 +513,21 @@
     callbacks.onSelect(card.dataset.backgroundId, { additive: false });
   });
 
-  /* ---------------- question jump ---------------- */
+  /* ---------------- chain switcher ---------------- */
   function renderQuestionJump() {
     if (!qJumpListEl) return;
     const allBlocks = allBlocksOfActive();
-    const blocks = visibleChainBlocks(allBlocks);
-    const questions = questionsOf(blocks, allBlocks);
-    qJumpListEl.innerHTML = questions.map(q => {
-      const dot = q.status === 'running' || q.status === 'waiting' ? 'run' : q.status === 'error' ? 'error' : 'done';
-      return `<button class="chain-qjump-item${dot === 'run' ? ' run' : ''}" type="button" data-qblock="${YAH.dom.esc(q.blockId)}"><i class="${dot}"></i><span>${YAH.dom.esc(q.title)}</span><em>O${q.o}·W${q.w}</em></button>`;
+    const chains = chainsOf(visibleChainBlocks(allBlocks), allBlocks);
+    qJumpListEl.innerHTML = chains.map(chain => {
+      const dot = chain.virtual || chain.optimistic
+        ? 'idle'
+        : chain.status === 'running' || chain.status === 'waiting'
+          ? 'run'
+          : chain.status === 'error'
+            ? 'error'
+            : 'done';
+      const active = chain.id === selectedChainId;
+      return `<button class="chain-qjump-item${dot === 'run' ? ' run' : ''}${active ? ' active' : ''}" type="button" data-qblock="${YAH.dom.esc(chain.id)}"><i class="${dot}"></i><span>${YAH.dom.esc(chain.title)}</span><em>O${chain.o}·W${chain.w}</em></button>`;
     }).join('');
   }
   function closeQuestionJump() {
@@ -453,7 +545,16 @@
     const item = ev.target.closest('[data-qblock]');
     if (!item) return;
     closeQuestionJump();
-    highlightBlock(item.dataset.qblock, { scroll: true, center: true });
+    selectChain(item.dataset.qblock);
+    highlightBlock(item.dataset.qblock, { scroll: true, center: false });
+  });
+  prevChainBtn?.addEventListener('click', ev => {
+    ev.stopPropagation();
+    stepChain(-1);
+  });
+  nextChainBtn?.addEventListener('click', ev => {
+    ev.stopPropagation();
+    stepChain(1);
   });
   document.addEventListener('click', ev => {
     if (!ev.target.closest?.('#chain-qjump') && !ev.target.closest?.('#chain-question-jump')) closeQuestionJump();
@@ -562,7 +663,7 @@
     if (card) card.classList.remove('dragging');
   });
   scrollEl?.addEventListener('scroll', () => {
-    if (lastConvId) scrollPositions.set(lastConvId, scrollEl.scrollTop);
+    if (lastConvId) scrollPositions.set(`${lastConvId}:${selectedChainId}`, scrollEl.scrollTop);
   });
 
   taskBtn?.addEventListener('click', () => callbacks.onOpenTaskSwitcher?.());
@@ -588,6 +689,16 @@
   }
   function highlightBlock(blockId, { scroll = true, center = false } = {}) {
     if (!blockId) return false;
+    const conv = YAH.state.state.conversation;
+    const allBlocks = conv?.blocks || [];
+    const chains = chainsOf(visibleChainBlocks(allBlocks), allBlocks);
+    const owner = chains.find(chain => chain.blocks.some(block => block.id === blockId));
+    if (!owner) return false;
+    if (owner.id !== selectedChainId) {
+      selectedChainByConv.set(conv.id, owner.id);
+      selectedChainId = owner.id;
+      render({ chainId: owner.id, keepScroll: true });
+    }
     const card = listEl?.querySelector(`.chain-card[data-block-id="${CSS.escape(blockId)}"]`);
     if (!card) return false;
     // Scroll only the chain list; scrollIntoView would also scroll the
@@ -641,5 +752,7 @@
     refreshFloatingToolbar: updateFloatingToolbar,
     openReport: openReportFor,
     openFork,
+    selectChain,
+    stepChain,
   };
 })();
