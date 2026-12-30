@@ -320,6 +320,8 @@ function dispatchTasks(parentBlockId, args = {}) {
     },
   });
 
+  // Dispatched tasks are always executed by this project's own Worker Agent.
+  const workerConfig = agents.resolveProjectAgent(ctx.project.id, 'worker');
   const created = [];
   const childIds = [];
   for (let i = 0; i < items.length; i += 1) {
@@ -330,8 +332,7 @@ function dispatchTasks(parentBlockId, args = {}) {
       kind: 'task',
       input: item.input,
       skills: [],
-      // Dispatched tasks are always executed by Worker nodes.
-      tools: agents.resolveAgent('worker').tools,
+      tools: workerConfig.tools,
       sender: { kind: 'agent', name: '并行子任务' },
       status: 'queued',
       inputMeta: {
@@ -340,7 +341,8 @@ function dispatchTasks(parentBlockId, args = {}) {
         // the orchestrator's agentId so the auto-created result node reports
         // back as 编排者.
         agentId: 'worker',
-        agentName: 'Worker',
+        agentKey: workerConfig.agentId,
+        agentName: workerConfig.name || 'Worker',
         worktreeId: planned[i].worktreeId,
         worktreeBranch: planned[i].worktreeBranch,
         threadGroupId: groupBlock.id,

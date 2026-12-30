@@ -119,7 +119,7 @@ function insertSkillVersion(id, current, next) {
   return { ...getSkill(id), changed: true };
 }
 
-function createSkill({ id: requestedId, name, description = '', content, note = '', agentId = null } = {}) {
+function createSkill({ id: requestedId, name, description = '', content, note = '', agentId = null, required = false } = {}) {
   if (!agentId) throw Object.assign(new Error('agentId is required'), { status: 400 });
   const db = getDb();
   const sid = clip(requestedId || '').trim() || `skill.${require('node:crypto').randomUUID().slice(0, 8)}`;
@@ -131,7 +131,7 @@ function createSkill({ id: requestedId, name, description = '', content, note = 
   const ts = now();
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare("INSERT INTO skills (id, latest_version, status, owner_agent_id, created_at, updated_at) VALUES (?, 1, 'active', ?, ?, ?)").run(sid, agentId || null, ts, ts);
+    db.prepare("INSERT INTO skills (id, latest_version, status, owner_agent_id, is_required, created_at, updated_at) VALUES (?, 1, 'active', ?, ?, ?, ?)").run(sid, agentId || null, required ? 1 : 0, ts, ts);
     db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, 1, ?, ?, ?, ?, ?, ?)').run(
       sid, cleanName, clip(description, 500), serializeSkillItems(items), hashSkillItems(items), ts, clip(note, 500)
     );
@@ -224,6 +224,31 @@ function deprecateSkill(id) {
   return changed ? getSkill(id) : null;
 }
 
+// Remove every skill (and its immutable versions) owned by the given agents.
+// Used when a project is deleted so its two project agents leave no orphans.
+function deleteSkillsByOwner(ownerAgentIds) {
+  const ids = (Array.isArray(ownerAgentIds) ? ownerAgentIds : [ownerAgentIds]).map(String).filter(Boolean);
+  if (!ids.length) return 0;
+  const db = getDb();
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = db.prepare(`SELECT id FROM skills WHERE owner_agent_id IN (${placeholders})`).all(...ids);
+  if (!rows.length) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const deleteVersions = db.prepare('DELETE FROM skill_versions WHERE skill_id = ?');
+    const deleteSkill = db.prepare('DELETE FROM skills WHERE id = ?');
+    for (const row of rows) {
+      deleteVersions.run(row.id);
+      deleteSkill.run(row.id);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch (_) {}
+    throw error;
+  }
+  return rows.length;
+}
+
 function resolveSkills(refs) {
   const out = [];
   for (const ref of Array.isArray(refs) ? refs : []) {
@@ -258,7 +283,7 @@ function validateSkillRefs(refs) {
 
 module.exports = {
   getSkill, listSkills, listSkillVersions, createSkill, updateSkill, deprecateSkill,
-  addSkillItem, updateSkillItem, deleteSkillItem,
+  addSkillItem, updateSkillItem, deleteSkillItem, deleteSkillsByOwner,
   resolveSkills, validateSkillRefs,
   toSkillItems, serializeSkillItems, parseSkillContent, hashSkillItems,
 };

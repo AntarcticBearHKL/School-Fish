@@ -173,6 +173,10 @@ async function pauseWithPending(blockId, runtime, saver, pending) {
 
 async function runModelRound(blockId, runtime, signal, saver) {
   const block = store.getBlock(blockId);
+  // Rebuild the system prompt from this project Agent's live prompts on every
+  // round so prompt/skill edits made while the Block is running apply to the
+  // next model request.
+  prompt.refreshSystemMessage(runtime.working, block);
   // Global built-in tools plus the Agent's live custom Python tools. Resolved
   // per round so a tool registered during this Block is callable right away.
   const toolDefs = agentTools.definitionsForBlock(block);

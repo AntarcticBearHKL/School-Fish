@@ -80,7 +80,13 @@
     deleteBlock: (blockId) => request('DELETE', `/api/blocks/${encodeURIComponent(blockId)}`),
     getBlock: (blockId) => request('GET', `/api/blocks/${encodeURIComponent(blockId)}`),
     getBlockWorktree: (blockId) => request('GET', `/api/blocks/${encodeURIComponent(blockId)}/worktree`),
-    getAgents: () => request('GET', '/api/agents'),
+    getAgents: (options = {}) => {
+      const params = new URLSearchParams();
+      if (options.projectId) params.set('projectId', options.projectId);
+      if (options.scope) params.set('scope', options.scope);
+      const query = params.toString();
+      return request('GET', `/api/agents${query ? `?${query}` : ''}`);
+    },
     getBoard: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/board`),
     createBoardItem: (projectId, payload) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/board/items`, payload),
     clearBoardItems: (projectId, kinds) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/board/clear`, { kinds }),

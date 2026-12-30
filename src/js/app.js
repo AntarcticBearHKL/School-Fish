@@ -458,20 +458,20 @@
     window.open(`/window.html?window=env&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=620,height=360');
   }
 
-  function agentWindowTarget(agentId, agentName) {
-    const fallback = S.agents?.[0] || {};
-    const id = String(agentId || fallback.id || 'worker').trim();
-    const name = String(agentName || fallback.name || id).trim();
-    return { id, name };
-  }
-
-  function openAgentConfigWindow(agentId = 'worker', agentName = '') {
-    const target = agentWindowTarget(agentId, agentName);
+  // Open the Agent window for one project (projectId given) or for the System
+  // Agent templates (projectId empty). Each project always has only its own
+  // Worker + Orchestrator Agents.
+  function openAgentConfigWindow(agentId = 'worker', projectId = '') {
+    const id = String(agentId || 'worker').trim() || 'worker';
+    const pid = String(projectId || '').trim();
     if (window.yah?.openAgentConfigWindow) {
-      window.yah.openAgentConfigWindow({ agentId: target.id }).catch(() => {});
+      window.yah.openAgentConfigWindow(pid ? { agentId: id, projectId: pid } : { agentId: id, scope: 'system' }).catch(() => {});
       return;
     }
-    window.open(`/window.html?window=agent-config&agentId=${encodeURIComponent(target.id)}`, '_blank', 'popup=yes,width=1180,height=700');
+    const q = new URLSearchParams({ window: 'agent-config', agentId: id });
+    if (pid) q.set('projectId', pid);
+    else q.set('scope', 'system');
+    window.open(`/window.html?${q.toString()}`, '_blank', 'popup=yes,width=1180,height=700');
   }
 
   function openAuxWindow(kind) {
@@ -908,7 +908,7 @@
         { label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteProject(projectId) },
       ], x, y);
     },
-    onOpenAgentConfig: () => openAgentConfigWindow('worker'),
+    onOpenProjectAgent: projectId => openAgentConfigWindow('worker', projectId),
     onOpenTools: () => openAuxWindow('tools'),
     onOpenProvider: () => openAuxWindow('provider'),
     onOpenSettings: () => openAuxWindow('settings'),

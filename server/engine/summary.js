@@ -9,6 +9,7 @@ const events = require('./events');
 const model = require('../model');
 const workIndex = require('../work-index');
 const { summarySkillIdFor } = require('../agent-defaults');
+const agentScope = require('../agent-scope');
 const { localTranscriptText, estimateTokens } = require('../local-transcript');
 
 const TERMINAL = new Set(['done', 'error', 'cancelled']);
@@ -39,19 +40,25 @@ function nextGeneration(blockId) {
 
 function agentIdFor(block) {
   const meta = block?.inputMeta || {};
-  if (meta.agentId) return String(meta.agentId);
+  if (meta.agentId) return agentScope.normalizeRole(meta.agentId, 'worker');
   try {
     const chain = store.getChain(block.id);
     const agent = chain.find(item => item.kind === 'agent');
-    if (agent?.inputMeta?.agentId) return String(agent.inputMeta.agentId);
+    if (agent?.inputMeta?.agentId) return agentScope.normalizeRole(agent.inputMeta.agentId, 'worker');
   } catch (_) {}
   return 'worker';
 }
 
 function resolveSummarySkill(block) {
   const agentId = agentIdFor(block);
-  const ownId = summarySkillIdFor(agentId);
-  const skill = store.getSkill(ownId) || store.getSkill(summarySkillIdFor('worker'));
+  let projectId = '';
+  try {
+    projectId = store.getConversationRow(block.conversationId)?.project_id || '';
+  } catch (_) { projectId = ''; }
+  // The project's own Agent owns a Work Summary Skill cloned from the system
+  // template; fall back to the system template Skill for legacy blocks.
+  const ownId = summarySkillIdFor(projectId ? agentScope.projectAgentKey(projectId, agentId) : agentId);
+  const skill = store.getSkill(ownId) || store.getSkill(summarySkillIdFor(agentId)) || store.getSkill(summarySkillIdFor('worker'));
   if (!skill || !String(skill.status || 'active').includes('active')) return { agentId, skill: null };
   return { agentId, skill };
 }

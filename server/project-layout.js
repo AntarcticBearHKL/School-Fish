@@ -1,8 +1,9 @@
 'use strict';
 
 // Storage layout under <dataDir>:
-//   memory/<project>/   short-term project memory (work index lives in SQLite)
-//   agent/<agentId>/    per-agent memory files (created on demand)
+//   memory/<project>/             short-term project memory (work index lives in SQLite)
+//   agent/_system/<role>/         System Agent template (default prompts/tools for new projects)
+//   agent/<project>/<role>/       per-project Agent memory + custom tools (orch / worker)
 // Project code itself lives in the project's own directories. When a project
 // is created without .git, YAH runs `git init` and creates an initial commit
 // (needed as the baseline for per-Agent git worktrees). Existing repositories
@@ -13,6 +14,7 @@ const connection = require('./db/connection');
 
 const MEMORY_DIR = 'memory';
 const AGENT_DIR = 'agent';
+const SYSTEM_AGENT_DIR = '_system';
 
 function dataDir() {
   return path.resolve(connection.dataPath(''));
@@ -47,11 +49,14 @@ function orderedProjects(projects) {
 
 function folderNameFor(project, projects = []) {
   const base = safeFolderName(project?.name, project?.id || 'project');
-  const peers = orderedProjects(projects).filter(item => safeFolderName(item.name, item.id) === base);
+  const lower = base.toLowerCase();
+  const peers = orderedProjects(projects).filter(item => safeFolderName(item.name, item.id).toLowerCase() === lower);
   const index = peers.findIndex(item => item.id === project?.id);
-  if (index <= 0) return base;
-  const suffix = String(project?.id || '').replace(/[^A-Za-z0-9]/g, '').slice(-4) || String(index + 1);
-  return `${base}-${suffix}`;
+  const suffix = String(project?.id || '').replace(/[^A-Za-z0-9]/g, '').slice(-4) || String(Math.max(1, index + 1));
+  let name = index > 0 ? `${base}-${suffix}` : base;
+  // `_system` is reserved for the System Agent template folders.
+  if (name.toLowerCase() === SYSTEM_AGENT_DIR) name = `${base}-${suffix}`;
+  return name;
 }
 
 function workspaceDirFor(project) {
@@ -77,7 +82,7 @@ function pathsForProject(project, projects = []) {
   return {
     name,
     memoryDir: path.join(base.memoryRoot, name),
-    agentDir: base.agentRoot,
+    projectAgentDir: path.join(base.agentRoot, name),
     workspaceDir: workspaceDirFor(project),
     gitDir: gitDirFor(project),
   };
@@ -109,6 +114,7 @@ function ensureProjectLayout(project, projects = []) {
   ensureBaseLayout();
   const paths = pathsForProject(project, projects);
   fs.mkdirSync(paths.memoryDir, { recursive: true });
+  fs.mkdirSync(paths.projectAgentDir, { recursive: true });
   const git = ensureProjectGit(project);
   let mainBranch = '';
   try { mainBranch = require('./worktrees').ensureProjectMainBranch(project); } catch (_) {}
@@ -139,6 +145,7 @@ function syncProjectLayout(previous, current, projectsBefore = [], projectsAfter
     const oldPaths = pathsForProject(previous, projectsBefore);
     const newPaths = pathsForProject(current, projectsAfter);
     renameDirIfNeeded(oldPaths.memoryDir, newPaths.memoryDir);
+    renameDirIfNeeded(oldPaths.projectAgentDir, newPaths.projectAgentDir);
     if (previous.name !== current.name) {
       try { require('./worktrees').renameProjectWorktrees(previous, current, projectsBefore, projectsAfter); }
       catch (error) { console.error('project worktree rename failed:', error?.message || error); }
@@ -153,12 +160,14 @@ function removeProjectLayout(project, projects = []) {
   try { require('./worktrees').removeProjectWorktrees(project, projects); }
   catch (error) { console.error('project worktree cleanup failed:', error?.message || error); }
   fs.rmSync(paths.memoryDir, { recursive: true, force: true });
+  fs.rmSync(paths.projectAgentDir, { recursive: true, force: true });
   return true;
 }
 
 module.exports = {
   MEMORY_DIR,
   AGENT_DIR,
+  SYSTEM_AGENT_DIR,
   dataDir,
   basePaths,
   safeFolderName,

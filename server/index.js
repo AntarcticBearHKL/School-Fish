@@ -32,8 +32,8 @@ function start() {
   mark('store.init');
   rhsi.ensure();
   mark('rhsi.ensure');
-  require('./agent-tools').ensureAll();
-  mark('agent-tools.ensureAll');
+  require('./agents').ensureAll();
+  mark('agents.ensureAll');
   try { require('./tools/legacy/process').reconcileBackgroundBlocks(); } catch (error) { console.error('background reconcile failed:', error?.message || error); }
   mark('reconcileBackground');
   const hasActiveTasks = ['running', 'queued', 'waiting'].some(status => store.listBlocksWithStatus(status).length > 0);

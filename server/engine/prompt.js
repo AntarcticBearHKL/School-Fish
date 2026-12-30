@@ -7,6 +7,7 @@ const worktrees = require('../worktrees');
 const { localTranscriptMessages } = require('../local-transcript');
 const workIndex = require('../work-index');
 const agentsRegistry = require('../agents');
+const agentScope = require('../agent-scope');
 
 function skillDocsFromRefs(refs) {
   const docs = [];
@@ -17,13 +18,35 @@ function skillDocsFromRefs(refs) {
   return docs;
 }
 
-function docsForAgent(agentId) {
+function docsForAgent(agentKey) {
   try {
-    const resolved = agentsRegistry.resolveAgent(agentId || 'worker');
+    const resolved = agentsRegistry.resolveAgent(agentKey || 'worker');
     return skillDocsFromRefs(resolved.skills);
   } catch (_) {
     return [];
   }
+}
+
+function projectIdForNode(node) {
+  try {
+    const row = node?.conversationId ? store.getConversationRow(node.conversationId) : null;
+    return row?.project_id || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+// Resolve the live Agent descriptor for a chain node: project Agents are keyed
+// by the node's conversation project + the node's role, so edits to that
+// project's Agent prompts/tools apply immediately.
+function agentForNode(node) {
+  const role = agentScope.normalizeRole(node?.inputMeta?.agentId, 'worker');
+  const projectId = projectIdForNode(node);
+  if (projectId) {
+    const agent = agentsRegistry.getProjectAgent(projectId, role);
+    if (agent) return agent;
+  }
+  return agentsRegistry.getAgent(role);
 }
 
 function compactDocsFromNode(node) {
@@ -52,8 +75,8 @@ function nodeContent(node) {
   if (node.kind === 'compact') return { promptDocs: compactDocsFromNode(node) };
   if (node.kind === 'background') return { promptDocs: [] };
   if (node.kind === 'agent') {
-    const agentId = String(node.inputMeta?.agentId || 'worker');
-    const name = String(node.inputMeta?.agentName || agentsRegistry.getAgent(agentId)?.name || '');
+    const agent = agentForNode(node);
+    const name = String(node.inputMeta?.agentName || agent?.name || '');
     const docs = skillDocsFromRefs(node.skills).map(doc => ({
       ...doc,
       name: name ? `${name} · ${doc.name}` : doc.name,
@@ -61,9 +84,9 @@ function nodeContent(node) {
     return { promptDocs: docs };
   }
   if (node.kind === 'task' || node.kind === 'group') {
-    const agentId = String(node.inputMeta?.agentId || 'worker');
-    const name = String(agentsRegistry.getAgent(agentId)?.name || '');
-    const docs = docsForAgent(agentId).map(doc => ({
+    const agent = agentForNode(node);
+    const name = String(agent?.name || '');
+    const docs = docsForAgent(agent?.id || 'worker').map(doc => ({
       ...doc,
       name: name ? `${name} · ${doc.name}` : doc.name,
     }));
@@ -126,7 +149,8 @@ function runtimeContextForBlock(block) {
   const agentBlock = block?.kind === 'agent'
     ? block
     : (block?.id ? store.getChain(block.id, { compact: true }).find(item => item.kind === 'agent') : null);
-  const agentMeta = agentBlock?.inputMeta || {};
+  const ownMeta = (block?.kind === 'task' || block?.kind === 'group') && block?.inputMeta?.agentId ? block.inputMeta : null;
+  const agentMeta = ownMeta || agentBlock?.inputMeta || {};
   const agentName = String(agentMeta.agentName || '');
   const agentId = String(agentMeta.agentId || '');
   const vars = {

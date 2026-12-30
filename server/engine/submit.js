@@ -7,17 +7,33 @@
 // and otherwise stays queued until a terminal callback wakes it.
 const store = require('../store');
 const agents = require('../agents');
+const agentScope = require('../agent-scope');
 const memory = require('../memory');
 const worktrees = require('../worktrees');
 const events = require('./events');
 const lifecycle = require('./lifecycle');
 
+// Resolve an Agent inside a project: 'worker' / 'orch' (or a full agent key
+// such as 'prj_x.worker') always maps to the owning project's own Agent. When
+// there is no project context (legacy/system callers) fall back to the System
+// Agent role.
+function resolveAgentForProject(projectId, requested, fallbackRole = 'worker') {
+  const parsed = agentScope.parseAgentKey(requested);
+  const role = parsed?.role || agentScope.normalizeRole(requested, fallbackRole);
+  const pid = String(projectId || '').trim();
+  if (pid) {
+    const projectAgent = agents.getProjectAgent(pid, role);
+    if (projectAgent) return projectAgent;
+  }
+  return agents.getAgent(role) || agents.getAgent(fallbackRole) || agents.getAgent('worker');
+}
+
 function createAgentBlock(conversationId, agentId) {
-  const agent = agents.getAgent(agentId) || agents.getAgent('worker');
+  const convRow = store.getConversationRow(conversationId);
+  const agent = resolveAgentForProject(convRow?.project_id || '', agentId, 'worker');
   const config = agents.resolveAgent(agent.id);
   const ts = Date.now();
   let worktreeMeta = {};
-  const convRow = store.getConversationRow(conversationId);
   const project = convRow ? store.getProject(convRow.project_id) : null;
   if (project) {
     try {
@@ -34,7 +50,7 @@ function createAgentBlock(conversationId, agentId) {
     skills: config.skills,
     tools: config.tools,
     sender: { kind: 'agent', name: agent.name },
-    inputMeta: { agentId: agent.id, agentName: agent.name, ...worktreeMeta },
+    inputMeta: { agentId: agent.role, agentKey: agent.id, agentName: agent.name, ...worktreeMeta },
     status: 'done',
     startedAt: ts,
     endedAt: ts,
@@ -52,11 +68,9 @@ function ensureAgentBlock(conversationId, agentId) {
   return store.getBlock(created.id);
 }
 
-function resolveBlockConfig(input = {}, contextAgentId = 'worker') {
+function resolveBlockConfig(input = {}, contextAgentId = 'worker', projectId = '') {
   const explicitAgentId = input.agentId || input.agent || null;
-  const agent = (explicitAgentId && agents.getAgent(explicitAgentId))
-    || agents.getAgent(contextAgentId)
-    || agents.getAgent('worker');
+  const agent = resolveAgentForProject(projectId, explicitAgentId || contextAgentId, 'worker');
   const base = agents.resolveAgent(agent.id);
   // Explicit skill lists (used by tests / low-level API) keep their old
   // meaning only when no agent is named. Otherwise the agent's full prompt
@@ -68,7 +82,7 @@ function resolveBlockConfig(input = {}, contextAgentId = 'worker') {
   const tools = Array.isArray(input.tools)
     ? input.tools.map(String)
     : base.tools.map(String);
-  return { agentId: agent.id, skills, tools };
+  return { agentId: agent.role, agentKey: agent.id, agentName: agent.name, skills, tools };
 }
 
 // Creating a canvas creates an empty conversation: no Agent root, node or
@@ -82,7 +96,7 @@ function createTask(projectId, options = {}) {
   const conv = store.createConversation(project.id, '');
   let agentBlock = null;
   if (requestedAgentId) {
-    const agent = agents.getAgent(requestedAgentId) || agents.getAgent('worker');
+    const agent = resolveAgentForProject(project.id, requestedAgentId, 'worker');
     agentBlock = createAgentBlock(conv.id, agent.id);
   }
   const conversation = store.getConversation(conv.id);
@@ -97,7 +111,7 @@ function addAgentNode(conversationId, agentId = 'worker') {
   const convId = String(conversationId || '').trim();
   const conv = store.getConversation(convId);
   if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
-  const agent = agents.getAgent(agentId) || agents.getAgent('worker');
+  const agent = resolveAgentForProject(conv.projectId, agentId, 'worker');
   const block = createAgentBlock(conv.id, agent.id);
   events.publish({ type: 'block', block });
   events.publish({ type: 'projects', projects: store.listProjects() });
@@ -152,8 +166,9 @@ function submitBlock(input = {}) {
   const inputText = String(input.input ?? '').trim();
   if (!inputText) throw Object.assign(new Error('input is required'), { status: 400 });
   let agentBlock = null;
+  let projectId = '';
   if (!conversationId) {
-    const projectId = String(input.projectId || '').trim();
+    projectId = String(input.projectId || '').trim();
     const project = store.getProject(projectId);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
     if (parentBlockId) throw Object.assign(new Error('parentBlockId requires conversationId'), { status: 400 });
@@ -163,12 +178,18 @@ function submitBlock(input = {}) {
   } else {
     const conv = store.getConversation(conversationId);
     if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
+    const convRow = store.getConversationRow(conversationId);
+    projectId = convRow?.project_id || '';
     agentBlock = store.getAgentBlock(conversationId) || ensureAgentBlock(conversationId, input.agentId || 'orch');
   }
   if (!parentBlockId && agentBlock) parentBlockId = agentBlock.id;
   // Every new requirement starts with an 编排者 (orch) node; Worker nodes are
   // only created internally by dispatch_tasks.
-  const config = resolveBlockConfig({ ...input, agentId: input.agentId || 'orch' }, agentBlock?.inputMeta?.agentId || 'worker');
+  const config = resolveBlockConfig(
+    { ...input, agentId: input.agentId || 'orch' },
+    agentBlock?.inputMeta?.agentId || 'worker',
+    projectId,
+  );
   let parentBlock = null;
   if (parentBlockId) {
     parentBlock = store.getBlock(parentBlockId);
@@ -206,7 +227,7 @@ function submitBlock(input = {}) {
       }
     }
   }
-  const blockAgent = agents.getAgent(config.agentId) || null;
+  const blockAgent = agents.getAgent(config.agentKey) || null;
   const extraMeta = input.inputMeta && typeof input.inputMeta === 'object' ? input.inputMeta : {};
   let queueAfterRequirementId = '';
   if (extraMeta.requirement === true && parentBlock) {
@@ -246,7 +267,8 @@ function submitBlock(input = {}) {
   }
   const taskMeta = {
     agentId: config.agentId,
-    agentName: blockAgent?.name || config.agentId,
+    agentKey: config.agentKey || blockAgent?.id || '',
+    agentName: blockAgent?.name || config.agentName || config.agentId,
     ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
     ...extraMeta,
     ...(queueAfterRequirementId ? { queueAfterRequirementId } : {}),
@@ -336,7 +358,7 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
 
   const title = text.split(/\r?\n/)[0].trim().slice(0, 80) || '分叉任务';
   const conv = store.createConversation(project.id, title, { status: 'doing', requirementInput: text });
-  const agent = agents.getAgent('orch') || agents.getAgent('worker');
+  const agent = resolveAgentForProject(project.id, 'orch', 'orch');
   const config = agents.resolveAgent(agent.id);
   const ts = Date.now();
   const agentBlock = store.createBlock({
@@ -347,7 +369,7 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
     skills: config.skills,
     tools: config.tools,
     sender: { kind: 'agent', name: agent.name },
-    inputMeta: { agentId: agent.id, agentName: agent.name, ...worktreeMeta },
+    inputMeta: { agentId: agent.role, agentKey: agent.id, agentName: agent.name, ...worktreeMeta },
     status: 'done',
     startedAt: ts,
     endedAt: ts,

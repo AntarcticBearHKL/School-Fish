@@ -56,7 +56,7 @@ function contextForBlock(block, signal = null) {
     blockId: block.id,
     conversationId: block.conversationId,
     projectId: project?.id || conv?.projectId || null,
-    agentId: agentTools.agentIdForBlock(block),
+    agentId: agentTools.agentKeyForBlock(block),
     workspaceDirs,
     worktreePath,
     allowedTools: agentTools.effectiveToolNamesForBlock(block),
@@ -317,7 +317,7 @@ function completedResults(process) {
 function validateCall(block, call) {
   const parsed = parseArgs(call.arguments);
   if (!parsed.ok) return { outcome: failedItem(call, 'bad_arguments', parsed.error) };
-  const agentId = agentTools.agentIdForBlock(block);
+  const agentId = agentTools.agentKeyForBlock(block);
   const definition = agentTools.resolveTool(agentId, call.name) || tools.getTool(call.name);
   if (!definition) return { outcome: failedItem(call, 'unknown_tool', `unknown tool: ${call.name}`), args: parsed.value };
   const allowed = agentTools.effectiveToolNamesForBlock(block);

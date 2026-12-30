@@ -1806,6 +1806,14 @@
       </div>
       <div class="provider-form settings-form" data-window-drag>
         <section class="settings-section">
+          <h2 class="settings-section-title">System Agent</h2>
+          <p class="settings-hint">定义所有新项目初始 Worker / Orchestrator 的默认提示词、技能与工具模板。修改只影响之后新建的项目，已有项目各自独立、不受影响。</p>
+          <div class="settings-inline">
+            <button class="flat-btn" id="settings-agent-worker" type="button">Worker 模板</button>
+            <button class="flat-btn" id="settings-agent-orch" type="button">Orchestrator 模板</button>
+          </div>
+        </section>
+        <section class="settings-section">
           <h2 class="settings-section-title">GitHub</h2>
           <label class="field"><span class="field-label">GitHub Token</span><input class="text-input" id="settings-github-token" type="password" placeholder="${settings.hasGithubToken ? '已保存（留空保持不变）' : '粘贴 GitHub Token（ghp_… / github_pat_…）'}" autocomplete="new-password" spellcheck="false"></label>
           <div class="settings-inline">
@@ -1833,6 +1841,18 @@
     const stateEl = document.getElementById('settings-github-state');
     const clearBtn = document.getElementById('settings-clear-github');
     const openTokenBtn = document.getElementById('settings-open-github-token');
+    const systemWorkerBtn = document.getElementById('settings-agent-worker');
+    const systemOrchBtn = document.getElementById('settings-agent-orch');
+    const openSystemAgentConfig = agentId => {
+      const id = agentId === 'orch' ? 'orch' : 'worker';
+      if (window.yah?.openAgentConfigWindow) {
+        Promise.resolve(window.yah.openAgentConfigWindow({ scope: 'system', agentId: id })).catch(() => {});
+        return;
+      }
+      window.open(`/window.html?window=agent-config&scope=system&agentId=${id}`, '_blank', 'popup=yes,width=1180,height=700');
+    };
+    systemWorkerBtn?.addEventListener('click', () => openSystemAgentConfig('worker'));
+    systemOrchBtn?.addEventListener('click', () => openSystemAgentConfig('orch'));
     const gitBashStateEl = document.getElementById('settings-gitbash-state');
     const gitBashCheckBtn = document.getElementById('settings-gitbash-check');
     const gitBashLatestEl = document.getElementById('settings-gitbash-latest');

@@ -83,7 +83,7 @@
     if (notify) notifyCanvasResize();
   }
 
-  /* ---------------- system menu (Agent / Tools / Provider / Setting) ---------------- */
+  /* ---------------- system menu (Tools / Provider / Setting) ---------------- */
   function closeSystemMenu() {
     if (!systemMenu) return;
     systemMenu.classList.add('hidden');
@@ -126,8 +126,7 @@
       ev.stopPropagation();
       const kind = item.dataset.systemMenu;
       closeSystemMenu();
-      if (kind === 'agent') callbacks.onOpenAgentConfig?.();
-      else if (kind === 'tools') callbacks.onOpenTools?.();
+      if (kind === 'tools') callbacks.onOpenTools?.();
       else if (kind === 'provider') callbacks.onOpenProvider?.();
       else if (kind === 'settings') callbacks.onOpenSettings?.();
     });
@@ -227,6 +226,9 @@
     rhsiEl.innerHTML = `<section class="project-group${collapsed ? ' collapsed' : ''}" data-project="${esc(rhsiProject.id)}">
       <div class="project-row" data-open-project="${esc(rhsiProject.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(rhsiProject.directories?.join(' · ') || rhsiProject.name)}">
         <span class="project-name">${esc(rhsiProject.name)}</span>
+        <div class="project-icons">
+          <button class="project-icon-btn" type="button" data-project-agent="${esc(rhsiProject.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
+        </div>
       </div>
       <div class="project-roots">
         <div class="root-item${automationActive ? ' active' : ''}">
@@ -270,6 +272,7 @@
         <div class="project-row" data-open-project="${esc(project.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(project.directories?.join(' · ') || project.name)}">
           <span class="project-name">${esc(project.name)}</span>
           <div class="project-icons">
+            <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
             <button class="project-icon-btn" type="button" data-new-task="${esc(project.id)}" aria-label="新建任务" data-tip="新建任务">${ICONS.plus}</button>
             <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="环境变量" data-tip="环境变量">${ICONS.env}</button>
             <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="工作检索" data-tip="工作检索与记忆">${ICONS.memory}</button>
@@ -290,6 +293,13 @@
     callbacks.onConversationContextMenu?.(row.dataset.conversationRow, ev.clientX, ev.clientY);
   });
   rhsiEl?.addEventListener('click', ev => {
+    const agentBtn = ev.target.closest('[data-project-agent]');
+    if (agentBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      callbacks.onOpenProjectAgent?.(agentBtn.dataset.projectAgent);
+      return;
+    }
     const automation = ev.target.closest('[data-open-automation]');
     if (automation) {
       ev.preventDefault();
@@ -324,6 +334,13 @@
     callbacks.onProjectContextMenu?.(group.dataset.project, ev.clientX, ev.clientY);
   });
   projectsEl.addEventListener('click', ev => {
+    const agentBtn = ev.target.closest('[data-project-agent]');
+    if (agentBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      callbacks.onOpenProjectAgent?.(agentBtn.dataset.projectAgent);
+      return;
+    }
     const newTask = ev.target.closest('[data-new-task]');
     if (newTask) {
       ev.stopPropagation();

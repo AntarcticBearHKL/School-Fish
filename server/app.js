@@ -387,7 +387,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const agent = agents.getAgent(segments[2]);
     if (!agent) throw Object.assign(new Error('agent not found'), { status: 404 });
     if (!segments[4] && method === 'GET') {
-      return json(res, 200, { agentId: agent.id, entries: agentMemory.listEntries(agent.id) });
+      return json(res, 200, { agentId: agent.id, role: agent.role, scope: agent.scope, projectId: agent.projectId, entries: agentMemory.listEntries(agent.id) });
     }
     if (segments[4] === 'file' && !segments[5] && method === 'GET') {
       return json(res, 200, { entry: agentMemory.readEntry(agent.id, url.searchParams.get('path') || '') });
@@ -401,6 +401,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const created = store.createProject({ name: body.name, directories: body.directories });
     const before = store.listProjects();
     projectLayout.ensureProjectLayout(created, before);
+    // Every new project starts with its own fixed pair of Agents cloned from
+    // the System Agent templates.
+    try { agents.ensureProjectAgents(store.getProject(created.id) || created); }
+    catch (error) { console.error('project agent init failed:', error?.message || error); }
     rhsi.syncProjects();
     const projects = store.listProjects();
     const project = store.getProject(created.id);
@@ -558,6 +562,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       }
       try { await sandbox.cleanupProject(segments[2]); } catch (_) {}
       projectLayout.removeProjectLayout(project, projectsBefore);
+      try { agents.removeProjectAgents(project); } catch (error) { console.error('project agents cleanup failed:', error?.message || error); }
       try { board.clearProject(segments[2]); } catch (_) {}
       store.deleteProject(segments[2]);
       rhsi.syncProjects();
@@ -767,17 +772,19 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (!agentId) throw Object.assign(new Error('agentId is required'), { status: 400 });
     const agent = agents.getAgent(agentId);
     if (!agent) throw Object.assign(new Error('agent not found'), { status: 404 });
-    return { agentId: agent.id };
+    return { agentId: agent.id, agent };
   };
-  const skillsPayload = scope => ({ skills: store.listSkills(true, scope) });
+  const skillsPayload = scope => ({ skills: store.listSkills(true, { agentId: scope.agentId }) });
   if (pathname === '/api/skills' && method === 'GET') {
     const scope = skillScope(url, null);
-    return json(res, 200, { agentId: scope.agentId, skills: store.listSkills(url.searchParams.get('includeDeprecated') === '1', scope) });
+    return json(res, 200, { agentId: scope.agentId, skills: store.listSkills(url.searchParams.get('includeDeprecated') === '1', { agentId: scope.agentId }) });
   }
   if (pathname === '/api/skills' && method === 'POST') {
     const scope = skillScope(url, body);
+    const requestedId = String(body.id || '').trim() || `skill.${require('node:crypto').randomUUID().slice(0, 8)}`;
+    const id = agents.skillIdForNew(scope.agent, requestedId);
     const skill = store.createSkill({
-      id: body.id, name: body.name, description: body.description, content: body.content, note: body.note,
+      id, name: body.name, description: body.description, content: body.content, note: body.note,
       agentId: scope.agentId,
     });
     return json(res, 201, { skill, ...skillsPayload(scope) });
@@ -846,7 +853,19 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     return json(res, 200, { tools: tools.catalog(), groups: tools.groups() });
   }
   if (pathname === '/api/agents' && method === 'GET') {
-    return json(res, 200, { agents: agents.listAgents() });
+    const projectId = String(url.searchParams.get('projectId') || '').trim();
+    if (projectId) {
+      const project = store.getProject(projectId);
+      if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+      // Defensive: every project always has its fixed Worker + Orchestrator.
+      try { agents.ensureProjectAgents(project); } catch (error) { console.error('project agent init failed:', error?.message || error); }
+      return json(res, 200, {
+        scope: 'project',
+        project: { id: project.id, name: project.name, kind: project.kind },
+        agents: agents.listAgents(project.id),
+      });
+    }
+    return json(res, 200, { scope: 'system', agents: agents.listAgents() });
   }
 
   if (pathname === '/api/provider/runtime' && method === 'GET') {

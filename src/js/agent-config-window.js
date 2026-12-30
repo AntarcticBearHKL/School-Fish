@@ -1,7 +1,11 @@
 'use strict';
 
-// Unified Agent configuration window (opened from the system menu → Agent).
-// Left: agent list. Right: Skill / Memory / Tools tabs for the selected agent.
+// Unified Agent configuration window. Two scopes share this UI:
+//   - project scope (opened from the Agent button on each project row):
+//     shows that project's own Worker + Orchestrator Agents.
+//   - system scope (opened from Setting → System Agent): edits the templates
+//     every newly created project starts from.
+// Left: agent list. Right: Skill / (Memory) / Tools tabs for the selected agent.
 (function () {
   const YAH = (window.YAH = window.YAH || {});
 
@@ -12,12 +16,16 @@
     const params = new URLSearchParams(location.search);
     const subcontent = document.getElementById('subcontent');
     if (!subcontent) return;
+    const projectId = String(params.get('projectId') || '').trim();
+    const scope = projectId ? 'project' : 'system';
+    const isSystem = scope === 'system';
     const requestedAgent = String(params.get('agentId') || 'worker').trim() || 'worker';
 
     subcontent.innerHTML = `
       <div class="agentcfg">
         <aside class="agentcfg-side" data-window-drag>
-          <div class="agentcfg-side-title">Agent</div>
+          <div class="agentcfg-side-title" id="agentcfg-side-title">${isSystem ? 'System Agent' : '项目 Agent'}</div>
+          <div class="agentcfg-scope-name" id="agentcfg-scope-name">${isSystem ? '新项目默认模板' : ''}</div>
           <div class="agentcfg-agents" id="agentcfg-agents"></div>
         </aside>
         <section class="agentcfg-main">
@@ -38,11 +46,15 @@
       </div>`;
 
     const agentsEl = document.getElementById('agentcfg-agents');
+    const scopeNameEl = document.getElementById('agentcfg-scope-name');
     const titleEl = document.getElementById('agentcfg-title');
     const tabsEl = document.getElementById('agentcfg-tabs');
     const skillsHost = document.getElementById('agentcfg-skills');
     const memoryHost = document.getElementById('agentcfg-memory');
     const toolsHost = document.getElementById('agentcfg-tools');
+    // System Agent templates cover prompts/skills and custom Python tools;
+    // template memory files are not propagated to new projects.
+    if (isSystem) tabsEl.querySelector('[data-agent-tab="memory"]')?.remove();
     {
       const sk = (w, cls = '') => `<div class="sk-line${cls ? ` ${cls}` : ''}" style="width:${w}"></div>`;
       agentsEl.innerHTML = `<div class="sk-stack">${sk('72%', 'lg')}${sk('84%')}${sk('64%')}</div>`;
@@ -52,6 +64,7 @@
     }
 
     let agents = [];
+    let projectName = '';
     let activeAgentId = '';
     let activeTab = 'skills';
     let skillsMountedFor = '';
@@ -62,7 +75,9 @@
 
     function paneOf(name) { return subcontent.querySelector(`.agentcfg-pane[data-agent-pane="${name}"]`); }
     function setTab(name) {
-      activeTab = ['skills', 'memory', 'tools'].includes(name) ? name : 'skills';
+      let next = ['skills', 'memory', 'tools'].includes(name) ? name : 'skills';
+      if (isSystem && next === 'memory') next = 'skills';
+      activeTab = next;
       tabsEl.querySelectorAll('[data-agent-tab]').forEach(btn => {
         const on = btn.dataset.agentTab === activeTab;
         btn.classList.toggle('active', on);
@@ -199,7 +214,8 @@
       const agent = agents.find(item => item.id === agentId) || agents[0];
       if (!agent) return;
       activeAgentId = agent.id;
-      document.title = `${agent.name || agent.id} · Agent`;
+      const scopeLabel = isSystem ? 'System Agent' : (projectName || '项目 Agent');
+      document.title = `${agent.name || agent.id} · ${scopeLabel}`;
       titleEl.textContent = agent.name || agent.id;
       renderAgents();
       skillsMountedFor = '';
@@ -228,9 +244,15 @@
       } catch (_) {}
     }
     YAH.perf?.mark?.('agent-config-init');
-    api.getAgents().then(res => {
+    api.getAgents(isSystem ? { scope: 'system' } : { projectId }).then(res => {
       agents = Array.isArray(res?.agents) ? res.agents : [];
-      selectAgent(agents.some(agent => agent.id === requestedAgent) ? requestedAgent : (agents[0]?.id || ''));
+      projectName = String(res?.project?.name || '');
+      if (!isSystem) {
+        if (scopeNameEl) scopeNameEl.textContent = projectName || '项目 Agent';
+        if (projectName) document.title = `Agent · ${projectName}`;
+      }
+      const match = agents.find(agent => agent.id === requestedAgent || agent.role === requestedAgent) || agents[0];
+      selectAgent(match?.id || '');
       signalReady();
     }).catch(() => {
       agentsEl.innerHTML = '<div class="cat-empty">—</div>';

@@ -471,9 +471,22 @@ if (gotLock) {
       }
     });
     ipcMain.handle('window:open-agent-config', (_event, payload = {}) => {
-      const agentId = String(payload?.agentId || 'worker').trim() || 'worker';
-      const query = `window=agent-config&agentId=${encodeURIComponent(agentId)}&shell=electron`;
-      return openChildWindow('agent-config', query, { title: 'Agent', width: 1180, height: 700, minWidth: 860, minHeight: 560 });
+      const requested = String(payload?.agentId || 'worker').trim() || 'worker';
+      const role = /(?:^|\.)orch$/.test(requested) ? 'orch' : 'worker';
+      const projectId = String(payload?.projectId || '').trim();
+      const scope = projectId ? 'project' : 'system';
+      const query = new URLSearchParams({ window: 'agent-config', agentId: role, scope, shell: 'electron' });
+      if (projectId) query.set('projectId', projectId);
+      // One reusable Agent window per project + role (plus one per System Agent
+      // template role), so opening a specific Agent always selects that Agent.
+      const key = projectId ? `agent-config:project:${projectId}:${role}` : `agent-config:system:${role}`;
+      return openChildWindow(key, query.toString(), {
+        title: scope === 'project' ? 'Agent' : 'System Agent',
+        width: 1180,
+        height: 700,
+        minWidth: 860,
+        minHeight: 560,
+      });
     });
     ipcMain.handle('window:open-sandbox', (_event, payload = {}) => {
       const chainId = String(payload?.chainId || '').trim();

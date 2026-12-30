@@ -13,9 +13,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const store = require('./store');
 const connection = require('./db/connection');
 const agentMemory = require('./agent-memory');
+const agentScope = require('./agent-scope');
 const sandbox = require('./sandbox');
 const processGuard = require('./tools/process-guard');
 
@@ -377,15 +377,15 @@ function catalogForAgent(agentId) {
   }));
 }
 
-function agentIdForBlock(block) {
-  const metaId = String(block?.inputMeta?.agentId || '').trim();
-  if (metaId) return metaId;
-  if (block?.kind === 'agent') return 'worker';
+// Globally unique agent key of the agent that owns this Block: the project
+// agent (<projectId>.<role>) for project Blocks, or the system role fallback.
+function agentKeyForBlock(block) {
   try {
-    const chain = store.getChain(block.id);
-    const agent = chain.find(item => item.kind === 'agent');
-    return String(agent?.inputMeta?.agentId || 'worker');
-  } catch (_) { return 'worker'; }
+    const agents = require('./agents');
+    const agent = agents.agentForBlock(block);
+    if (agent?.id) return agent.id;
+  } catch (_) {}
+  return agentScope.normalizeRole(block?.inputMeta?.agentId, 'worker');
 }
 
 // Every agent can call every global built-in tool. On top of that it can call
@@ -394,7 +394,7 @@ function agentIdForBlock(block) {
 // older blocks / future dedicated tool sets.
 function effectiveToolNamesForBlock(block) {
   const registry = require('./tools/registry');
-  const agentId = agentIdForBlock(block);
+  const agentId = agentKeyForBlock(block);
   const names = [];
   const seen = new Set();
   const push = name => {
@@ -413,7 +413,7 @@ function definitionsForBlock(block) {
   const registry = require('./tools/registry');
   const names = effectiveToolNamesForBlock(block);
   const defs = registry.definitionsForNames(names);
-  const agentId = agentIdForBlock(block);
+  const agentId = agentKeyForBlock(block);
   const seen = new Set(defs.map(def => def.function?.name));
   for (const tool of listCustomTools(agentId)) {
     if (seen.has(tool.name)) continue;
@@ -434,7 +434,8 @@ module.exports = {
   deleteCustomTool,
   resolveTool,
   catalogForAgent,
-  agentIdForBlock,
+  agentKeyForBlock,
+  agentIdForBlock: agentKeyForBlock,
   effectiveToolNamesForBlock,
   definitionsForBlock,
 };

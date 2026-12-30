@@ -1,24 +1,38 @@
 'use strict';
 
-// Each agent has its own memory folder under <dataDir>/agent/<agentId>/.
-// The agent Memory window lists that folder and reads one file at a time.
+// Every agent has its own folder:
+//   System Agent template:  <dataDir>/agent/_system/<role>/
+//   Project Agent:          <dataDir>/agent/<project folder>/<role>/
+// The Memory window lists that folder and reads one file at a time; custom
+// Python tools live in its tools/ subfolder.
 const fs = require('node:fs');
 const path = require('node:path');
 const store = require('./store');
+const agentScope = require('./agent-scope');
+const projectLayout = require('./project-layout');
 
 const MAX_ENTRIES = 500;
 const MAX_READ_BYTES = 512 * 1024;
 
 function safeAgentId(agentId) {
   const id = String(agentId || '').trim();
-  if (!/^[A-Za-z0-9._-]+$/.test(id) || id === '.' || id === '..') {
+  if (!/^[A-Za-z0-9._-]+$/.test(id) || id === '.' || id === '..' || !agentScope.parseAgentKey(id)) {
     throw Object.assign(new Error('invalid agent id'), { status: 400 });
   }
   return id;
 }
 
 function rootDir(agentId) {
-  return path.resolve(store.dataPath('agent'), safeAgentId(agentId));
+  const key = safeAgentId(agentId);
+  const parsed = agentScope.parseAgentKey(key);
+  const base = projectLayout.basePaths();
+  if (parsed.scope === 'system') {
+    return path.resolve(base.agentRoot, projectLayout.SYSTEM_AGENT_DIR, parsed.role);
+  }
+  const project = store.getProject(parsed.projectId);
+  if (!project) throw Object.assign(new Error('agent not found'), { status: 404 });
+  const folder = projectLayout.folderNameFor(project, store.listProjectIdentities());
+  return path.resolve(base.agentRoot, folder, parsed.role);
 }
 
 function ensureRoot(agentId) {

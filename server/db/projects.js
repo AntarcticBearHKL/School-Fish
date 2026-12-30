@@ -62,6 +62,19 @@ function getProject(id) {
   return projectFromRow(getDb().prepare('SELECT * FROM projects WHERE id = ?').get(id));
 }
 
+// Lightweight project list (no conversations / blocks) for folder-name
+// resolution on hot paths such as per-round tool discovery.
+function listProjectIdentities() {
+  const rows = getDb().prepare('SELECT id, name, kind, sort_order, created_at FROM projects ORDER BY sort_order ASC, created_at ASC').all();
+  return rows.map(row => ({
+    id: row.id,
+    name: row.name,
+    kind: row.kind || 'normal',
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+  }));
+}
+
 function createProject({ name, directories } = {}) {
   const db = getDb();
   const cleanName = clip(name, 120).trim() || 'Untitled';
@@ -141,4 +154,4 @@ function deleteProject(id) {
   return db.prepare("DELETE FROM projects WHERE id = ? AND kind != 'rhsi'").run(id).changes > 0;
 }
 
-module.exports = { listProjects, getProject, createProject, createRhsiProject, updateProject, updateProjectMainBranch, updateProjectEnv, deleteProject };
+module.exports = { listProjects, listProjectIdentities, getProject, createProject, createRhsiProject, updateProject, updateProjectMainBranch, updateProjectEnv, deleteProject };
