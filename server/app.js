@@ -23,6 +23,7 @@ const shellConfig = require('./shell-config');
 const githubAuth = require('./github-token');
 const rhsi = require('./rhsi');
 const automation = require('./automation');
+const pairing = require('./pairing');
 const sandbox = require('./sandbox');
 const sandboxApi = require('./sandbox-api');
 
@@ -127,17 +128,75 @@ function sanitizeSettings() {
     hasApiKey: !!(settings.apiKey || process.env.OPENCODE_API_KEY),
     hasGithubToken: !!github.token,
     githubTokenSource: github.source,
-    shellType: settings.shellType || shellConfig.DEFAULT_SHELL_TYPE,
-    shellPath: settings.shellPath || '',
-    resolvedShell: shellConfig.describeShell(settings),
+    gitBash: shellConfig.gitBashStatus(),
+    resolvedShell: shellConfig.describeShell(),
   };
 }
 
-function createAppServer() {
+// Mobile (Yah-Mobile) only needs the compact middle-column fields for the chain
+// list. A light Block omits process/groupInputs/result bodies so switching
+// tasks over LAN stays fast; the detail/report window still fetches the full
+// block from /api/blocks/:id.
+function lightBlockForMobile(block) {
+  if (!block || typeof block !== 'object') return block;
+  const meta = { ...(block.inputMeta || {}) };
+  delete meta.groupInputs;
+  if (typeof meta.question === 'string' && meta.question.length > 600) meta.question = `${meta.question.slice(0, 600)}…`;
+  const input = String(block.input == null ? '' : block.input);
+  const compactSkills = Array.isArray(block.compactSkills)
+    ? block.compactSkills.map(row => ({ name: row && row.name ? row.name : '' }))
+    : [];
+  return {
+    id: block.id,
+    conversationId: block.conversationId,
+    parentBlockId: block.parentBlockId || null,
+    kind: block.kind,
+    seq: block.seq,
+    input: input.length > 800 ? `${input.slice(0, 800)}…` : input,
+    inputMeta: meta,
+    status: block.status,
+    pending: block.pending || null,
+    error: block.error || null,
+    archivedAt: block.archivedAt || null,
+    compactedInto: block.compactedInto || null,
+    createdAt: block.createdAt,
+    startedAt: block.startedAt || null,
+    endedAt: block.endedAt || null,
+    updatedAt: block.updatedAt,
+    stats: block.stats || {},
+    skills: Array.isArray(block.skills) ? block.skills : [],
+    tools: Array.isArray(block.tools) ? block.tools : [],
+    compactSkills,
+    hasResult: Boolean(String(block.result == null ? '' : block.result).trim()),
+    summaryStatus: block.summaryStatus || '',
+  };
+}
+
+function createAppServer(options = {}) {
+  const authToken = String(options.authToken || '');
+  const apiOnly = options.apiOnly === true;
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
     const pathname = decodeURIComponent(url.pathname);
     const method = String(req.method || 'GET').toUpperCase();
+    const isApi = pathname.startsWith('/api/');
+
+    if (authToken) {
+      if (isApi && !pairing.isAuthorized(req)) {
+        res.writeHead(401, {
+          'content-type': 'application/json; charset=utf-8',
+          'www-authenticate': 'Bearer realm="yah"',
+          'cache-control': 'no-store',
+        });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      if (!isApi && apiOnly) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('not found');
+        return;
+      }
+    }
 
     if (pathname === '/api/events' && method === 'GET') {
       res.writeHead(200, {
@@ -146,9 +205,16 @@ function createAppServer() {
         connection: 'keep-alive',
         'x-accel-buffering': 'no',
       });
+      const light = url.searchParams.get('light') === '1';
       res.write(`data: ${JSON.stringify({ type: 'hello', ts: Date.now() })}\n\n`);
       const unsubscribe = engine.subscribe(event => {
-        try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch (_) {}
+        try {
+          let payload = event;
+          if (light && event && event.type === 'block' && event.block) {
+            payload = { ...event, block: lightBlockForMobile(event.block) };
+          }
+          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        } catch (_) {}
       });
       const timer = setInterval(() => {
         try { res.write(`: ping ${Date.now()}\n\n`); } catch (_) {}
@@ -199,6 +265,14 @@ async function handleApi({ req, res, method, pathname, url, body }) {
 
   if (pathname === '/api/sandbox' || pathname.startsWith('/api/sandbox/')) {
     return await sandboxApi.handle({ req, res, method, pathname, url, body });
+  }
+
+  if (method === 'GET' && pathname === '/api/pairing') {
+    return json(res, 200, await pairing.pairingInfo());
+  }
+
+  if (method === 'GET' && pathname === '/api/pairing/status') {
+    return json(res, 200, pairing.status());
   }
 
   // Page/window open performance samples appended by the Electron main process
@@ -460,6 +534,9 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       const project = store.updateProject(segments[2], body || {});
       if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
       let projects = store.listProjects();
+      if (!sandbox.activeProcesses().length) {
+        try { await sandbox.pruneOrphanAcls(); } catch (_) {}
+      }
       if (previous) projectLayout.syncProjectLayout(previous, project, projectsBefore, projects);
       rhsi.syncProjects();
       const fresh = store.getProject(segments[2]);
@@ -496,6 +573,11 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   if (segments[1] === 'conversations' && segments[2] && !segments[3] && method === 'GET') {
     const conversation = store.getConversation(segments[2]);
     if (!conversation) throw Object.assign(new Error('conversation not found'), { status: 404 });
+    if (url.searchParams.get('light') === '1') {
+      return json(res, 200, {
+        conversation: { ...conversation, blocks: (conversation.blocks || []).map(lightBlockForMobile) },
+      });
+    }
     return json(res, 200, { conversation });
   }
   if (segments[1] === 'conversations' && segments[2] && !segments[3] && method === 'PATCH') {
@@ -786,10 +868,12 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       try { providerStore.setOpencodeGoKey(next.apiKey); } catch (_) {}
     }
     if (body.githubToken !== undefined) next.githubToken = String(body.githubToken || '').trim();
-    if (body.shellType !== undefined) next.shellType = shellConfig.normalizeShellType(body.shellType);
-    if (body.shellPath !== undefined) next.shellPath = String(body.shellPath || '').trim();
     store.saveSettings(next);
     return json(res, 200, { settings: sanitizeSettings(), provider: safeProviderSummary() });
+  }
+  if (pathname === '/api/git-bash/check' && method === 'GET') {
+    const github = githubAuth.resolveToken(store.loadSettings());
+    return json(res, 200, await shellConfig.checkGitBashLatest({ token: github.token }));
   }
 
   throw Object.assign(new Error(`API route not found: ${method} ${pathname}`), { status: 404 });

@@ -30,10 +30,6 @@ async function handle({ res, method, pathname, url, body }) {
       };
       return json(res, 200, sandbox.status(query));
     }
-    if (method === 'POST' && pathname === '/api/sandbox/network') {
-      const result = sandbox.setNetworkMode(body || {});
-      return json(res, 200, result);
-    }
     if (method === 'POST' && pathname === '/api/sandbox/readonly') {
       const result = sandbox.addReadonlyPath(body || {});
       return json(res, 200, result);

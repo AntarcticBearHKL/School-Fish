@@ -98,6 +98,7 @@
     deprecateSkill: (id, options = {}) => request('POST', `/api/skills/${encodeURIComponent(id)}/deprecate${skillQuery(options)}`, {}),
     getSettings: () => request('GET', '/api/settings'),
     saveSettings: (payload) => request('PUT', '/api/settings', payload),
+    checkGitBash: () => request('GET', '/api/git-bash/check'),
     getAutomations: () => request('GET', '/api/automations'),
     createAutomation: (payload) => request('POST', '/api/automations', payload),
     updateAutomation: (id, payload) => request('PATCH', `/api/automations/${encodeURIComponent(id)}`, payload),
@@ -115,7 +116,6 @@
       const query = params.toString();
       return request('GET', `/api/sandbox/status${query ? `?${query}` : ''}`);
     },
-    setSandboxNetworkMode: (payload) => request('POST', '/api/sandbox/network', payload),
     addSandboxReadonlyPath: (payload) => request('POST', '/api/sandbox/readonly', payload),
     removeSandboxReadonlyPath: (payload) => request('POST', '/api/sandbox/readonly/remove', payload),
     getSandboxEvents: (options = {}) => {

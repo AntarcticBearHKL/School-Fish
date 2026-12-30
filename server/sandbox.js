@@ -1,16 +1,15 @@
 'use strict';
 
-// Chain execution sandbox (Windows first): every shell command, custom Python
-// tool and background service runs through server/bin/yah-sandbox.exe as an
-// AppContainer process. Each chain gets its own AppContainer SID:
-//   - file permissions come from ACLs granted to shared file capabilities
-//     (user directory + detected toolchains) and the per-chain SID
-//     (current project + worktree + extra read-only paths);
-//   - network mode is enforced by AppContainer capabilities (none / lan /
-//     internet) plus a loopback exemption so local adb/dev servers keep working;
+// Chain execution sandbox: every shell command, custom Python tool and
+// background service runs through server/bin/yah-sandbox.exe.
+//   - reads use the user's normal token (everything the user can read);
+//   - writes use a Windows WRITE_RESTRICTED token: the home directory is
+//     writable through the existing user SID, while each other allowed
+//     directory (project, worktree, chain temp) gets a stable path SID ACE.
+//     A chain's token only contains the SIDs for its own allowed directories,
+//     so ACLs grow with directories rather than chains;
 //   - every spawned command lives in a Job Object with process/memory limits
-//     and kill-on-close, so cancelling a Block or switching network mode kills
-//     the whole process tree.
+//     and kill-on-close, so cancelling a Block kills the whole process tree.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,8 +20,6 @@ const worktrees = require('./worktrees');
 
 const IS_WIN = process.platform === 'win32';
 const HELPER = path.join(__dirname, 'bin', IS_WIN ? 'yah-sandbox.exe' : 'yah-sandbox');
-const NETWORK_MODES = ['none', 'lan', 'internet'];
-const DEFAULT_NETWORK_MODE = 'internet';
 const GB = 1024 * 1024 * 1024;
 const PREPARE_TIMEOUT_MS = 6 * 60 * 1000;
 
@@ -147,6 +144,10 @@ function contextFromBlock(block) {
   let blockWorktree = '';
   try { rootWorktree = normPath(worktrees.worktreePathForBlock(root) || ''); } catch (_) {}
   try { blockWorktree = normPath(worktrees.worktreePathForBlock(block) || ''); } catch (_) {}
+  let projectRepoDir = '';
+  try {
+    if (project) projectRepoDir = normPath(worktrees.projectRepoDir(project, store.listProjects()) || '');
+  } catch (_) {}
   return {
     chainId,
     blockId: String(block.id || ''),
@@ -155,6 +156,7 @@ function contextFromBlock(block) {
     projectId: project?.id || conv?.projectId || '',
     project,
     projectDirs,
+    projectRepoDir,
     workspaceDirs: blockIsolated,
     rootWorkspaceDirs: rootIsolated,
     worktreePath: blockWorktree || rootWorktree || '',
@@ -180,6 +182,10 @@ function contextFromChainId(chainId, fallback = {}) {
   const projectId = String(fallback.projectId || policy?.projectId || conv?.projectId || '').trim();
   let project = null;
   if (projectId) { try { project = store.getProject(projectId); } catch (_) {} }
+  let projectRepoDir = '';
+  try {
+    if (project) projectRepoDir = normPath(worktrees.projectRepoDir(project, store.listProjects()) || '');
+  } catch (_) {}
   return {
     chainId: id,
     blockId: '',
@@ -188,6 +194,7 @@ function contextFromChainId(chainId, fallback = {}) {
     projectId: project?.id || projectId,
     project,
     projectDirs: uniqueDirs(project?.directories || []),
+    projectRepoDir,
     workspaceDirs: [],
     rootWorkspaceDirs: [],
     worktreePath: '',
@@ -230,13 +237,11 @@ function policyForContext(ctx) {
     chainId: ctx.chainId || '',
     conversationId: '',
     projectId: '',
-    networkMode: DEFAULT_NETWORK_MODE,
     readonlyPaths: [],
     isDefault: true,
   };
   return {
     ...base,
-    networkMode: NETWORK_MODES.includes(base.networkMode) ? base.networkMode : DEFAULT_NETWORK_MODE,
     readonlyPaths: Array.isArray(base.readonlyPaths) ? base.readonlyPaths.slice() : [],
     conversationId: base.conversationId || ctx.conversationId || '',
     projectId: base.projectId || ctx.projectId || '',
@@ -254,66 +259,45 @@ function limitsInfo() {
   return { maxProcesses: 256, memoryBytes };
 }
 
-function chainWritableDirsForContext(ctx) {
+function chainWritableDirsForContext(ctx, opts = {}) {
+  const tempDir = chainTempDir(ctx, opts);
   return uniqueDirs([
     ...(ctx.projectDirs || []),
-    ...(ctx.rootWorktreePath ? [ctx.rootWorktreePath] : []),
-    ...(ctx.blockWorktreePath ? [ctx.blockWorktreePath] : []),
-    ...(ctx.worktreePath ? [ctx.worktreePath] : []),
-    ...(ctx.rootWorkspaceDirs || []),
-    ...(ctx.workspaceDirs || []),
+    ...(ctx.projectRepoDir ? [ctx.projectRepoDir] : []),
+    ...(tempDir ? [tempDir] : []),
   ]);
 }
 
-// User-writable locations are granted as an explicit list of hot directories
-// instead of recursively rewriting the ACL of the whole profile (which holds
-// >1M unrelated files, caches and 400GB+ of data). These cover the paths dev
-// tooling actually writes: desktop/downloads, git config, package-manager and
-// build caches.
+// Default writable scope is the whole user profile (resolved dynamically from
+// the current OS user, never a hard-coded account name). Project and worktree
+// directories are added per chain below; tool caches live under the profile.
 function userWritablePaths() {
   const home = userHome();
-  const dirs = [
-    'Desktop', 'Downloads', 'Pictures', 'Videos', 'Music', 'Favorites', 'Contacts',
-    '.cargo', '.rustup', '.gradle', '.android', '.m2', '.npm', '.yarn', '.bun',
-    '.config', '.cache', '.local', '.dotnet', '.expo', '.matplotlib', '.swc-cache',
-    '.ssh', '.claude', '.codex', '.vscode', 'go',
-    path.join('AppData', 'Local', 'npm-cache'),
-    path.join('AppData', 'Local', 'Yarn'),
-    path.join('AppData', 'Local', 'pnpm'),
-    path.join('AppData', 'Local', 'pip'),
-    path.join('AppData', 'Local', 'Pub'),
-    path.join('AppData', 'Local', 'Android'),
-    path.join('AppData', 'Local', 'Google'),
-    path.join('AppData', 'Local', 'Programs'),
-    path.join('AppData', 'Roaming', 'npm'),
-    path.join('AppData', 'Roaming', 'nvm'),
-  ];
-  const files = ['.gitconfig', '.npmrc', '.yarnrc', '.yarnrc.yml', '.git-credentials'];
-  const out = [];
-  for (const rel of dirs) {
-    const dir = normPath(path.join(home, rel));
-    if (dir && existsDir(dir)) out.push(dir);
-  }
-  for (const rel of files) {
-    const file = normPath(path.join(home, rel));
-    if (file && existsFile(file)) out.push(file);
-  }
-  // Cargo needs to write its registry/download cache (CARGO_HOME) while
-  // resolving new dependencies, so the cargo home is writable rather than
-  // read-only toolchain material.
-  const cargoHome = normPath(process.env.CARGO_HOME || '');
-  if (cargoHome && existsDir(cargoHome) && !systemDirs().some(root => isInsideOrEqual(root, cargoHome))) {
-    out.push(cargoHome);
-  }
-  return uniqueDirs(out, { mustExist: false }).filter(dir => existsDir(dir) || existsFile(dir));
+  return home && existsDir(home) ? [home] : [];
 }
 
-function writableScopeRoots(ctx) {
-  return [userHome(), ...userWritablePaths(), ...chainWritableDirsForContext(ctx)];
+function chainTempDirPath(ctx) {
+  const keyId = String(ctx?.projectId || ctx?.chainId || '').trim();
+  if (!keyId) return '';
+  const key = crypto.createHash('sha256').update(keyId).digest('hex').slice(0, 16);
+  return normPath(path.join(os.tmpdir(), 'yah-sandbox', key));
+}
+
+function chainTempDir(ctx, opts = {}) {
+  const dir = chainTempDirPath(ctx);
+  if (!dir) return '';
+  if (opts.create !== false) {
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
+  }
+  return existsDir(dir) ? dir : '';
+}
+
+function writableScopeRoots(ctx, opts = {}) {
+  return [userHome(), ...userWritablePaths(), ...chainWritableDirsForContext(ctx, opts)];
 }
 
 function readonlyDirsForContext(ctx, policy) {
-  const writable = writableScopeRoots(ctx);
+  const writable = writableScopeRoots(ctx, { create: false });
   const out = [];
   for (const raw of policy.readonlyPaths || []) {
     const dir = normPath(raw);
@@ -420,7 +404,6 @@ function audit(type, fields = {}) {
 /* ------------------------------ helper bridge ------------------------------ */
 
 function helperAvailable() {
-  if (!IS_WIN) return false;
   try { return fs.statSync(HELPER).isFile(); } catch (_) { return false; }
 }
 
@@ -495,11 +478,17 @@ function runHelperJson(args, spec) {
   });
 }
 
+// Serialize every helper operation that may read or write grants.json.
+function enqueueHelper(args, spec) {
+  const run = prepareTail.then(() => runHelperJson(args, spec));
+  prepareTail = run.catch(() => {});
+  return run;
+}
+
 function buildBaseSpec(ctx, policy) {
   return {
     chainId: ctx.chainId || '',
     profile: profileNameFor(ctx.chainId),
-    networkMode: policy.networkMode,
     userDir: userHome(),
     userDirs: userWritablePaths(),
     rwDirs: chainWritableDirsForContext(ctx),
@@ -549,7 +538,6 @@ async function prepareBase(ctx, policy, base) {
       ...contextMeta(ctx),
       data: {
         profile: base.profile,
-        networkMode: base.networkMode,
         elapsedMs: Date.now() - startedAt,
         grantedCount: Array.isArray(result.granted) ? result.granted.length : 0,
         rwDirs: base.rwDirs,
@@ -590,9 +578,6 @@ async function spawnSandboxed(command, args = [], options = {}) {
     stdio: options.stdio || 'pipe',
     detached: options.detached === true,
   };
-  if (!IS_WIN) {
-    return spawn(String(command), cmdArgs, plainOptions);
-  }
   const ctx = resolveChainContext({
     block: options.block || null,
     blockId: options.blockId || options.ctx?.blockId || '',
@@ -604,8 +589,11 @@ async function spawnSandboxed(command, args = [], options = {}) {
     throw new Error('sandbox context is missing for this command');
   }
   const policy = policyForContext(ctx);
+  if (!helperAvailable()) {
+    throw new Error(`沙箱不可用：sandbox helper not found: ${HELPER}`);
+  }
   const base = buildBaseSpec(ctx, policy);
-  const cwd = normPath(options.cwd) || ctx.worktreePath || ctx.projectDirs[0] || userHome();
+  const cwd = normPath(options.cwd) || ctx.projectDirs[0] || userHome();
   const kind = String(options.kind || 'process');
   const label = commandLabel(command, cmdArgs);
   const meta = { ...contextMeta(ctx), blockId: options.blockId || ctx.blockId || '' };
@@ -619,18 +607,29 @@ async function spawnSandboxed(command, args = [], options = {}) {
     audit('sandbox.spawn_failed', {
       ...meta,
       severity: 'error',
-      data: { kind, label, cwd, error: message, networkMode: policy.networkMode },
+      data: { kind, label, cwd, error: message },
     });
     throw new Error(`沙箱不可用：${message}`);
   }
 
+  const runEnv = normalizeEnv(options.env || process.env);
+  const tempDir = chainTempDir(ctx);
+  if (tempDir) {
+    for (const key of Object.keys(runEnv)) {
+      if (/^(temp|tmp|tmpdir)$/i.test(key)) delete runEnv[key];
+    }
+    runEnv.TEMP = tempDir;
+    runEnv.TMP = tempDir;
+    runEnv.TMPDIR = tempDir;
+    runEnv.YAH_SANDBOX_TEMP = tempDir;
+  }
   const runSpec = {
     ...base,
     blockId: meta.blockId,
     cwd,
     command: String(command),
     args: cmdArgs,
-    env: normalizeEnv(options.env || process.env),
+    env: runEnv,
   };
   let file = '';
   let child;
@@ -649,7 +648,7 @@ async function spawnSandboxed(command, args = [], options = {}) {
     audit('sandbox.spawn_failed', {
       ...meta,
       severity: 'error',
-      data: { kind, label, cwd, error: runtime.lastError, networkMode: policy.networkMode },
+      data: { kind, label, cwd, error: runtime.lastError },
     });
     throw new Error(`沙箱启动失败：${runtime.lastError}`);
   }
@@ -671,7 +670,7 @@ async function spawnSandboxed(command, args = [], options = {}) {
   if (child.pid) active.set(child.pid, entry);
   audit('sandbox.process_started', {
     ...meta,
-    data: { pid: child.pid || null, kind, label, cwd, networkMode: policy.networkMode },
+    data: { pid: child.pid || null, kind, label, cwd },
   });
   const finish = (code, signal, error) => {
     clearTimeout(cleanupTimer);
@@ -732,12 +731,12 @@ function status(input = {}) {
   const ctx = resolveChainContext(input || {});
   const policy = policyForContext(ctx);
   const home = userHome();
-  const chainDirs = chainWritableDirsForContext(ctx);
+  const chainDirs = chainWritableDirsForContext(ctx, { create: false });
   const projectDirs = uniqueDirs(ctx.projectDirs || []);
-  const worktreesList = uniqueDirs([ctx.rootWorktreePath, ctx.blockWorktreePath, ctx.worktreePath]);
+  const projectRepoDirs = uniqueDirs(ctx.projectRepoDir ? [ctx.projectRepoDir] : []);
   const extras = uniqueDirs(chainDirs.filter(dir => !isInsideOrEqual(home, dir)
     && !projectDirs.some(root => isInsideOrEqual(root, dir))
-    && !worktreesList.some(root => isInsideOrEqual(root, dir))));
+    && !projectRepoDirs.some(root => isInsideOrEqual(root, dir))));
   return {
     ok: true,
     enabled: true,
@@ -747,56 +746,16 @@ function status(input = {}) {
     chainId: ctx.chainId || '',
     conversationId: ctx.conversationId || '',
     projectId: ctx.projectId || '',
-    networkMode: policy.networkMode,
-    modes: [
-      { id: 'none', label: '禁止网络' },
-      { id: 'lan', label: '允许内网' },
-      { id: 'internet', label: '允许外网' },
-    ],
     userDir: home,
     projectDirs,
-    worktreeDirs: worktreesList,
+    projectRepoDirs,
+    worktreeDirs: [],
     extraWritableDirs: extras,
     readonlyPaths: readonlyDirsForContext(ctx, policy),
     systemDirs: systemDirs(),
     toolDirs: detectToolDirs(),
     limits: limitsInfo(),
     readonly: true,
-  };
-}
-
-function setNetworkMode(input = {}) {
-  const ctx = resolveChainContext(input);
-  const chainId = String(input.chainId || ctx.chainId || '').trim();
-  if (!chainId) throw Object.assign(new Error('chainId is required'), { status: 400 });
-  const mode = String(input.networkMode || '').trim().toLowerCase();
-  if (!NETWORK_MODES.includes(mode)) {
-    throw Object.assign(new Error('networkMode must be one of: none, lan, internet'), { status: 400 });
-  }
-  const before = policyForContext(ctx);
-  let changed = before.networkMode !== mode;
-  let policy = before;
-  if (changed) {
-    policy = store.setSandboxNetworkMode(chainId, mode, {
-      conversationId: ctx.conversationId || input.conversationId || '',
-      projectId: ctx.projectId || input.projectId || '',
-    });
-    invalidatePrepared(chainId);
-  }
-  const killed = changed ? killChainProcesses(chainId, 'network_mode_changed') : 0;
-  if (changed) {
-    audit('sandbox.network_changed', {
-      ...contextMeta(ctx),
-      chainId,
-      data: { from: before.networkMode, to: mode, killed },
-    });
-  }
-  return {
-    ok: true,
-    changed,
-    killed,
-    policy,
-    status: status({ chainId, conversationId: ctx.conversationId, projectId: ctx.projectId }),
   };
 }
 
@@ -827,7 +786,7 @@ function addReadonlyPath(input = {}) {
   if (forbiddenRoots.some(root => isInsideOrEqual(root, target))) {
     throw Object.assign(new Error('系统目录已默认只读，无需添加'), { status: 400 });
   }
-  const writable = writableScopeRoots(ctx);
+  const writable = writableScopeRoots(ctx, { create: false });
   if (writable.some(root => isInsideOrEqual(root, target))) {
     const role = describePathRole(ctx, target) || '可写范围';
     throw Object.assign(new Error(`该路径已在可写范围内（${role}）`), { status: 400 });
@@ -890,57 +849,106 @@ async function removeReadonlyPath(input = {}) {
   };
 }
 
-function chainCleanupDirs(ctx, policy) {
-  return uniqueDirs([
-    ...(ctx.projectDirs || []),
-    ...(ctx.rootWorktreePath ? [ctx.rootWorktreePath] : []),
-    ...(ctx.blockWorktreePath ? [ctx.blockWorktreePath] : []),
-    ...(ctx.worktreePath ? [ctx.worktreePath] : []),
-    ...(ctx.rootWorkspaceDirs || []),
-    ...(ctx.workspaceDirs || []),
-    ...(policy?.readonlyPaths || []),
-  ]);
+// Every directory that may still legitimately hold a sandbox path SID ACE:
+// project directories and project repo roots (all task worktrees inherit),
+// plus dirs referenced by remaining policies or active processes.
+function collectKnownWritableDirs(options = {}) {
+  const excludeProjectId = String(options.excludeProjectId || '');
+  const keep = [];
+  const add = value => {
+    const dir = normPath(value);
+    if (dir && existsDir(dir) && !keep.some(existing => pathKey(existing) === pathKey(dir))) {
+      keep.push(dir);
+    }
+  };
+  let projects = [];
+  try { projects = store.listProjects() || []; } catch (_) { projects = []; }
+  for (const project of projects) {
+    if (!project || (excludeProjectId && project.id === excludeProjectId)) continue;
+    for (const dir of project.directories || []) add(dir);
+    try { add(worktrees.projectRepoDir(project, projects)); } catch (_) {}
+  }
+  let policies = [];
+  try { policies = store.listSandboxPolicies() || []; } catch (_) { policies = []; }
+  for (const policy of policies) {
+    if (excludeProjectId && policy.projectId === excludeProjectId) continue;
+    const ctx = contextFromChainId(policy.chainId, {
+      conversationId: policy.conversationId || '',
+      projectId: policy.projectId || '',
+    });
+    for (const dir of chainWritableDirsForContext(ctx, { create: false })) add(dir);
+  }
+  for (const entry of active.values()) {
+    if (excludeProjectId && entry.projectId === excludeProjectId) continue;
+    const ctx = contextFromChainId(entry.chainId, {
+      conversationId: entry.conversationId || '',
+      projectId: entry.projectId || '',
+    });
+    for (const dir of chainWritableDirsForContext(ctx, { create: false })) add(dir);
+  }
+  return keep;
 }
 
-async function cleanupPolicies(policies = [], ctxHint = {}) {
-  const list = Array.isArray(policies) ? policies : [];
-  if (!list.length) return 0;
-  let cleaned = 0;
-  for (const policy of list) {
-    const chainId = String(policy.chainId || '');
-    if (!chainId) continue;
+// Ask the helper to remove every cached path SID ACE not present in keepDirs,
+// then drop its grants cache entries. Directories that are still active keep
+// their ACE; future chains re-add an ACE on demand if it was removed.
+function pruneOrphanTempDirs() {
+  const root = normPath(path.join(os.tmpdir(), 'yah-sandbox'));
+  if (!root || !existsDir(root)) return 0;
+  let projects = [];
+  try { projects = store.listProjects() || []; } catch (_) { projects = []; }
+  const keep = new Set(projects.map(project => crypto.createHash('sha256').update(String(project.id)).digest('hex').slice(0, 16)));
+  let removed = 0;
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (_) { entries = []; }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || keep.has(entry.name)) continue;
+    try {
+      fs.rmSync(path.join(root, entry.name), { recursive: true, force: true });
+      removed += 1;
+    } catch (_) {}
+  }
+  return removed;
+}
+
+async function pruneOrphanAcls(options = {}) {
+  pruneOrphanTempDirs();
+  if (!IS_WIN || !helperAvailable()) return { ok: true, skipped: true, removed: [] };
+  const keepDirs = collectKnownWritableDirs(options);
+  const result = await enqueueHelper(['cleanup'], {
+    chainId: 'maintenance',
+    profile: 'yah.sandbox.maintenance',
+    prune: true,
+    keepDirs,
+  });
+  audit('sandbox.acl_pruned', {
+    conversationId: options.excludeConversationId || '',
+    projectId: options.excludeProjectId || '',
+    severity: result?.ok === false ? 'error' : 'info',
+    data: {
+      keptCount: keepDirs.length,
+      removed: Array.isArray(result?.removed) ? result.removed : [],
+      error: result?.ok === false ? String(result.error || 'acl prune failed') : '',
+    },
+  });
+  return result;
+}
+
+function cleanupChainRuntime(chainIds = [], options = {}) {
+  const ids = [...new Set((Array.isArray(chainIds) ? chainIds : []).map(value => String(value || '').trim()).filter(Boolean))];
+  for (const chainId of ids) {
     killChainProcesses(chainId, 'chain_cleanup');
     invalidatePrepared(chainId);
-    const ctx = contextFromChainId(chainId, {
-      conversationId: policy.conversationId || ctxHint.conversationId || '',
-      projectId: policy.projectId || ctxHint.projectId || '',
-    });
-    if (IS_WIN && helperAvailable()) {
-      const dirs = chainCleanupDirs(ctx, policy);
-      const projectDirs = uniqueDirs(ctx.projectDirs || []);
-      const worktreesList = uniqueDirs([ctx.rootWorktreePath, ctx.blockWorktreePath, ctx.worktreePath]);
-      const rwDirs = uniqueDirs([...projectDirs, ...worktreesList, ...(ctx.rootWorkspaceDirs || []), ...(ctx.workspaceDirs || [])]);
-      const roDirs = uniqueDirs(policy.readonlyPaths || []);
-      try {
-        await runHelperJson(['cleanup'], {
-          chainId,
-          profile: profileNameFor(chainId),
-          rwDirs,
-          roDirs: roDirs.filter(dir => !rwDirs.some(root => isInsideOrEqual(root, dir))),
-        });
-      } catch (_) {}
-      void dirs;
+    const oldTemp = chainTempDirPath({ chainId });
+    if (oldTemp) {
+      try { fs.rmSync(oldTemp, { recursive: true, force: true }); } catch (_) {}
     }
-    audit('sandbox.cleaned', {
-      chainId,
-      conversationId: policy.conversationId || ctx.conversationId || '',
-      projectId: policy.projectId || ctx.projectId || '',
-      data: { profile: profileNameFor(chainId) },
-    });
-    cleaned += 1;
   }
-  try { store.deleteSandboxPolicies(list.map(policy => policy.chainId)); } catch (_) {}
-  return cleaned;
+  const projectTemp = options.projectId ? chainTempDirPath({ projectId: options.projectId }) : '';
+  if (projectTemp) {
+    try { fs.rmSync(projectTemp, { recursive: true, force: true }); } catch (_) {}
+  }
+  return ids;
 }
 
 async function cleanupConversation(conversationId) {
@@ -948,7 +956,20 @@ async function cleanupConversation(conversationId) {
   if (!id) return 0;
   let policies = [];
   try { policies = store.listSandboxPolicies({ conversationId: id }); } catch (_) {}
-  return cleanupPolicies(policies, { conversationId: id });
+  const chainIds = new Set(policies.map(policy => String(policy.chainId || '')).filter(Boolean));
+  let conv = null;
+  try { conv = store.getConversation(id); } catch (_) { conv = null; }
+  for (const block of conv?.blocks || []) {
+    try { chainIds.add(chainIdForBlock(block)); } catch (_) {}
+  }
+  const cleaned = cleanupChainRuntime([...chainIds]);
+  try { store.deleteSandboxPolicies(cleaned); } catch (_) {}
+  await pruneOrphanAcls();
+  audit('sandbox.cleaned', {
+    conversationId: id,
+    data: { chains: cleaned },
+  });
+  return cleaned.length;
 }
 
 async function cleanupProject(projectId) {
@@ -956,7 +977,28 @@ async function cleanupProject(projectId) {
   if (!id) return 0;
   let policies = [];
   try { policies = store.listSandboxPolicies({ projectId: id }); } catch (_) {}
-  return cleanupPolicies(policies, { projectId: id });
+  const chainIds = new Set(policies.map(policy => String(policy.chainId || '')).filter(Boolean));
+  let project = null;
+  try { project = store.getProject(id); } catch (_) { project = null; }
+  if (project) {
+    let rows = [];
+    try { rows = store.listConversationRows(id) || []; } catch (_) { rows = []; }
+    for (const row of rows) {
+      let conv = null;
+      try { conv = store.getConversation(row.id); } catch (_) { conv = null; }
+      for (const block of conv?.blocks || []) {
+        try { chainIds.add(chainIdForBlock(block)); } catch (_) {}
+      }
+    }
+  }
+  const cleaned = cleanupChainRuntime([...chainIds], { projectId: id });
+  try { store.deleteSandboxPolicies(cleaned); } catch (_) {}
+  await pruneOrphanAcls({ excludeProjectId: id });
+  audit('sandbox.cleaned', {
+    projectId: id,
+    data: { chains: cleaned },
+  });
+  return cleaned.length;
 }
 
 function activeProcesses(chainId = '') {
@@ -988,8 +1030,6 @@ process.on('exit', () => {
 module.exports = {
   IS_WIN,
   HELPER,
-  NETWORK_MODES,
-  DEFAULT_NETWORK_MODE,
   chainIdForBlock,
   resolveChainContext,
   policyForContext,
@@ -998,11 +1038,11 @@ module.exports = {
   invalidateToolDirsCache,
   spawn: spawnSandboxed,
   status,
-  setNetworkMode,
   addReadonlyPath,
   removeReadonlyPath,
   cleanupConversation,
   cleanupProject,
+  pruneOrphanAcls,
   killChainProcesses,
   activeProcesses,
   helperAvailable,

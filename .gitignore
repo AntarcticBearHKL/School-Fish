@@ -12,3 +12,6 @@ data/agent/
 # per-Agent git worktrees created under YAH/repo/<project>/<6-char-id>
 repo/
 
+# Bundled official Git Bash runtime for Windows (installed locally, not tracked)
+vendor/git-bash/
+

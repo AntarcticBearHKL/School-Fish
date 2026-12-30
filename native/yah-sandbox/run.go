@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -34,6 +36,8 @@ type sandboxSpec struct {
 	UserDir     string            `json:"userDir"`
 	UserDirs    []string          `json:"userDirs,omitempty"`
 	Limits      sandboxLimits     `json:"limits"`
+	Prune       bool              `json:"prune,omitempty"`
+	KeepDirs    []string          `json:"keepDirs,omitempty"`
 }
 
 type preparedInfo struct {
@@ -44,6 +48,7 @@ type preparedInfo struct {
 	UserCapSID  string   `json:"userCapSid,omitempty"`
 	ToolsCapSID string   `json:"toolsCapSid,omitempty"`
 	Granted     []string `json:"granted,omitempty"`
+	Removed     []string `json:"removed,omitempty"`
 }
 
 type grantItem struct {
@@ -297,6 +302,131 @@ type grantResult struct {
 // applyGrantBatch runs icacls grants concurrently across independent roots.
 // Large toolchains (Python, Git, Go) dominate first-run preparation, so running
 // them in parallel keeps the one-time setup bounded by the slowest root.
+func applyGrant(path, sid, perm string) error {
+	if strings.HasPrefix(sid, "S-1-5-99-") {
+		return setDirAcl(path, sid)
+	}
+	return applyIcanls(path, sid, perm, false)
+}
+
+func setDirAcl(path, sidStr string) error {
+	return setDirAclMode(path, sidStr, false)
+}
+
+// setDirAclMode grants Modify (with object/container inheritance) or revokes a
+// path SID directly through Win32, without icacls account lookup.
+func setDirAclMode(path, sidStr string, remove bool) error {
+	if sidStr == "" || path == "" {
+		return fmt.Errorf("empty path or SID")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("not a directory: %s", path)
+	}
+	sid, err := stringToSid(sidStr)
+	if err != nil {
+		return err
+	}
+	defer procLocalFree.Call(sid)
+	p := utf16Ptr(path)
+	if p == nil {
+		return fmt.Errorf("invalid path: %s", path)
+	}
+	var oldDacl, sd uintptr
+	ret, _, _ := procGetNamedSecurityInfoW.Call(
+		uintptr(unsafe.Pointer(p)), seFileObject, daclSecurityInformation,
+		0, 0, uintptr(unsafe.Pointer(&oldDacl)), 0, uintptr(unsafe.Pointer(&sd)),
+	)
+	if ret != 0 {
+		return fmt.Errorf("GetNamedSecurityInfoW: %v", syscall.Errno(ret))
+	}
+	defer procLocalFree.Call(sd)
+	ea := explicitAccessW{
+		Trustee: trusteeW{
+			TrusteeForm: trusteeIsSid,
+			TrusteeType: trusteeIsUnknown,
+			Name:        sid,
+		},
+	}
+	if remove {
+		ea.AccessMode = revokeAccess
+	} else {
+		ea.AccessPermissions = fileModifyAccessMask
+		ea.AccessMode = grantAccess
+		ea.Inheritance = objectInheritAce | containerInheritAce
+	}
+	var newDacl uintptr
+	ret, _, _ = procSetEntriesInAclW.Call(
+		1, uintptr(unsafe.Pointer(&ea)), oldDacl, uintptr(unsafe.Pointer(&newDacl)),
+	)
+	if ret != 0 {
+		return fmt.Errorf("SetEntriesInAclW: %v", syscall.Errno(ret))
+	}
+	defer procLocalFree.Call(newDacl)
+	ret, _, _ = procSetNamedSecurityInfoW.Call(
+		uintptr(unsafe.Pointer(p)), seFileObject, daclSecurityInformation,
+		0, 0, newDacl, 0,
+	)
+	if ret != 0 {
+		return fmt.Errorf("SetNamedSecurityInfoW: %v", syscall.Errno(ret))
+	}
+	if !remove {
+		cleanupOtherPathSids(path, sidStr)
+	}
+	return nil
+}
+
+// listExplicitPathSids returns path SIDs explicitly present on the directory
+// root (ignoring inherited entries from a parent).
+func listExplicitPathSids(path string) []string {
+	out, err := exec.Command("icacls.exe", path).CombinedOutput()
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var list []string
+	for _, line := range strings.Split(string(out), "\n") {
+		idx := strings.Index(line, "S-1-5-99-")
+		if idx < 0 {
+			continue
+		}
+		colon := strings.Index(line[idx:], ":")
+		if colon < 0 {
+			continue
+		}
+		sid := strings.TrimSpace(line[idx : idx+colon])
+		after := line[idx+colon+1:]
+		if strings.HasPrefix(after, "(I)") {
+			continue
+		}
+		if sid == "" || seen[sid] {
+			continue
+		}
+		seen[sid] = true
+		list = append(list, sid)
+	}
+	return list
+}
+
+// cleanupOtherPathSids removes stale path SIDs left on a directory after a
+// move/rename or from an earlier copy. The directory's canonical path SID is
+// always kept.
+func cleanupOtherPathSids(path, keepSid string) {
+	for _, sid := range listExplicitPathSids(path) {
+		if strings.EqualFold(sid, keepSid) {
+			continue
+		}
+		if err := setDirAclMode(path, sid, true); err != nil {
+			logHelper("stale path SID cleanup failed %s %s: %v", sid, path, err)
+			continue
+		}
+		logHelper("removed stale path SID %s from %s", sid, path)
+	}
+}
+
 func applyGrantBatch(items []grantItem) []grantResult {
 	results := make([]grantResult, len(items))
 	if len(items) == 0 {
@@ -314,7 +444,7 @@ func applyGrantBatch(items []grantItem) []grantResult {
 			defer wg.Done()
 			for i := range jobs {
 				start := time.Now()
-				err := applyIcanls(items[i].Path, items[i].SID, items[i].Perm, false)
+				err := applyGrant(items[i].Path, items[i].SID, items[i].Perm)
 				results[i] = grantResult{item: items[i], err: err, elapsed: time.Since(start)}
 			}
 		}()
@@ -401,91 +531,247 @@ func elevateGrants(items []grantItem) error {
 	return nil
 }
 
+// derivePathSid maps a directory to a stable arbitrary SID. One SID is shared
+// by every chain allowed to write the same directory, so ACLs grow with the
+// number of directories rather than the number of chains.
+func derivePathSid(dir string) (uintptr, string, error) {
+	sum := sha256.Sum256([]byte(strings.ToLower(normalizeDir(dir))))
+	sidStr := fmt.Sprintf("S-1-5-99-%d-%d-%d-%d",
+		binary.BigEndian.Uint32(sum[0:4]),
+		binary.BigEndian.Uint32(sum[4:8]),
+		binary.BigEndian.Uint32(sum[8:12]),
+		binary.BigEndian.Uint32(sum[12:16]),
+	)
+	sid, err := stringToSid(sidStr)
+	if err != nil {
+		return 0, "", err
+	}
+	return sid, sidStr, nil
+}
+
+func isInsideDir(parent, child string) bool {
+	parent = strings.ToLower(normalizeDir(parent))
+	child = strings.ToLower(normalizeDir(child))
+	if parent == "" || child == "" {
+		return false
+	}
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// cleanupLegacyUserGrants removes explicit Modify ACEs that earlier builds
+// added for the current user SID on workspace directories. The user SID stays
+// in the token only to allow the home directory; leaving standing user ACEs on
+// shared workspaces would let every chain write them.
+func cleanupLegacyUserGrants(userSid string) {
+	loadGrants()
+	changed := false
+	for key := range grantsCache {
+		parts := strings.Split(key, "|")
+		if len(parts) != 3 {
+			continue
+		}
+		sid, path, perm := parts[0], parts[1], parts[2]
+		if sid != userSid || perm != "M" {
+			continue
+		}
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			if removeErr := applyIcanls(path, sid, "", true); removeErr != nil {
+				logHelper("legacy user ACE cleanup failed %s: %v", path, removeErr)
+				continue
+			}
+		}
+		delete(grantsCache, key)
+		changed = true
+	}
+	if changed {
+		saveGrants()
+	}
+}
+
+// Drop cache keys for path SIDs whose directories no longer exist; their ACL
+// entries disappeared together with the directory.
+func pruneMissingPathGrants() {
+	loadGrants()
+	changed := false
+	for key := range grantsCache {
+		parts := strings.Split(key, "|")
+		if len(parts) != 3 {
+			continue
+		}
+		if !strings.HasPrefix(parts[0], "S-1-5-99-") || parts[2] != "M" {
+			continue
+		}
+		if info, err := os.Stat(parts[1]); err != nil || !info.IsDir() {
+			delete(grantsCache, key)
+			changed = true
+		}
+	}
+	if changed {
+		saveGrants()
+	}
+}
+
+func currentUserSidString() (string, error) {
+	processToken := uintptr(0)
+	r, _, e := procOpenProcessToken.Call(procCurrentProcess(), tokenQuery, uintptr(unsafe.Pointer(&processToken)))
+	if r == 0 {
+		return "", fmt.Errorf("OpenProcessToken: %v", e)
+	}
+	defer procCloseHandle.Call(processToken)
+	var size uint32
+	procGetTokenInformation.Call(processToken, tokenUserInfo, 0, 0, uintptr(unsafe.Pointer(&size)))
+	if size == 0 {
+		return "", fmt.Errorf("GetTokenInformation(TokenUser): empty size")
+	}
+	buf := make([]byte, size)
+	r, _, e = procGetTokenInformation.Call(processToken, tokenUserInfo, uintptr(unsafe.Pointer(&buf[0])), uintptr(size), uintptr(unsafe.Pointer(&size)))
+	if r == 0 {
+		return "", fmt.Errorf("GetTokenInformation(TokenUser): %v", e)
+	}
+	sid := *(*uintptr)(unsafe.Pointer(&buf[0]))
+	return sidToString(sid)
+}
+
+// createWriteRestrictedToken derives the current user's token into a
+// WRITE_RESTRICTED token: reads use the normal user SID (so every file the
+// user can read stays readable) while write-class access must also match one
+// of the restricting SIDs: Everyone + Logon SID (Win32/DLL init invariants)
+// and the current user SID (which owns/writes the user profile and any
+// workspace directory explicitly granted to that SID).
+func createWriteRestrictedToken(extraSids []uintptr) (uintptr, error) {
+	processToken := uintptr(0)
+	r, _, e := procOpenProcessToken.Call(procCurrentProcess(), tokenDuplicate|tokenQuery|tokenAssignPrimary, uintptr(unsafe.Pointer(&processToken)))
+	if r == 0 {
+		return 0, fmt.Errorf("OpenProcessToken: %v", e)
+	}
+	defer procCloseHandle.Call(processToken)
+
+	var size uint32
+	procGetTokenInformation.Call(processToken, tokenUserInfo, 0, 0, uintptr(unsafe.Pointer(&size)))
+	userBuf := make([]byte, size)
+	r, _, e = procGetTokenInformation.Call(processToken, tokenUserInfo, uintptr(unsafe.Pointer(&userBuf[0])), uintptr(size), uintptr(unsafe.Pointer(&size)))
+	if r == 0 {
+		return 0, fmt.Errorf("GetTokenInformation(TokenUser): %v", e)
+	}
+	userSid := *(*uintptr)(unsafe.Pointer(&userBuf[0]))
+
+	procGetTokenInformation.Call(processToken, tokenGroupsInfo, 0, 0, uintptr(unsafe.Pointer(&size)))
+	groupBuf := make([]byte, size)
+	r, _, _ = procGetTokenInformation.Call(processToken, tokenGroupsInfo, uintptr(unsafe.Pointer(&groupBuf[0])), uintptr(size), uintptr(unsafe.Pointer(&size)))
+	var logonSid uintptr
+	if r != 0 && len(groupBuf) >= 8 {
+		count := *(*uint32)(unsafe.Pointer(&groupBuf[0]))
+		if count > 0 {
+			groups := unsafe.Slice((*sidAndAttributes)(unsafe.Pointer(&groupBuf[8])), int(count))
+			for _, g := range groups {
+				if g.Sid == 0 {
+					continue
+				}
+				s, err := sidToString(g.Sid)
+				if err == nil && strings.HasPrefix(s, "S-1-5-5-") {
+					logonSid = g.Sid
+					break
+				}
+			}
+		}
+	}
+
+	everyoneSid := uintptr(0)
+	everyoneName, _ := syscall.UTF16PtrFromString("S-1-1-0")
+	r, _, e = procConvertStringSidToSidW.Call(uintptr(unsafe.Pointer(everyoneName)), uintptr(unsafe.Pointer(&everyoneSid)))
+	if r == 0 {
+		return 0, fmt.Errorf("ConvertStringSidToSidW(Everyone): %v", e)
+	}
+	defer procLocalFree.Call(everyoneSid)
+
+	restrict := []sidAndAttributes{{Sid: everyoneSid}}
+	if logonSid != 0 {
+		restrict = append(restrict, sidAndAttributes{Sid: logonSid})
+	}
+	// The user SID is kept for the home directory (already owned by the user)
+	// and must not be used to grant workspace directories.
+	restrict = append(restrict, sidAndAttributes{Sid: userSid})
+	for _, sid := range extraSids {
+		if sid != 0 {
+			restrict = append(restrict, sidAndAttributes{Sid: sid})
+		}
+	}
+
+	newToken := uintptr(0)
+	r, _, e = procCreateRestrictedToken.Call(
+		processToken,
+		uintptr(writeRestricted|disableMaxPrivilege|luaToken),
+		0, 0, 0, 0,
+		uintptr(len(restrict)),
+		uintptr(unsafe.Pointer(&restrict[0])),
+		uintptr(unsafe.Pointer(&newToken)),
+	)
+	if r == 0 {
+		return 0, fmt.Errorf("CreateRestrictedToken: %v", e)
+	}
+	return newToken, nil
+}
+
 func helperPrepare(spec sandboxSpec) preparedInfo {
 	var out preparedInfo
 	out.Profile = spec.Profile
-	sid, sidStr, err := ensureAppContainer(spec.Profile)
+	userSid, err := currentUserSidString()
 	if err != nil {
 		out.Error = err.Error()
 		return out
 	}
-	defer procFreeSid.Call(sid)
-	userCap, err := deriveCustomCapabilitySID("yahSandboxUser")
-	if err != nil {
-		out.Error = err.Error()
-		return out
-	}
-	toolsCap, err := deriveCustomCapabilitySID("yahSandboxTools")
-	if err != nil {
-		out.Error = err.Error()
-		return out
-	}
-	out.SID = sidStr
-	out.UserCapSID = userCap
-	out.ToolsCapSID = toolsCap
+	out.SID = userSid
+	cleanupLegacyUserGrants(userSid)
+	pruneMissingPathGrants()
 
-	if err := ensureLoopbackExemption(sidStr); err != nil {
-		out.Error = err.Error()
-		return out
-	}
-
+	// Read-only/read-all comes from the normal user token. Each writable
+	// directory outside the home gets a stable path SID ACE once; every chain
+	// that allows that directory includes the same SID in its token.
 	var items []grantItem
 	seen := map[string]bool{}
-	add := func(path, gsid, perm, label string, allowFile bool) {
-		dir := normalizeDir(path)
-		if dir == "" || gsid == "" {
-			return
+	for _, raw := range spec.RWDirs {
+		dir := normalizeDir(raw)
+		if dir == "" {
+			continue
 		}
 		info, statErr := os.Stat(dir)
-		if statErr != nil || (!info.IsDir() && !allowFile) {
-			return
+		if statErr != nil || !info.IsDir() {
+			continue
 		}
-		key := grantKey(gsid, dir, perm)
+		if isInsideDir(spec.UserDir, dir) {
+			// The whole home is already writable through the current user SID.
+			continue
+		}
+		sid, sidStr, err := derivePathSid(dir)
+		if err != nil {
+			out.Error = err.Error()
+			return out
+		}
+		procLocalFree.Call(sid)
+		key := grantKey(sidStr, dir, "M")
 		if seen[key] {
-			return
+			continue
 		}
 		seen[key] = true
-		items = append(items, grantItem{Path: dir, SID: gsid, Perm: perm, Key: key, Label: label})
+		items = append(items, grantItem{Path: dir, SID: sidStr, Perm: "M", Key: key, Label: "rw"})
 	}
-	// Toolchains are queued first so the slowest read-only roots start
-	// propagating immediately alongside the user-writable hot directories.
-	for _, dir := range spec.ToolDirs {
-		add(dir, toolsCap, "RX", "tool", false)
-	}
-	// User-writable locations inside the profile are passed explicitly as a
-	// list of hot directories (desktop/downloads/dev caches) so the one-time
-	// ACL propagation stays short instead of walking 1M+ unrelated files.
-	if spec.UserDirs != nil {
-		for _, dir := range spec.UserDirs {
-			add(dir, userCap, "M", "user", true)
-		}
-	} else if spec.UserDir != "" {
-		add(spec.UserDir, userCap, "M", "user", false)
-	}
-	for _, dir := range spec.RWDirs {
-		add(dir, sidStr, "M", "rw", false)
-	}
-	for _, dir := range spec.RODirs {
-		add(dir, sidStr, "RX", "ro", false)
-	}
-
-	pending, _, _ := directGrantOrFail(items)
+	pending, failed, _ := directGrantOrFail(items)
 	if len(pending) > 0 {
-		if err := elevateGrants(pending); err != nil {
-			out.Error = "sandbox toolchain authorization is required once: " + err.Error()
+		// Never prompt for elevation for workspace write grants: the user owns
+		// its workspace and dialogs per project are forbidden.
+		if len(failed) > 0 {
+			out.Error = "sandbox write grant failed: " + strings.Join(failed, "; ")
 			return out
 		}
-		loadGrantsForce()
-		var stillMissing []string
-		for _, item := range pending {
-			if !grantsCache[item.Key] {
-				stillMissing = append(stillMissing, item.Label+": "+item.Path)
-			}
-		}
-		if len(stillMissing) > 0 {
-			out.Error = "administrator grant helper did not complete: " + strings.Join(stillMissing, ", ")
-			return out
-		}
+		out.Error = "sandbox write grant requires direct ACL access on your own workspace"
+		return out
 	}
 	loadGrants()
 	for _, item := range items {
@@ -504,69 +790,56 @@ func loadGrantsForce() {
 }
 
 func helperRevoke(spec sandboxSpec) error {
-	p := utf16Ptr(spec.Profile)
-	if p == nil {
-		return fmt.Errorf("invalid profile")
-	}
-	var derived uintptr
-	r, _, _ := procDeriveAppContainerSidFromAppContainerName.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&derived)))
-	if int32(uint32(r)) < 0 || derived == 0 {
-		return nil
-	}
-	defer procFreeSid.Call(derived)
-	sidStr, err := sidToString(derived)
-	if err != nil {
-		return err
-	}
-	loadGrants()
-	seen := map[string]bool{}
-	for _, raw := range append(append([]string{}, spec.RWDirs...), spec.RODirs...) {
-		dir := normalizeDir(raw)
-		if dir == "" || seen[strings.ToLower(dir)] {
-			continue
-		}
-		seen[strings.ToLower(dir)] = true
-		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
-			_ = applyIcanls(dir, sidStr, "", true)
-		}
-		delete(grantsCache, grantKey(sidStr, dir, "M"))
-		delete(grantsCache, grantKey(sidStr, dir, "RX"))
-	}
-	saveGrants()
+	// The write-restricted token uses the standing user SID ACE on workspaces;
+	// removing it would force a full tree scan on the next command. Nothing to
+	// revoke for read-only paths (reads are never restricted).
 	return nil
 }
 
-func helperCleanup(spec sandboxSpec) error {
-	p := utf16Ptr(spec.Profile)
-	if p == nil {
-		return fmt.Errorf("invalid profile")
+func helperCleanup(spec sandboxSpec) ([]string, error) {
+	// Remove a legacy AppContainer profile if one exists for this chain.
+	if p := utf16Ptr(spec.Profile); p != nil {
+		procDeleteAppContainerProfile.Call(uintptr(unsafe.Pointer(p)))
 	}
-	var derived uintptr
-	r, _, _ := procDeriveAppContainerSidFromAppContainerName.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&derived)))
-	if int32(uint32(r)) >= 0 && derived != 0 {
-		sidStr, err := sidToString(derived)
-		if err == nil {
-			_, _ = runCheckNetIsolation("-d", "-p="+sidStr)
-			loadGrants()
-			seen := map[string]bool{}
-			for _, raw := range append(append([]string{}, spec.RWDirs...), spec.RODirs...) {
-				dir := normalizeDir(raw)
-				if dir == "" || seen[strings.ToLower(dir)] {
-					continue
-				}
-				seen[strings.ToLower(dir)] = true
-				if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
-					_ = applyIcanls(dir, sidStr, "", true)
-				}
-				delete(grantsCache, grantKey(sidStr, dir, "M"))
-				delete(grantsCache, grantKey(sidStr, dir, "RX"))
-			}
-			saveGrants()
+	if !spec.Prune {
+		return nil, nil
+	}
+	loadGrants()
+	keep := map[string]bool{}
+	for _, raw := range spec.KeepDirs {
+		dir := normalizeDir(raw)
+		if dir != "" {
+			keep[strings.ToLower(dir)] = true
 		}
-		procFreeSid.Call(derived)
 	}
-	procDeleteAppContainerProfile.Call(uintptr(unsafe.Pointer(p)))
-	return nil
+	var removed []string
+	changed := false
+	for key := range grantsCache {
+		parts := strings.Split(key, "|")
+		if len(parts) != 3 {
+			continue
+		}
+		sid, path, perm := parts[0], parts[1], parts[2]
+		if !strings.HasPrefix(sid, "S-1-5-99-") || perm != "M" {
+			continue
+		}
+		if keep[strings.ToLower(normalizeDir(path))] {
+			continue
+		}
+		if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
+			if err := setDirAclMode(path, sid, true); err != nil {
+				logHelper("acl prune failed %s %s: %v", sid, path, err)
+				continue
+			}
+			removed = append(removed, path)
+		}
+		delete(grantsCache, key)
+		changed = true
+	}
+	if changed {
+		saveGrants()
+	}
+	return removed, nil
 }
 
 func runGrantElevated(specPath string) error {
@@ -701,51 +974,42 @@ func launchInSandbox(spec sandboxSpec) (int, error) {
 		return 126, fmt.Errorf("command not found: %s", spec.Command)
 	}
 
-	sid, _, err := ensureAppContainer(spec.Profile)
+	var pathSids []uintptr
+	seenPathSid := map[string]bool{}
+	for _, raw := range spec.RWDirs {
+		dir := normalizeDir(raw)
+		if dir == "" || isInsideDir(spec.UserDir, dir) {
+			continue
+		}
+		info, statErr := os.Stat(dir)
+		if statErr != nil || !info.IsDir() {
+			continue
+		}
+		sid, sidStr, deriveErr := derivePathSid(dir)
+		if deriveErr != nil {
+			for _, used := range pathSids {
+				procLocalFree.Call(used)
+			}
+			return 125, deriveErr
+		}
+		if seenPathSid[sidStr] {
+			procLocalFree.Call(sid)
+			continue
+		}
+		seenPathSid[sidStr] = true
+		pathSids = append(pathSids, sid)
+	}
+	defer func() {
+		for _, sid := range pathSids {
+			procLocalFree.Call(sid)
+		}
+	}()
+
+	token, err := createWriteRestrictedToken(pathSids)
 	if err != nil {
 		return 125, err
 	}
-	defer procFreeSid.Call(sid)
-
-	// Client capabilities: shared file capabilities + network capabilities.
-	capNames := []string{"yahSandboxUser", "yahSandboxTools"}
-	mode := strings.ToLower(strings.TrimSpace(spec.NetworkMode))
-	if mode == "lan" || mode == "internet" {
-		capNames = append(capNames, "S-1-15-3-3") // privateNetworkClientServer
-	}
-	if mode == "internet" {
-		capNames = append(capNames, "S-1-15-3-1") // internetClient
-	}
-	capSids := make([]uintptr, 0, len(capNames))
-	for _, name := range capNames {
-		sidString := name
-		if !strings.HasPrefix(name, "S-1-15-") {
-			derived, err := deriveCustomCapabilitySID(name)
-			if err != nil {
-				return 125, err
-			}
-			sidString = derived
-		}
-		csid, err := stringToSid(sidString)
-		if err != nil {
-			return 125, fmt.Errorf("capability %s: %w", name, err)
-		}
-		capSids = append(capSids, csid)
-	}
-	defer func() {
-		for _, s := range capSids {
-			procLocalFree.Call(s)
-		}
-	}()
-	capArray := make([]sidAndAttributes, len(capSids))
-	for i, s := range capSids {
-		capArray[i] = sidAndAttributes{Sid: s, Attributes: seGroupEnabled}
-	}
-	secCaps := securityCapabilities{
-		AppContainerSid: sid,
-		Capabilities:    uintptr(unsafe.Pointer(&capArray[0])),
-		CapabilityCount: uint32(len(capArray)),
-	}
+	defer procCloseHandle.Call(token)
 
 	// Job object: hard limits + kill-on-close (kills the whole tree if this
 	// helper is cancelled, crashes, or the Block/chain is terminated).
@@ -774,41 +1038,17 @@ func launchInSandbox(spec sandboxSpec) (int, error) {
 		return 125, fmt.Errorf("SetInformationJobObject: %v", setErr)
 	}
 
-	// Attribute list with one SECURITY_CAPABILITIES entry. CreateProcessW uses
-	// the caller's primary token and converts the child to an AppContainer
-	// (LowBox) token from this attribute; no administrator token is needed.
-	var attrSize uintptr
-	procInitializeProcThreadAttr.Call(0, 1, 0, uintptr(unsafe.Pointer(&attrSize)))
-	if attrSize == 0 {
-		return 125, fmt.Errorf("InitializeProcThreadAttributeList returned zero size")
-	}
-	attrBuf := make([]byte, attrSize)
-	attrList := uintptr(unsafe.Pointer(&attrBuf[0]))
-	r, _, attrErr := procInitializeProcThreadAttr.Call(attrList, 1, 0, uintptr(unsafe.Pointer(&attrSize)))
-	if r == 0 {
-		return 125, fmt.Errorf("InitializeProcThreadAttributeList: %v", attrErr)
-	}
-	defer procDeleteProcThreadAttribute.Call(attrList)
-	r, _, updErr := procUpdateProcThreadAttribute.Call(
-		attrList, 0, procThreadAttrSecurityCapabilities,
-		uintptr(unsafe.Pointer(&secCaps)), unsafe.Sizeof(secCaps), 0, 0,
-	)
-	if r == 0 {
-		return 125, fmt.Errorf("UpdateProcThreadAttribute: %v", updErr)
-	}
-
-	var si startupInfoExW
-	si.StartupInfo.Cb = uint32(unsafe.Sizeof(si))
-	si.AttributeList = attrList
-	si.StartupInfo.Flags = startfUseStdHandles
+	var si startupInfoW
+	si.Cb = uint32(unsafe.Sizeof(si))
+	si.Flags = startfUseStdHandles
 	self := procCurrentProcess()
 	for _, pair := range []struct {
 		src uintptr
 		dst *uintptr
 	}{
-		{os.Stdin.Fd(), &si.StartupInfo.StdInput},
-		{os.Stdout.Fd(), &si.StartupInfo.StdOutput},
-		{os.Stderr.Fd(), &si.StartupInfo.StdError},
+		{os.Stdin.Fd(), &si.StdInput},
+		{os.Stdout.Fd(), &si.StdOutput},
+		{os.Stderr.Fd(), &si.StdError},
 	} {
 		var dup uintptr
 		r, _, _ := procDuplicateHandle.Call(self, pair.src, self, uintptr(unsafe.Pointer(&dup)), 0, 1, duplicateSameAccess)
@@ -828,9 +1068,10 @@ func launchInSandbox(spec sandboxSpec) (int, error) {
 	cmdLinePtr := utf16Ptr(cmdLine)
 	commandPtr := utf16Ptr(commandPath)
 	cwdPtr := utf16Ptr(spec.Cwd)
-	flags := uint32(extendedStartupInfoPresent | createUnicodeEnvironment | createSuspended | createNoWindow)
+	flags := uint32(createUnicodeEnvironment | createSuspended | createNoWindow)
 	var pi processInformation
-	r, _, createErr := procCreateProcessW.Call(
+	r, _, createErr := procCreateProcessAsUserW.Call(
+		token,
 		uintptr(unsafe.Pointer(commandPtr)),
 		uintptr(unsafe.Pointer(cmdLinePtr)),
 		0, 0, 1,
@@ -841,7 +1082,7 @@ func launchInSandbox(spec sandboxSpec) (int, error) {
 		uintptr(unsafe.Pointer(&pi)),
 	)
 	if r == 0 {
-		return 125, fmt.Errorf("CreateProcess: %v", createErr)
+		return 125, fmt.Errorf("CreateProcessAsUser: %v", createErr)
 	}
 	// Assign to the job before the first instruction runs.
 	r, _, assignErr := procAssignProcessToJobObject.Call(job, pi.Process)

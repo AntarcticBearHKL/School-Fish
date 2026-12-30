@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 41;
+const SCHEMA_VERSION = 42;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -1377,6 +1377,32 @@ function ensureSchema() {
         )`);
         db.exec('CREATE INDEX IF NOT EXISTS idx_sandbox_events_chain ON sandbox_events(chain_id, ts DESC)');
         db.exec('CREATE INDEX IF NOT EXISTS idx_sandbox_events_ts ON sandbox_events(ts DESC)');
+      }
+      if (version > 0 && version < 42) {
+        // v42: remove the delete_paths tool and all shell command approval
+        // restrictions; write isolation is enforced by the sandbox itself.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const { SYSTEM_SKILL_CONTENT } = require('../agent-defaults');
+        for (const skillId of ['agent.worker.system', 'agent.orch.system']) {
+          const skillRow = db.prepare('SELECT latest_version FROM skills WHERE id = ?').get(skillId);
+          if (!skillRow) continue;
+          const versionRow = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(skillId, skillRow.latest_version);
+          const current = versionRow ? parseSkillContent(versionRow.content) : [];
+          if (Array.isArray(current) && current.some(line => String(line).includes('delete_paths'))) {
+            db.prepare('UPDATE skill_versions SET content = ?, content_hash = ? WHERE skill_id = ? AND version = ?')
+              .run(serializeSkillItems(SYSTEM_SKILL_CONTENT), hashSkillItems(SYSTEM_SKILL_CONTENT), skillId, skillRow.latest_version);
+          }
+        }
+        const rows = db.prepare("SELECT id, tools FROM blocks WHERE tools LIKE '%delete_paths%'").all();
+        for (const row of rows) {
+          let tools = [];
+          try { tools = JSON.parse(row.tools || '[]'); } catch (_) { tools = []; }
+          if (!Array.isArray(tools)) tools = [];
+          const nextTools = tools.filter(name => String(name) !== 'delete_paths');
+          if (nextTools.length !== tools.length) {
+            db.prepare('UPDATE blocks SET tools = ? WHERE id = ?').run(JSON.stringify(nextTools), row.id);
+          }
+        }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

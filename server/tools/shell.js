@@ -9,9 +9,9 @@ const store = require('../store');
 const shellConfig = require('../shell-config');
 const githubAuth = require('../github-token');
 const { MAX_OUTPUT, workspace, resolvePath, assertInside, truncate } = require('./common');
-const { needsApproval } = require('./shell-approval');
 const processGuard = require('./process-guard');
 const sandbox = require('../sandbox');
+const { isHarbor, parseTimeoutMs, runHarborShell } = require('./harbor-bridge');
 
 function writeTempScript(extension, body, bom = false) {
   let root = '';
@@ -194,19 +194,6 @@ const shell = {
     required: ['commands'],
   },
   parallelSafe: true,
-  requiresApproval(args, ctx = null) {
-    const commands = shellCommands(args).filter(cmd => String(cmd).trim());
-    if (!commands.length) return false;
-    let cwd = '';
-    try {
-      const dirArg = args?.workdir || args?.cwd;
-      cwd = dirArg ? resolvePath(ctx, dirArg) : workspace(ctx);
-    } catch (_) { cwd = ''; }
-    const roots = Array.isArray(ctx?.workspaceDirs)
-      ? ctx.workspaceDirs.map(dir => String(dir || '').trim()).filter(Boolean)
-      : (cwd ? [cwd] : []);
-    return commands.some(cmd => needsApproval(cmd, { workspaceDirs: roots, cwd: cwd || undefined }));
-  },
   timeoutMs: 0,
   timeoutFor(args = {}) {
     if (args.timeoutMs != null && args.timeoutMs !== '') {
@@ -221,12 +208,19 @@ const shell = {
     return 120000;
   },
   async execute(args, ctx) {
-    const dirArg = args?.workdir || args?.cwd;
-    const cwd = dirArg ? resolvePath(ctx, dirArg) : workspace(ctx);
-    assertInside(ctx, cwd);
     const commands = shellCommands(args);
     if (!commands.length) throw new Error('commands must contain at least one shell command');
     const signal = ctx?.signal && typeof ctx.signal.addEventListener === 'function' ? ctx.signal : null;
+    if (isHarbor(ctx)) {
+      if (signal?.aborted) return commands.length === 1 ? 'command cancelled' : cancelledBatch(commands);
+      return await runHarborShell(commands, {
+        workdir: args?.workdir || args?.cwd || '',
+        timeoutMs: parseTimeoutMs(args),
+      }, ctx);
+    }
+    const dirArg = args?.workdir || args?.cwd;
+    const cwd = dirArg ? resolvePath(ctx, dirArg) : workspace(ctx);
+    assertInside(ctx, cwd);
     if (signal?.aborted) return commands.length === 1 ? 'command cancelled' : cancelledBatch(commands);
     const resolved = shellInvocation();
     const isWin = process.platform === 'win32';

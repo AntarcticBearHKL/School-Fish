@@ -475,6 +475,14 @@ if (gotLock) {
       const query = `window=agent-config&agentId=${encodeURIComponent(agentId)}&shell=electron`;
       return openChildWindow('agent-config', query, { title: 'Agent', width: 1180, height: 700, minWidth: 860, minHeight: 560 });
     });
+    ipcMain.handle('window:open-sandbox', (_event, payload = {}) => {
+      const chainId = String(payload?.chainId || '').trim();
+      if (!chainId) return { ok: false, error: 'chainId is required' };
+      const conversationId = String(payload?.conversationId || '').trim();
+      const projectId = String(payload?.projectId || '').trim();
+      const query = `window=sandbox&chainId=${encodeURIComponent(chainId)}&conversationId=${encodeURIComponent(conversationId)}&projectId=${encodeURIComponent(projectId)}&shell=electron`;
+      return openChildWindow(`sandbox:${chainId}`, query, { title: '沙箱', width: 720, height: 640, minWidth: 540, minHeight: 420 });
+    });
     ipcMain.handle('window:take-seed', (_event, key) => {
       const id = String(key || '');
       const seed = windowSeeds.get(id) || null;

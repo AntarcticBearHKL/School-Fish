@@ -55,12 +55,13 @@ func main() {
 			printJSON(preparedInfo{OK: false, Error: err.Error()})
 			os.Exit(1)
 		}
-		if err := helperCleanup(spec); err != nil {
+		removed, err := helperCleanup(spec)
+		if err != nil {
 			printJSON(preparedInfo{OK: false, Error: err.Error()})
 			fmt.Fprintln(os.Stderr, "[yah-sandbox] "+err.Error())
 			os.Exit(1)
 		}
-		printJSON(preparedInfo{OK: true, Profile: spec.Profile})
+		printJSON(preparedInfo{OK: true, Profile: spec.Profile, Removed: removed})
 	case "revoke":
 		fs := flag.NewFlagSet("revoke", flag.ContinueOnError)
 		specPath := fs.String("spec", "", "sandbox spec file")

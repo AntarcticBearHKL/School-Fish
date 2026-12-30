@@ -4,6 +4,7 @@
 const fs = require('node:fs/promises');
 const { resolveWorkspacePath } = require('./file-paths');
 const { withFileMutationQueue } = require('./file-mutation-queue');
+const { isHarbor, bridgeCall } = require('./harbor-bridge');
 const {
   normalizeToLF,
   splitBom,
@@ -81,8 +82,38 @@ function editTool() {
     async execute(rawArgs, ctx) {
       const { path: rawPath, edits } = validateEditInput(prepareEditInput(rawArgs));
       if (!rawPath) throw new Error('path is required');
-      const target = resolveWorkspacePath(ctx, rawPath, { mustExist: true, kind: 'file' });
       const signal = ctx?.signal;
+      if (signal?.aborted) throw new Error('Operation aborted');
+      if (isHarbor(ctx)) {
+        let rawContent;
+        try {
+          const res = await bridgeCall(ctx, 'read_file', { path: rawPath });
+          if (res?.error) throw new Error(res.error);
+          rawContent = Buffer.from(String(res?.base64 || ''), 'base64').toString('utf8');
+        } catch (error) {
+          throw new Error(`Could not edit file: ${rawPath}. ${error?.message || error}`);
+        }
+        if (signal?.aborted) throw new Error('Operation aborted');
+        const { bom, text: content } = splitBom(rawContent);
+        const normalizedContent = normalizeToLF(content);
+        const { baseContent, newContent, replacements } = applyEditsToNormalizedContent(
+          normalizedContent,
+          edits,
+          rawPath
+        );
+        const editDiff = generateEditDiff(rawPath, baseContent, newContent, replacements);
+        if (signal?.aborted) throw new Error('Operation aborted');
+        const finalContent = bom + (content === normalizedContent
+          ? newContent
+          : applyReplacementsToOriginal(content, replacements, normalizedContent));
+        await bridgeCall(ctx, 'write_file', { path: rawPath, content: finalContent });
+        if (signal?.aborted) throw new Error('Operation aborted');
+        return {
+          content: [{ type: 'text', text: `Successfully replaced ${edits.length} block(s) in ${rawPath}.` }],
+          details: editDiff,
+        };
+      }
+      const target = resolveWorkspacePath(ctx, rawPath, { mustExist: true, kind: 'file' });
       return withFileMutationQueue(target.absolutePath, async () => {
         const throwIfAborted = () => { if (signal?.aborted) throw new Error('Operation aborted'); };
         throwIfAborted();

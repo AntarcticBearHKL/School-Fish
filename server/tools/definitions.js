@@ -47,15 +47,6 @@ const SHELL = fn(
   ['commands']
 );
 
-const DELETE_PATHS = fn(
-  'delete_paths',
-  'Delete files or directories inside the current workspace/worktree. Paths outside the workspace, the workspace root itself, and .git are rejected. Use this instead of shell rm/del/rmdir/Remove-Item for workspace cleanup.',
-  {
-    paths: arr('Paths to delete (relative to the workspace or absolute paths that resolve inside it)', { type: 'string' }),
-  },
-  ['paths']
-);
-
 const READ = fn(
   'read',
   'Read the contents of a file. Supports text files. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.',
@@ -331,7 +322,6 @@ const OPENCODE = [
   READ,
   EDIT,
   WRITE,
-  DELETE_PATHS,
   WEBFETCH,
   WEBSEARCH,
   MOUSE,

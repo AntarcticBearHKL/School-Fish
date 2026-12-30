@@ -475,6 +475,9 @@ function cleanupMergedChildWorktrees(group, children) {
     }
     removed.push(wtId);
   }
+  if (removed.length) {
+    try { require('./sandbox').pruneOrphanAcls().catch(() => {}); } catch (_) {}
+  }
   return removed;
 }
 

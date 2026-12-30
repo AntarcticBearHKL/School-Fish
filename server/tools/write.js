@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { resolveWorkspacePath } = require('./file-paths');
 const { withFileMutationQueue } = require('./file-mutation-queue');
+const { isHarbor, bridgeCall } = require('./harbor-bridge');
 
 function writeTool() {
   return {
@@ -25,13 +26,22 @@ function writeTool() {
       const rawPath = String(args?.path ?? '').trim();
       if (!rawPath) throw new Error('path is required');
       const content = String(args?.content ?? '');
+      const signal = ctx?.signal;
+      if (signal?.aborted) throw new Error('Operation aborted');
+      if (isHarbor(ctx)) {
+        await bridgeCall(ctx, 'write_file', { path: rawPath, content });
+        if (signal?.aborted) throw new Error('Operation aborted');
+        return {
+          content: [{ type: 'text', text: `Successfully wrote to ${rawPath}` }],
+          details: null,
+        };
+      }
       const target = resolveWorkspacePath(ctx, rawPath, { mustExist: false, kind: 'file' });
       if (target.exists) {
         // Writes through an existing symlink outside the workspace are rejected
         // by resolveWorkspacePath's realpath check; writing to a directory fails
         // from fs.writeFile as expected.
       }
-      const signal = ctx?.signal;
       return withFileMutationQueue(target.absolutePath, async () => {
         const throwIfAborted = () => { if (signal?.aborted) throw new Error('Operation aborted'); };
         throwIfAborted();

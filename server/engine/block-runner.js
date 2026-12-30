@@ -67,6 +67,7 @@ function markBlockTerminal(blockId, status, extra = {}) {
   const before = store.getBlock(blockId);
   const isTask = before?.kind === 'task';
   const skipSummary = extra.skipSummary === true;
+  try { require('./lifecycle').clearTimeoutReminder?.(blockId); } catch (_) {}
   // A re-completed Block discards its old summary immediately; the async
   // summary job below writes the new one (or marks it failed).
   const summaryReset = isTask ? {
@@ -158,7 +159,11 @@ async function pauseWithPending(blockId, runtime, saver, pending) {
   store.recomputeBlockStats(blockId);
   const waiting = store.getBlock(blockId);
   publishBlock(waiting);
-  if (pending?.type === 'approval' && !pending.payload?.timeout) {
+  if (pending?.type === 'approval' && pending.payload?.timeout) {
+    try { require('./lifecycle').scheduleTimeoutReminder?.(waiting, pending); } catch (error) {
+      console.error('schedule timeout reminder failed:', error?.message || error);
+    }
+  } else if (pending?.type === 'approval') {
     try { require('./lifecycle').scheduleApprovalAutoDeny(waiting, pending); } catch (error) {
       console.error('schedule approval auto-deny failed:', error?.message || error);
     }
@@ -522,11 +527,14 @@ async function resumeWaiting(blockId, { pending, resolution, signal } = {}) {
           store.updateBlock(blockId, { status: 'waiting', pending: outcome.pending, process: runtime.process });
           const waiting = store.getBlock(blockId);
           publishBlock(waiting);
+          try { require('./lifecycle').scheduleTimeoutReminder?.(waiting, outcome.pending); } catch (_) {}
           return waiting;
         }
         item = toolRunner.resultItem(callItem, outcome);
       } else if (isTimeout) {
-        item = toolRunner.resultItem(callItem, toolRunner.cancelTimedOutCall(callItem));
+        item = toolRunner.resultItem(callItem, resolution?.stale
+          ? toolRunner.staleTimedOutCall(callItem)
+          : toolRunner.cancelTimedOutCall(callItem));
       } else {
         const denyMessage = resolution?.auto ? '30 秒未确认，已自动拒绝执行该工具' : '用户拒绝执行该工具';
         item = toolRunner.failedItem(callItem, 'denied', denyMessage);

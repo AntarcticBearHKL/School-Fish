@@ -80,19 +80,22 @@ function hashContent(content) {
 
 /* ---------- settings.json ---------- */
 function defaultSettings() {
-  return { apiKey: '', reasoningEffort: 'low', githubToken: '', shellType: 'git-bash', shellPath: '' };
+  return { apiKey: '', reasoningEffort: 'low', githubToken: '' };
 }
 function normalizeSettings(raw) {
-  const { normalizeShellType } = require('../shell-config');
   const source = raw && typeof raw === 'object' ? raw : {};
-  return {
+  const next = {
     ...source,
     apiKey: str(source.apiKey ?? source.api_key, ''),
     reasoningEffort: str(source.reasoningEffort, 'low') || 'low',
     githubToken: str(source.githubToken ?? source.github_token, '').trim(),
-    shellType: normalizeShellType(source.shellType ?? source.shell_type),
-    shellPath: str(source.shellPath ?? source.shell_path, '').trim(),
   };
+  // The shell runtime is fixed (bundled Git Bash); drop legacy shell options.
+  delete next.shellType;
+  delete next.shellPath;
+  delete next.shell_type;
+  delete next.shell_path;
+  return next;
 }
 function loadSettings() {
   const file = dataPath('settings.json');

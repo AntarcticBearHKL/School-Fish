@@ -210,10 +210,46 @@ body { color: var(--text-soft); }
 .settings-state { flex: 1; min-width: 0; color: var(--dim); font-size: 11.5px; line-height: 1.5; }
 .settings-state.ok { color: var(--done); }
 .settings-hint { margin: 0; color: var(--dim); font-size: 11.5px; line-height: 1.7; }
+.settings-hint.ok { color: var(--done); }
+.settings-hint.warn { color: #b86b3f; }
 .settings-hint code { padding: 1px 4px; border-radius: 4px; background: #f1f3f6; font-size: 0.94em; }
 .settings-link { padding: 0 2px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .settings-link:hover { color: var(--accent-deep); }
 .settings-inline .flat-btn[hidden] { display: none; }
+
+/* sandbox window: status + writable scope + read-only/limits overview */
+.sbw-body { display: flex; flex-direction: column; gap: 18px; max-width: 720px; padding-bottom: 8px; }
+.sbw-loading { padding: 18px 2px; color: var(--faint); font-size: 12px; line-height: 1.5; }
+.sbw-badge { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: #f1f3f6; color: var(--dim); font-size: 10.5px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
+.sbw-badge::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.sbw-badge.ok { background: #eef7f0; color: var(--done); }
+.sbw-badge.warn { background: #fbefee; color: var(--error); }
+.sbw-hero { display: flex; align-items: flex-start; gap: 11px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 11px; background: var(--surface-soft); }
+.sbw-hero-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--accent-wash); color: var(--accent); }
+.sbw-hero-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.sbw-hero.warn .sbw-hero-icon { background: #fbefee; color: var(--error); }
+.sbw-hero-copy { min-width: 0; }
+.sbw-hero-title { color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.45; }
+.sbw-hero-desc { margin-top: 3px; color: var(--dim); font-size: 11.5px; line-height: 1.7; }
+.sbw-error { padding: 9px 12px; border: 1px solid #f0d6d2; border-radius: 9px; background: #fcf1f0; color: var(--error); font-size: 11.5px; line-height: 1.6; word-break: break-word; }
+.sbw-section { display: flex; flex-direction: column; gap: 8px; }
+.sbw-section + .sbw-section { padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.sbw-section-head { display: flex; align-items: baseline; gap: 8px; }
+.sbw-section-head h2 { margin: 0; color: var(--text); font-size: 12.5px; font-weight: 600; line-height: 1.4; }
+.sbw-section-head span { color: var(--faint); font-size: 10.5px; line-height: 1.4; }
+.sbw-list { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line-soft); border-radius: 10px; background: #fff; }
+.sbw-row { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 34px; padding: 6px 11px; border-top: 1px solid var(--line-soft); }
+.sbw-row:first-child { border-top: 0; }
+.sbw-role { color: var(--dim); font-size: 11px; line-height: 1.45; white-space: nowrap; }
+.sbw-path { min-width: 0; overflow: hidden; color: var(--text-soft); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.sbw-row.ro .sbw-role { color: #8a95a3; }
+.sbw-row.ro .sbw-path { color: var(--dim); }
+.sbw-row.note .sbw-path { color: var(--faint); font-family: var(--font); }
+.sbw-empty { padding: 10px 11px; color: var(--faint); font-size: 11.5px; }
+.sbw-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.sbw-limit { padding: 9px 11px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--surface-soft); }
+.sbw-limit-label { color: var(--faint); font-size: 10px; line-height: 1.4; }
+.sbw-limit-value { margin-top: 2px; color: var(--text); font-size: 12.5px; font-weight: 600; line-height: 1.4; }
 
 /* detached windows: floating window shadow (inset keeps the shadow inside the transparent frame) */
 /* catalog windows: tools / skills — left categories/list, right flat rows, no page title */

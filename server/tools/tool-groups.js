@@ -61,7 +61,6 @@
     ['read', 'system'],
     ['edit', 'system'],
     ['write', 'system'],
-    ['delete_paths', 'system'],
     ['mouse', 'system'],
     ['chrome', 'view'],
     ['background_start', 'background'],

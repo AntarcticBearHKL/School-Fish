@@ -10,121 +10,139 @@ import (
 // available (the helper is built offline with CGO disabled).
 
 var (
-	modKernel32 = syscall.NewLazyDLL("kernel32.dll")
-	modAdvapi32 = syscall.NewLazyDLL("advapi32.dll")
-	modUserenv  = syscall.NewLazyDLL("userenv.dll")
+	modKernel32   = syscall.NewLazyDLL("kernel32.dll")
+	modAdvapi32   = syscall.NewLazyDLL("advapi32.dll")
+	modUserenv    = syscall.NewLazyDLL("userenv.dll")
 	modKernelBase = syscall.NewLazyDLL("kernelbase.dll")
-	modShell32  = syscall.NewLazyDLL("shell32.dll")
+	modShell32    = syscall.NewLazyDLL("shell32.dll")
 
-	procCreateAppContainerProfile               = modUserenv.NewProc("CreateAppContainerProfile")
+	procCreateAppContainerProfile                 = modUserenv.NewProc("CreateAppContainerProfile")
 	procDeriveAppContainerSidFromAppContainerName = modUserenv.NewProc("DeriveAppContainerSidFromAppContainerName")
-	procDeleteAppContainerProfile               = modUserenv.NewProc("DeleteAppContainerProfile")
-	procDeriveCapabilitySidsFromNameKB          = modKernelBase.NewProc("DeriveCapabilitySidsFromName")
-	procDeriveCapabilitySidsFromNameUE          = modUserenv.NewProc("DeriveCapabilitySidsFromName")
+	procDeleteAppContainerProfile                 = modUserenv.NewProc("DeleteAppContainerProfile")
+	procDeriveCapabilitySidsFromNameKB            = modKernelBase.NewProc("DeriveCapabilitySidsFromName")
+	procDeriveCapabilitySidsFromNameUE            = modUserenv.NewProc("DeriveCapabilitySidsFromName")
 
 	procConvertSidToStringSidW = modAdvapi32.NewProc("ConvertSidToStringSidW")
 	procConvertStringSidToSidW = modAdvapi32.NewProc("ConvertStringSidToSidW")
 	procFreeSid                = modAdvapi32.NewProc("FreeSid")
+	procGetNamedSecurityInfoW  = modAdvapi32.NewProc("GetNamedSecurityInfoW")
+	procSetNamedSecurityInfoW  = modAdvapi32.NewProc("SetNamedSecurityInfoW")
+	procSetEntriesInAclW       = modAdvapi32.NewProc("SetEntriesInAclW")
 	procOpenProcessToken       = modAdvapi32.NewProc("OpenProcessToken")
 	procDuplicateTokenEx       = modAdvapi32.NewProc("DuplicateTokenEx")
+	procCreateRestrictedToken  = modAdvapi32.NewProc("CreateRestrictedToken")
 	procCreateProcessAsUserW   = modAdvapi32.NewProc("CreateProcessAsUserW")
 	procCreateProcessW         = modKernel32.NewProc("CreateProcessW")
 
-	procGetCurrentProcess          = modKernel32.NewProc("GetCurrentProcess")
-	procGetCurrentProcessId        = modKernel32.NewProc("GetCurrentProcessId")
-	procCloseHandle                = modKernel32.NewProc("CloseHandle")
-	procLocalFree                  = modKernel32.NewProc("LocalFree")
-	procDuplicateHandle            = modKernel32.NewProc("DuplicateHandle")
-	procInitializeProcThreadAttr   = modKernel32.NewProc("InitializeProcThreadAttributeList")
-	procUpdateProcThreadAttribute  = modKernel32.NewProc("UpdateProcThreadAttribute")
-	procDeleteProcThreadAttribute  = modKernel32.NewProc("DeleteProcThreadAttributeList")
-	procCreateJobObjectW           = modKernel32.NewProc("CreateJobObjectW")
-	procSetInformationJobObject    = modKernel32.NewProc("SetInformationJobObject")
-	procAssignProcessToJobObject   = modKernel32.NewProc("AssignProcessToJobObject")
-	procTerminateJobObject         = modKernel32.NewProc("TerminateJobObject")
-	procResumeThread               = modKernel32.NewProc("ResumeThread")
-	procWaitForSingleObject        = modKernel32.NewProc("WaitForSingleObject")
-	procGetExitCodeProcess         = modKernel32.NewProc("GetExitCodeProcess")
-	procTerminateProcess           = modKernel32.NewProc("TerminateProcess")
-	procOpenProcess                = modKernel32.NewProc("OpenProcess")
-	procGetTokenInformation        = modAdvapi32.NewProc("GetTokenInformation")
+	procGetCurrentProcess           = modKernel32.NewProc("GetCurrentProcess")
+	procGetCurrentProcessId         = modKernel32.NewProc("GetCurrentProcessId")
+	procCloseHandle                 = modKernel32.NewProc("CloseHandle")
+	procLocalFree                   = modKernel32.NewProc("LocalFree")
+	procDuplicateHandle             = modKernel32.NewProc("DuplicateHandle")
+	procInitializeProcThreadAttr    = modKernel32.NewProc("InitializeProcThreadAttributeList")
+	procUpdateProcThreadAttribute   = modKernel32.NewProc("UpdateProcThreadAttribute")
+	procDeleteProcThreadAttribute   = modKernel32.NewProc("DeleteProcThreadAttributeList")
+	procCreateJobObjectW            = modKernel32.NewProc("CreateJobObjectW")
+	procSetInformationJobObject     = modKernel32.NewProc("SetInformationJobObject")
+	procAssignProcessToJobObject    = modKernel32.NewProc("AssignProcessToJobObject")
+	procTerminateJobObject          = modKernel32.NewProc("TerminateJobObject")
+	procResumeThread                = modKernel32.NewProc("ResumeThread")
+	procWaitForSingleObject         = modKernel32.NewProc("WaitForSingleObject")
+	procGetExitCodeProcess          = modKernel32.NewProc("GetExitCodeProcess")
+	procTerminateProcess            = modKernel32.NewProc("TerminateProcess")
+	procOpenProcess                 = modKernel32.NewProc("OpenProcess")
+	procGetTokenInformation         = modAdvapi32.NewProc("GetTokenInformation")
 	procGetNamedPipeClientProcessId = modKernel32.NewProc("GetNamedPipeClientProcessId")
-	procCreateNamedPipeW           = modKernel32.NewProc("CreateNamedPipeW")
-	procConnectNamedPipe           = modKernel32.NewProc("ConnectNamedPipe")
-	procDisconnectNamedPipe        = modKernel32.NewProc("DisconnectNamedPipe")
-	procFlushFileBuffers           = modKernel32.NewProc("FlushFileBuffers")
+	procCreateNamedPipeW            = modKernel32.NewProc("CreateNamedPipeW")
+	procConnectNamedPipe            = modKernel32.NewProc("ConnectNamedPipe")
+	procDisconnectNamedPipe         = modKernel32.NewProc("DisconnectNamedPipe")
+	procFlushFileBuffers            = modKernel32.NewProc("FlushFileBuffers")
 
-	procOpenSCManagerW      = modAdvapi32.NewProc("OpenSCManagerW")
-	procCreateServiceW      = modAdvapi32.NewProc("CreateServiceW")
-	procOpenServiceW        = modAdvapi32.NewProc("OpenServiceW")
-	procStartServiceW       = modAdvapi32.NewProc("StartServiceW")
-	procControlService      = modAdvapi32.NewProc("ControlService")
-	procDeleteService       = modAdvapi32.NewProc("DeleteService")
-	procQueryServiceStatus  = modAdvapi32.NewProc("QueryServiceStatus")
-	procCloseServiceHandle  = modAdvapi32.NewProc("CloseServiceHandle")
-	procStartServiceCtrlDispatcherW = modAdvapi32.NewProc("StartServiceCtrlDispatcherW")
-	procRegisterServiceCtrlHandlerExW = modAdvapi32.NewProc("RegisterServiceCtrlHandlerExW")
-	procSetServiceStatus    = modAdvapi32.NewProc("SetServiceStatus")
+	procOpenSCManagerW                                       = modAdvapi32.NewProc("OpenSCManagerW")
+	procCreateServiceW                                       = modAdvapi32.NewProc("CreateServiceW")
+	procOpenServiceW                                         = modAdvapi32.NewProc("OpenServiceW")
+	procStartServiceW                                        = modAdvapi32.NewProc("StartServiceW")
+	procControlService                                       = modAdvapi32.NewProc("ControlService")
+	procDeleteService                                        = modAdvapi32.NewProc("DeleteService")
+	procQueryServiceStatus                                   = modAdvapi32.NewProc("QueryServiceStatus")
+	procCloseServiceHandle                                   = modAdvapi32.NewProc("CloseServiceHandle")
+	procStartServiceCtrlDispatcherW                          = modAdvapi32.NewProc("StartServiceCtrlDispatcherW")
+	procRegisterServiceCtrlHandlerExW                        = modAdvapi32.NewProc("RegisterServiceCtrlHandlerExW")
+	procSetServiceStatus                                     = modAdvapi32.NewProc("SetServiceStatus")
 	procConvertStringSecurityDescriptorToSecurityDescriptorW = modAdvapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
-	procShellExecuteExW     = modShell32.NewProc("ShellExecuteExW")
+	procShellExecuteExW                                      = modShell32.NewProc("ShellExecuteExW")
 )
 
 const (
 	// Access rights.
-	tokenAllAccess            = 0x000F01FF
-	tokenDuplicate            = 0x0002
-	tokenQuery                = 0x0008
-	tokenAssignPrimary        = 0x0001
-	duplicateSameAccess       = 0x00000002
-	processQueryLimitedInfo   = 0x1000
-	maximumAllowed            = 0x02000000
-	securityImpersonation     = 2
-	tokenPrimary              = 1
-	seGroupEnabled            = 0x00000004
-	startfUseStdHandles       = 0x00000100
-	startfUsShowWindow        = 0x00000001
-	createSuspended           = 0x00000004
-	createUnicodeEnvironment  = 0x00000400
-	createNoWindow            = 0x08000000
-	extendedStartupInfoPresent = 0x00080000
-	procThreadAttrSecurityCapabilities = 0x00020009
+	tokenAllAccess                             = 0x000F01FF
+	tokenDuplicate                             = 0x0002
+	tokenQuery                                 = 0x0008
+	tokenAssignPrimary                         = 0x0001
+	disableMaxPrivilege                        = 0x0001
+	luaToken                                   = 0x0004
+	writeRestricted                            = 0x0008
+	tokenUserInfo                              = 1
+	tokenGroupsInfo                            = 2
+	duplicateSameAccess                        = 0x00000002
+	processQueryLimitedInfo                    = 0x1000
+	maximumAllowed                             = 0x02000000
+	securityImpersonation                      = 2
+	tokenPrimary                               = 1
+	seGroupEnabled                             = 0x00000004
+	startfUseStdHandles                        = 0x00000100
+	startfUsShowWindow                         = 0x00000001
+	createSuspended                            = 0x00000004
+	createUnicodeEnvironment                   = 0x00000400
+	createNoWindow                             = 0x08000000
+	extendedStartupInfoPresent                 = 0x00080000
+	procThreadAttrSecurityCapabilities         = 0x00020009
 	procThreadAttrAllApplicationPackagesPolicy = 0x0002000F
-	procThreadAttrHandleList           = 0x00020002
-	jobObjectExtendedLimitInfo         = 9
-	jobObjectLimitActiveProcess        = 0x00000008
-	jobObjectLimitProcessMemory        = 0x00000100
-	jobObjectLimitJobMemory            = 0x00000200
-	jobObjectLimitKillOnJobClose       = 0x00002000
-	waitObject0                        = 0
-	waitInfinite                       = 0xFFFFFFFF
-	errorAlreadyExists                 = 183
-	errorPipeConnected                 = 535
-	errorInsufficientBuffer            = 122
-	errorNoMoreItems                   = 259
-	stillActive                        = 259
-	tokenIsAppContainer                = 29
-	pipeAccessDuplex                   = 0x00000003
-	pipeRejectRemoteClients            = 0x00000008
-	pipeUnlimitedInstances             = 255
-	genericAll                         = 0x10000000
-	scManagerConnect                   = 0x0001
-	scManagerCreateService             = 0x0002
-	serviceAllAccess                   = 0x000F01FF
-	serviceWin32OwnProcess             = 0x00000010
-	serviceAutoStart                   = 0x00000002
-	serviceErrorNormal                 = 0x00000001
-	serviceControlStop                 = 0x00000001
-	serviceControlInterrogate          = 0x00000004
-	serviceControlShutdown             = 0x00000005
-	serviceStopped                     = 0x00000001
-	serviceStartPending                = 0x00000002
-	serviceStopPending                 = 0x00000003
-	serviceRunning                     = 0x00000004
-	serviceAcceptStop                  = 0x00000001
-	serviceAcceptShutdown              = 0x00000004
-	seeMaskNoCloseProcess              = 0x00000040
-	seeMaskNoAsync                     = 0x00000100
-	swHide                             = 0
+	procThreadAttrHandleList                   = 0x00020002
+	jobObjectExtendedLimitInfo                 = 9
+	jobObjectLimitActiveProcess                = 0x00000008
+	jobObjectLimitProcessMemory                = 0x00000100
+	jobObjectLimitJobMemory                    = 0x00000200
+	jobObjectLimitKillOnJobClose               = 0x00002000
+	waitObject0                                = 0
+	waitInfinite                               = 0xFFFFFFFF
+	errorAlreadyExists                         = 183
+	errorPipeConnected                         = 535
+	errorInsufficientBuffer                    = 122
+	errorNoMoreItems                           = 259
+	stillActive                                = 259
+	tokenIsAppContainer                        = 29
+	pipeAccessDuplex                           = 0x00000003
+	pipeRejectRemoteClients                    = 0x00000008
+	pipeUnlimitedInstances                     = 255
+	genericAll                                 = 0x10000000
+	scManagerConnect                           = 0x0001
+	scManagerCreateService                     = 0x0002
+	serviceAllAccess                           = 0x000F01FF
+	serviceWin32OwnProcess                     = 0x00000010
+	serviceAutoStart                           = 0x00000002
+	seFileObject                               = 1
+	daclSecurityInformation                    = 0x00000004
+	grantAccess                                = 1
+	revokeAccess                               = 4
+	trusteeIsSid                               = 0
+	trusteeIsUnknown                           = 0
+	objectInheritAce                           = 0x00000001
+	containerInheritAce                        = 0x00000002
+	fileModifyAccessMask                       = 0x001301BF
+	serviceErrorNormal                         = 0x00000001
+	serviceControlStop                         = 0x00000001
+	serviceControlInterrogate                  = 0x00000004
+	serviceControlShutdown                     = 0x00000005
+	serviceStopped                             = 0x00000001
+	serviceStartPending                        = 0x00000002
+	serviceStopPending                         = 0x00000003
+	serviceRunning                             = 0x00000004
+	serviceAcceptStop                          = 0x00000001
+	serviceAcceptShutdown                      = 0x00000004
+	seeMaskNoCloseProcess                      = 0x00000040
+	seeMaskNoAsync                             = 0x00000100
+	swHide                                     = 0
 )
 
 type sidAndAttributes struct {
@@ -221,29 +239,45 @@ type serviceTableEntry struct {
 }
 
 type shellExecuteInfoW struct {
-	CbSize         uint32
-	FMask          uint32
-	Hwnd           uintptr
-	LpVerb         *uint16
-	LpFile         *uint16
-	LpParameters   *uint16
-	LpDirectory    *uint16
-	NShow          int32
-	_              uint32
-	HInstApp       uintptr
-	LpIDList       uintptr
-	LpClass        *uint16
-	HkeyClass      uintptr
-	DwHotKey       uint32
-	_              uint32
-	HIcon          uintptr
-	HProcess       uintptr
+	CbSize       uint32
+	FMask        uint32
+	Hwnd         uintptr
+	LpVerb       *uint16
+	LpFile       *uint16
+	LpParameters *uint16
+	LpDirectory  *uint16
+	NShow        int32
+	_            uint32
+	HInstApp     uintptr
+	LpIDList     uintptr
+	LpClass      *uint16
+	HkeyClass    uintptr
+	DwHotKey     uint32
+	_            uint32
+	HIcon        uintptr
+	HProcess     uintptr
 }
 
 type securityAttributes struct {
 	Length             uint32
 	SecurityDescriptor uintptr
 	InheritHandle      uint32
+}
+
+type trusteeW struct {
+	MultipleTrustee          uintptr
+	MultipleTrusteeOperation uint32
+	TrusteeForm              uint32
+	TrusteeType              uint32
+	_                        uint32
+	Name                     uintptr
+}
+
+type explicitAccessW struct {
+	AccessPermissions uint32
+	AccessMode        uint32
+	Inheritance       uint32
+	Trustee           trusteeW
 }
 
 func hresultError(code uintptr) error {

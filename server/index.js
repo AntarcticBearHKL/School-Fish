@@ -8,8 +8,10 @@ const projectLayout = require('./project-layout');
 const worktrees = require('./worktrees');
 const rhsi = require('./rhsi');
 const automation = require('./automation');
+const sandbox = require('./sandbox');
 const { createAppServer } = require('./app');
 const providerRuntimeService = require('./provider-runtime-service');
+const pairing = require('./pairing');
 
 function perfLog(label, ms) {
   const entry = { ts: Date.now(), page: 'server', event: label, ms: Math.round(Number(ms) || 0) };
@@ -46,6 +48,7 @@ function start() {
   mark('projectLayout');
   worktrees.ensureAllProjectWorktrees(projects);
   mark('worktrees');
+  sandbox.pruneOrphanAcls().catch(error => console.error('sandbox ACL cleanup failed:', error?.message || error));
   engine.init();
   mark('engine.init');
   automation.init();
@@ -58,6 +61,22 @@ function start() {
     perfLog('total', Date.now() - bootStart);
     console.log(`YAH server listening on http://${host}:${port}`);
   });
+
+  // Separate LAN listener for Yah-Mobile. The desktop API stays on 127.0.0.1;
+  // this listener requires the pairing token carried by the QR code.
+  let lanServer = null;
+  if (process.env.YAH_LAN !== '0') {
+    try {
+      lanServer = createAppServer({ authToken: pairing.token(), apiOnly: true });
+      lanServer.on('error', error => console.error('YAH LAN server error:', error?.message || error));
+      lanServer.listen(pairing.lanPort(), '0.0.0.0', () => {
+        console.log(`YAH LAN (mobile) listening on http://0.0.0.0:${pairing.lanPort()}`);
+      });
+    } catch (error) {
+      console.error('YAH LAN server failed:', error?.message || error);
+    }
+  }
+
   providerRuntimeService.ensureProviderRuntime()
     .then(info => console.log(`Provider runtime listening on ${info.baseUrl}`))
     .catch(error => console.error('Provider runtime failed:', error?.message || error));
@@ -65,6 +84,7 @@ function start() {
   const shutdown = () => {
     if (closing) return;
     closing = true;
+    try { lanServer?.close(); } catch (_) {}
     server.close(() => {
       Promise.resolve(providerRuntimeService.stopProviderRuntime()).finally(() => {
         try { store.close(); } catch (_) {}

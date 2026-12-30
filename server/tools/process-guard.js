@@ -125,6 +125,11 @@ function killPidTree(pid) {
     }
   }
   try {
+    const table = processTable();
+    const descendants = descendantsOf(id, table).reverse();
+    for (const pid of descendants) {
+      try { process.kill(pid, 'SIGKILL'); } catch (_) {}
+    }
     process.kill(id, 'SIGKILL');
     return true;
   } catch (_) {

@@ -91,6 +91,8 @@
   let chainEntryEls = new Map();
   let chainEntrySigs = new Map();
   let currentTaskTitle = '未命名任务';
+  let popoverSandboxCache = new Map();
+  let popoverSandboxSeq = 0;
   let auxSelectedId = '';
   let floatingToolbarSig = '';
   let backgroundDockSig = '';
@@ -295,6 +297,23 @@
     return { label, pct, title: `上下文 ${tokens} / 1M（${pct.toFixed(1)}%）` };
   }
 
+  function chainContextInfo(chain, allBlocks) {
+    let total = 0;
+    const chainBlocks = chain?.blocks || [];
+    for (let i = chainBlocks.length - 1; i >= 0; i -= 1) {
+      const value = Number(chainBlocks[i]?.stats?.contextTokens) || 0;
+      if (value > 0) { total = value; break; }
+    }
+    if (!total) {
+      const all = allBlocks || [];
+      for (let i = all.length - 1; i >= 0; i -= 1) {
+        const value = Number(all[i]?.stats?.contextTokens) || 0;
+        if (value > 0) { total = value; break; }
+      }
+    }
+    return formatContextLabel(total);
+  }
+
   function setContextRing(info) {
     const circumference = 2 * Math.PI * 6.5;
     if (!info) {
@@ -322,26 +341,7 @@
       chainBranchEl.style.color = currentChain?.branchColor || '';
     }
     if (chainRunDotEl) chainRunDotEl.hidden = !(currentChain && currentChain.status === 'running');
-    if (chainContextEl) {
-      if (!conv) {
-        setContextRing(null);
-      } else {
-        let total = 0;
-        const chainBlocks = currentChain?.blocks || [];
-        for (let i = chainBlocks.length - 1; i >= 0; i -= 1) {
-          const value = Number(chainBlocks[i]?.stats?.contextTokens) || 0;
-          if (value > 0) { total = value; break; }
-        }
-        if (!total) {
-          const all = allBlocks || [];
-          for (let i = all.length - 1; i >= 0; i -= 1) {
-            const value = Number(all[i]?.stats?.contextTokens) || 0;
-            if (value > 0) { total = value; break; }
-          }
-        }
-        setContextRing(formatContextLabel(total));
-      }
-    }
+    if (chainContextEl) setContextRing(conv ? chainContextInfo(currentChain, allBlocks) : null);
     if (!conv) {
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
@@ -393,6 +393,7 @@
       chainHeadBtn.classList.toggle('open', chainPopoverOpen);
       chainHeadBtn.setAttribute('aria-expanded', chainPopoverOpen ? 'true' : 'false');
     }
+    if (chainPopoverOpen) refreshPopoverSandbox(currentChains);
   }
 
   function setReqPopover(open) {
@@ -413,6 +414,43 @@
     if (reqFilterBtn) reqFilterBtn.classList.toggle('on', reqPopoverOpen);
   }
 
+  function popoverSandboxOf(chain) {
+    try {
+      const ctx = YAH.sandbox?.getContext?.();
+      const current = YAH.sandbox?.getStatus?.();
+      if (ctx?.chainId === chain.id && current) {
+        const unavailable = current.available === false || !!current.error;
+        const state = { unavailable, error: unavailable ? `沙箱不可用：${current.error || 'helper 不可用'}` : '' };
+        popoverSandboxCache.set(chain.id, state);
+        return state;
+      }
+    } catch (_) {}
+    return popoverSandboxCache.get(chain.id) || { unavailable: false, error: '' };
+  }
+
+  async function refreshPopoverSandbox(chains) {
+    const api = YAH.api;
+    if (!api?.getSandboxStatus || !Array.isArray(chains) || !chains.length) return;
+    const seq = ++popoverSandboxSeq;
+    await Promise.all(chains.map(async chain => {
+      try {
+        const status = await api.getSandboxStatus({ chainId: chain.id });
+        const unavailable = status?.available === false || !!status?.error;
+        popoverSandboxCache.set(chain.id, {
+          unavailable,
+          error: unavailable ? `沙箱不可用：${status?.error || 'helper 不可用'}` : '',
+        });
+      } catch (error) {
+        popoverSandboxCache.set(chain.id, {
+          unavailable: true,
+          error: `沙箱不可用：${String(error?.message || error || '状态读取失败')}`,
+        });
+      }
+    }));
+    if (seq !== popoverSandboxSeq || !chainPopoverOpen) return;
+    renderChainPopover(currentChains, allBlocksOfActive(), currentChainId, currentTaskTitle);
+  }
+
   function renderChainPopover(chains, allBlocks, chainId, taskTitle) {
     if (!chainPopoverListEl) return;
     if (!chains.length) {
@@ -421,15 +459,37 @@
     }
     const { esc } = YAH.dom;
     const title = taskTitle || '未命名任务';
+    const ringSize = 2 * Math.PI * 6.5;
     chainPopoverListEl.innerHTML = chains.map(chain => {
-      const reqCount = requirementsOfChain(chain, allBlocks).length;
       const active = chain.id === chainId;
       const running = chain.status === 'running';
       const branch = chain.branch || '未命名分支';
-      const colorStyle = !running && chain.branchColor ? ` style="color:${esc(chain.branchColor)}"` : '';
+      const colorStyle = chain.branchColor ? ` style="color:${esc(chain.branchColor)}"` : '';
+      const sandbox = popoverSandboxOf(chain);
+      const sandboxLabel = '沙箱';
+      const context = chainContextInfo(chain, allBlocks);
+      const contextPct = Math.max(0, Math.min(100, Number(context.pct) || 0));
+      const dashOffset = (ringSize * (1 - contextPct / 100)).toFixed(2);
+      const strokeColor = contextPct >= 85 ? '#c4534a' : contextPct >= 70 ? '#c98a52' : '';
+      const fillStyle = `stroke-dashoffset:${dashOffset};${strokeColor ? `stroke:${strokeColor};` : ''}`;
       return `<button class="chain-row${active ? ' active' : ''}${running ? ' run' : ''}" type="button" data-chain-id="${esc(chain.id)}">
-        <span class="chain-row-title">${esc(title)}</span>
-        <span class="chain-row-sub"><b${colorStyle}>${esc(branch)}</b><em>${reqCount} 个需求</em></span>
+        <span class="chain-task-title">${esc(title)}</span>
+        <span class="chain-sub">
+          <span class="sb-trigger${sandbox.unavailable ? ' sb-unavailable' : ''}"${sandbox.error ? ` title="${esc(sandbox.error)}"` : ''}>
+            <svg class="sb-shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 5 6.5v5.2c0 4.2 2.8 7.6 7 8.8 4.2-1.2 7-4.6 7-8.8V6.5Z"/><path d="M9 12.2l2.1 2.1 4-4.4"/></svg>
+            <span>${esc(sandboxLabel)}</span>
+            <i class="sb-dot"></i>
+          </span>
+          <span class="chain-branch"${colorStyle}>${esc(branch)}</span>
+          ${running ? '<i class="chain-run-dot" aria-hidden="true"></i>' : ''}
+          <span class="chain-context" title="${esc(context.title)}">
+            <svg class="chain-context-ring" viewBox="0 0 18 18" aria-hidden="true">
+              <circle class="track" cx="9" cy="9" r="6.5"></circle>
+              <circle class="fill" cx="9" cy="9" r="6.5" style="${fillStyle}"></circle>
+            </svg>
+            <span class="chain-context-val">${esc(context.label)}</span>
+          </span>
+        </span>
       </button>`;
     }).join('');
   }
@@ -1043,7 +1103,7 @@
     if (card) card.classList.remove('dragging');
   });
   chainHeadBtn?.addEventListener('click', ev => {
-    if (ev.target.closest?.('#sb-trigger, #sb-pop')) return;
+    if (ev.target.closest?.('#sb-trigger')) return;
     ev.stopPropagation();
     try { YAH.sandbox?.close?.(); } catch (_) {}
     setChainPopover(!chainPopoverOpen);

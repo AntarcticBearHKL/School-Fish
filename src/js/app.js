@@ -800,6 +800,12 @@
           notificationsLoaded = true;
         }
         if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
+      } else if (event.type === 'approval-reminder') {
+        refreshPending();
+        const tool = event.tool || '工具';
+        const minutes = Math.max(1, Math.round((Number(event.elapsedMs) || 0) / 60000));
+        toast(`工具「${tool}」仍在等待你的决定（已等待 ${minutes} 分钟）：继续等待或终止工具`, 'warning');
+        YAH.questionDrawer?.render?.();
       }
     });
   }

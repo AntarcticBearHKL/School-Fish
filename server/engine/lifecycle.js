@@ -18,6 +18,7 @@ const toolRunner = require('./tool-runner');
 const TERMINAL = new Set(['done', 'error', 'cancelled']);
 const APPROVAL_AUTO_DENY_MS = 30000;
 const approvalTimers = new Map(); // blockId -> timeout for permission approvals
+const timeoutReminders = new Map(); // blockId -> timer for repeated timeout-approval reminders
 const active = new Map();
 const deleting = new Set();
 let booted = false;
@@ -300,6 +301,7 @@ function autoResumeTimedOutCall(blockId, pendingId, callId) {
       return;
     }
     clearApprovalTimer(blockKey);
+    clearTimeoutReminder(blockKey);
     resumeBlock(blockKey, block.pending, { decision: 'allow', auto: true }).catch(error => {
       console.error('auto resume timed out tool failed:', error?.message || error);
     });
@@ -362,6 +364,53 @@ function clearApprovalTimer(blockId) {
   approvalTimers.delete(blockId);
 }
 
+function clearTimeoutReminder(blockId) {
+  const timer = timeoutReminders.get(blockId);
+  if (timer) clearTimeout(timer);
+  timeoutReminders.delete(blockId);
+}
+
+// A timed-out tool keeps running while its timeout confirmation is shown. The
+// prompt is not a blocking decision (process progress wins), so remind the user
+// again every timeout period while the Block is still waiting for an answer.
+function scheduleTimeoutReminder(block, pending) {
+  const blockId = String(block?.id || '').trim();
+  const timeout = pending?.payload?.timeout;
+  if (!blockId || pending?.type !== 'approval' || !timeout) return;
+  clearTimeoutReminder(blockId);
+  const intervalMs = Math.max(5000, Math.min(600000, Number(timeout.ms) || 120000));
+  const startedAt = Number(timeout.startedAt) || Number(pending.createdAt) || Date.now();
+  const schedule = () => {
+    const timer = setTimeout(() => {
+      const fresh = store.getBlock(blockId);
+      if (!fresh || fresh.status !== 'waiting' || fresh.pending?.id !== pending.id) {
+        timeoutReminders.delete(blockId);
+        return;
+      }
+      const tool = String(pending.payload?.tool || '工具');
+      const convRow = store.getConversationRow(fresh.conversationId);
+      const project = convRow ? store.getProject(convRow.project_id) : null;
+      events.publish({
+        type: 'approval-reminder',
+        blockId,
+        pendingId: pending.id,
+        conversationId: fresh.conversationId || '',
+        projectId: convRow?.project_id || '',
+        projectName: project?.name || '',
+        title: String(fresh.inputMeta?.title || fresh.input || '').split(/\r?\n/)[0].slice(0, 120) || blockId,
+        tool,
+        timeoutMs: Number(timeout.ms) || 0,
+        elapsedMs: Math.max(0, Date.now() - startedAt),
+        createdAt: Date.now(),
+      });
+      schedule();
+    }, intervalMs);
+    if (timer.unref) timer.unref();
+    timeoutReminders.set(blockId, timer);
+  };
+  schedule();
+}
+
 // Permission approvals (not tool-timeout continuation prompts) are
 // automatically denied when the user does not respond within 30 seconds.
 function scheduleApprovalAutoDeny(block, pending) {
@@ -398,7 +447,13 @@ async function resolveBlock(blockId, body = {}) {
     throw Object.assign(new Error('pending id mismatch'), { status: 409 });
   }
   clearApprovalTimer(blockId);
-  const resolution = { decision: body.decision, answer: body.answer, auto: body.auto === true };
+  clearTimeoutReminder(blockId);
+  const resolution = {
+    decision: body.decision,
+    answer: body.answer,
+    auto: body.auto === true,
+    stale: body.stale === true,
+  };
   recordApprovalNotification(block, pending, resolution);
   // Start resume in the background; HTTP/SSE clients observe progress via events.
   resumeBlock(blockId, pending, resolution).catch(error => console.error('resume failed', error));
@@ -806,8 +861,23 @@ function init() {
   // rewinding their unfinished round and issuing a fresh LLM request.
   for (const block of store.listBlocksWithStatus('waiting')) {
     events.publish({ type: 'block', block });
-    if (block.pending?.type === 'approval' && !block.pending.payload?.timeout) {
-      scheduleApprovalAutoDeny(block, block.pending);
+    const pending = block.pending;
+    if (pending?.type === 'approval' && pending.payload?.timeout) {
+      // The timed-out command lived in the previous server process and is gone
+      // after a restart. Resolve the stale confirmation as a timeout tool error
+      // and let the model continue instead of leaving the Block waiting forever.
+      setImmediate(() => {
+        const fresh = store.getBlock(block.id);
+        if (!fresh || fresh.status !== 'waiting' || fresh.pending?.id !== pending.id) return;
+        resolveBlock(fresh.id, {
+          pendingId: pending.id,
+          decision: 'deny',
+          auto: true,
+          stale: true,
+        }).catch(error => console.error('stale timeout resolve failed:', error?.message || error));
+      });
+    } else if (pending?.type === 'approval') {
+      scheduleApprovalAutoDeny(block, pending);
     }
   }
   booted = true;
@@ -859,7 +929,9 @@ module.exports = {
   autoResumeTimedOutCall,
   resolveBlock,
   scheduleApprovalAutoDeny,
+  scheduleTimeoutReminder,
   clearApprovalTimer,
+  clearTimeoutReminder,
   cancelBlock,
   terminateBlock,
   pauseBlock,

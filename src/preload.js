@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('yah', {
   openWorktreeFolder: (payload) => ipcRenderer.invoke('worktree:open', payload),
   openWorktreePath: (payload) => ipcRenderer.invoke('worktree:open-path', payload),
   openAgentConfigWindow: (payload) => ipcRenderer.invoke('window:open-agent-config', payload),
+  openSandboxWindow: (payload) => ipcRenderer.invoke('window:open-sandbox', payload),
   getWindowSeed: (key) => ipcRenderer.invoke('window:take-seed', key),
   contentReady: (payload) => ipcRenderer.send('window:content-ready', payload || null),
   perfReport: (payload) => ipcRenderer.send('window:perf-report', payload || null),

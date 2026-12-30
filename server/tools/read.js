@@ -4,6 +4,7 @@
 // 2000-line / 50KB head truncation notices.
 const fs = require('node:fs/promises');
 const { resolveWorkspacePath } = require('./file-paths');
+const { isHarbor, bridgeCall } = require('./harbor-bridge');
 
 const DEFAULT_MAX_LINES = 2000;
 const DEFAULT_MAX_BYTES = 50 * 1024;
@@ -40,6 +41,41 @@ function truncateHead(content, maxLines = DEFAULT_MAX_LINES, maxBytes = DEFAULT_
   return { content: out.join('\n'), truncated: true, truncatedBy, totalLines, outputLines: out.length, firstLineExceedsLimit: false };
 }
 
+function formatReadBuffer(buffer, rawPath, args) {
+  if (buffer.includes(0)) throw new Error(`read: ${rawPath} looks like a binary file; use shell/Python to inspect it`);
+  const text = buffer.toString('utf8');
+  const offset = args?.offset === undefined || args?.offset === null ? undefined : Number(args.offset);
+  const limit = args?.limit === undefined || args?.limit === null ? undefined : Number(args.limit);
+  const allLines = text.split('\n');
+  const totalFileLines = allLines.length;
+  const startLine = offset ? Math.max(0, offset - 1) : 0;
+  if (offset !== undefined && startLine >= totalFileLines) {
+    throw new Error(`Offset ${offset} is beyond end of file (${totalFileLines} lines total)`);
+  }
+  const endLine = limit === undefined ? undefined : Math.min(startLine + Math.max(0, limit), totalFileLines);
+  const selected = allLines.slice(startLine, endLine);
+  const selectedText = selected.join('\n');
+  const trunc = truncateHead(selectedText);
+  const startDisplay = startLine + 1;
+  if (trunc.firstLineExceedsLimit) {
+    const size = formatSize(Buffer.byteLength(allLines[startLine] || '', 'utf8'));
+    return `[Line ${startDisplay} is ${size}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use shell: sed -n '${startDisplay}p' ${rawPath} | head -c ${DEFAULT_MAX_BYTES}]`;
+  }
+  if (trunc.truncated) {
+    const endDisplay = startDisplay + trunc.outputLines - 1;
+    const next = endDisplay + 1;
+    if (trunc.truncatedBy === 'lines') {
+      return `${trunc.content}\n\n[Showing lines ${startDisplay}-${endDisplay} of ${totalFileLines}. Use offset=${next} to continue.]`;
+    }
+    return `${trunc.content}\n\n[Showing lines ${startDisplay}-${endDisplay} of ${totalFileLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). Use offset=${next} to continue.]`;
+  }
+  if (limit !== undefined && endLine !== undefined && endLine < totalFileLines) {
+    const remaining = totalFileLines - endLine;
+    return `${selectedText}\n\n[${remaining} more lines in file. Use offset=${endLine + 1} to continue.]`;
+  }
+  return selectedText;
+}
+
 function readTool() {
   return {
     name: 'read',
@@ -59,9 +95,16 @@ function readTool() {
     async execute(args, ctx) {
       const rawPath = String(args?.path ?? '').trim();
       if (!rawPath) throw new Error('path is required');
-      const target = resolveWorkspacePath(ctx, rawPath, { mustExist: true, kind: 'file' });
       const signal = ctx?.signal;
       if (signal?.aborted) throw new Error('Operation aborted');
+      if (isHarbor(ctx)) {
+        const result = await bridgeCall(ctx, 'read_file', { path: rawPath });
+        if (signal?.aborted) throw new Error('Operation aborted');
+        if (result?.error) throw new Error(result.error);
+        const buffer = Buffer.from(String(result?.base64 || ''), 'base64');
+        return formatReadBuffer(buffer, rawPath, args);
+      }
+      const target = resolveWorkspacePath(ctx, rawPath, { mustExist: true, kind: 'file' });
       let buffer;
       try {
         buffer = await fs.readFile(target.absolutePath);
@@ -70,39 +113,7 @@ function readTool() {
         throw error;
       }
       if (signal?.aborted) throw new Error('Operation aborted');
-      // Text only: reject obvious binary buffers rather than dumping gibberish.
-      if (buffer.includes(0)) throw new Error(`read: ${rawPath} looks like a binary file; use shell/Python to inspect it`);
-      const text = buffer.toString('utf8');
-      const offset = args?.offset === undefined || args?.offset === null ? undefined : Number(args.offset);
-      const limit = args?.limit === undefined || args?.limit === null ? undefined : Number(args.limit);
-      const allLines = text.split('\n');
-      const totalFileLines = allLines.length;
-      const startLine = offset ? Math.max(0, offset - 1) : 0;
-      if (offset !== undefined && startLine >= totalFileLines) {
-        throw new Error(`Offset ${offset} is beyond end of file (${totalFileLines} lines total)`);
-      }
-      const endLine = limit === undefined ? undefined : Math.min(startLine + Math.max(0, limit), totalFileLines);
-      const selected = allLines.slice(startLine, endLine);
-      const selectedText = selected.join('\n');
-      const trunc = truncateHead(selectedText);
-      const startDisplay = startLine + 1;
-      if (trunc.firstLineExceedsLimit) {
-        const size = formatSize(Buffer.byteLength(allLines[startLine] || '', 'utf8'));
-        return `[Line ${startDisplay} is ${size}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use shell: sed -n '${startDisplay}p' ${rawPath} | head -c ${DEFAULT_MAX_BYTES}]`;
-      }
-      if (trunc.truncated) {
-        const endDisplay = startDisplay + trunc.outputLines - 1;
-        const next = endDisplay + 1;
-        if (trunc.truncatedBy === 'lines') {
-          return `${trunc.content}\n\n[Showing lines ${startDisplay}-${endDisplay} of ${totalFileLines}. Use offset=${next} to continue.]`;
-        }
-        return `${trunc.content}\n\n[Showing lines ${startDisplay}-${endDisplay} of ${totalFileLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). Use offset=${next} to continue.]`;
-      }
-      if (limit !== undefined && endLine !== undefined && endLine < totalFileLines) {
-        const remaining = totalFileLines - endLine;
-        return `${selectedText}\n\n[${remaining} more lines in file. Use offset=${endLine + 1} to continue.]`;
-      }
-      return selectedText;
+      return formatReadBuffer(buffer, rawPath, args);
     },
   };
 }

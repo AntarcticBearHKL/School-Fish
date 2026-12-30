@@ -42,6 +42,16 @@ function contextForBlock(block, signal = null) {
   const workspaceDirs = worktreePath
     ? [worktreePath]
     : (isolatedDirs.length ? isolatedDirs : (projectDirs.length ? projectDirs : [process.cwd()]));
+  const rawHarbor = block.inputMeta?.harbor;
+  const harborUrl = rawHarbor && typeof rawHarbor === 'object' ? String(rawHarbor.url || '').trim().replace(/\/+$/, '') : '';
+  const harbor = harborUrl
+    ? {
+        url: harborUrl,
+        token: String(rawHarbor.token || ''),
+        workspace: String(rawHarbor.workspace || '/app').trim() || '/app',
+        task: String(rawHarbor.task || '').trim(),
+      }
+    : null;
   return {
     blockId: block.id,
     conversationId: block.conversationId,
@@ -51,6 +61,7 @@ function contextForBlock(block, signal = null) {
     worktreePath,
     allowedTools: agentTools.effectiveToolNamesForBlock(block),
     signal,
+    ...(harbor ? { harbor } : {}),
   };
 }
 
@@ -161,7 +172,7 @@ async function executeToolDefinition(block, definition, args, signal = null, opt
       try { require('./lifecycle').autoResumeTimedOutCall?.(entry.blockId, entry.pendingId, callId); } catch (_) {}
     });
   }
-  const timeoutMs = timeoutMsFor(definition, args || {});
+  const timeoutMs = ctx.harbor ? 0 : timeoutMsFor(definition, args || {});
   if (!timeoutMs) {
     try {
       return await run;
@@ -234,6 +245,28 @@ function cancelTimedOutCall(callItem) {
     try { entry.detach?.(); } catch (_) {}
   }
   return { ok: false, errorKind: 'timeout_cancelled', error: '用户选择终止工具，已停止等待并终止进程', output: '', durationMs: 0 };
+}
+
+// The server restarted while a tool was paused on the timeout confirmation:
+// the original process is gone, so never leave the Block waiting forever for a
+// command that can no longer finish. Return a normal timeout tool error so the
+// model can react (retry, choose another command, or dispatch work).
+function staleTimedOutCall(callItem) {
+  const callId = String(callItem?.callId || '');
+  const entry = callId ? inflightTools.get(callId) : null;
+  if (entry) {
+    entry.consumed = true;
+    inflightTools.delete(callId);
+    try { entry.cancel?.(); } catch (_) {}
+    try { entry.detach?.(); } catch (_) {}
+  }
+  return {
+    ok: false,
+    errorKind: 'timeout_interrupted',
+    error: '服务重启导致原超时工具执行中断，未收到输出；请重新执行该操作。',
+    output: '',
+    durationMs: 0,
+  };
 }
 
 function cancelInflightForBlock(blockId) {
@@ -437,6 +470,7 @@ module.exports = {
   executeStoredCallOutcome,
   continueTimedOutCall,
   cancelTimedOutCall,
+  staleTimedOutCall,
   cancelInflightForBlock,
   resultItem,
   normalizeQuestions,

@@ -116,11 +116,13 @@ function runtimeContextForBlock(block) {
   const worktreePath = worktrees.worktreePathForBlock(block);
   const dirs = worktreePath ? [worktreePath] : (isolatedDirs.length ? isolatedDirs : projectDirs);
   const existing = dirs.find(existingDirectory);
+  const harborWorkspace = String(block?.inputMeta?.harbor?.workspace || '').trim();
   // Keep this identical to server/tools/common.js#workspace(ctx): the first
-  // existing project directory, otherwise process.cwd().
-  const workspace = existing ? path.resolve(existing) : process.cwd();
+  // existing project directory, otherwise process.cwd(). Harbor Blocks execute
+  // in the task container, so the model should see the container workspace.
+  const workspace = harborWorkspace || (existing ? path.resolve(existing) : process.cwd());
   const projectName = project?.name || '';
-  const dirsText = dirs.length ? dirs.join('；') : workspace;
+  const dirsText = harborWorkspace || (dirs.length ? dirs.join('；') : workspace);
   const agentBlock = block?.kind === 'agent'
     ? block
     : (block?.id ? store.getChain(block.id, { compact: true }).find(item => item.kind === 'agent') : null);
@@ -142,7 +144,7 @@ function runtimeContextForBlock(block) {
     'agent.name': agentName,
     agent_id: agentId,
     'agent.id': agentId,
-    platform: process.platform,
+    platform: harborWorkspace ? 'linux' : process.platform,
   };
   // Project environment variables (owned by the project and edited in its env
   // window) are exposed to Skill templates as {{KEY}} and {{env.KEY}}. Built-in

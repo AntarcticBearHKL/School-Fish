@@ -48,7 +48,7 @@
   /* ---------------- shared window chrome ---------------- */
   function setupChrome() {
     if (window.yah || params.get('shell') === 'electron') document.body.classList.add('electron');
-    if (mode === 'tools' || mode === 'provider' || mode === 'env' || mode === 'settings' || mode === 'report' || mode === 'agent-config') {
+    if (mode === 'tools' || mode === 'provider' || mode === 'env' || mode === 'settings' || mode === 'report' || mode === 'agent-config' || mode === 'sandbox') {
       document.getElementById('app')?.classList.add('solo');
     }
     if (mode === 'tools' || mode === 'agent-config') {
@@ -1782,15 +1782,15 @@
       return;
     }
     let settings = data.settings || {};
-    const SHELL_OPTIONS = [
-      ['git-bash', 'Git Bash（默认）'],
-      ['cmd', 'cmd.exe'],
-      ['powershell', 'PowerShell'],
-      ['custom', '自定义 POSIX Shell'],
-    ];
-    const shellStateText = shell => {
-      if (!shell) return '未检测';
-      return shell.ok ? `${shell.label || shell.type} · ${shell.path}` : (shell.error || '不可用');
+    const gitBashStateText = gitBash => {
+      if (!gitBash) return '未检测';
+      if (!gitBash.ok) return gitBash.error || '内置 Git Bash 不可用';
+      return `内置 Git Bash ${gitBash.version || ''} · ${gitBash.path || ''}`;
+    };
+    const formatReleaseTime = value => {
+      const time = Date.parse(value || '');
+      if (!Number.isFinite(time)) return '';
+      return new Date(time).toLocaleDateString('zh-CN');
     };
     const tokenStateText = current => {
       if (current.hasGithubToken) {
@@ -1816,11 +1816,13 @@
           <p class="settings-hint">获取：GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens（或 Tokens (classic)）。公开数据只需只读：classic 可不勾选任何 scope；fine-grained 选择公开仓库只读，私有仓库再授予对应仓库 Contents / Metadata 读取权限。<button class="settings-link" id="settings-open-github-token" type="button">打开 GitHub Token 页面</button></p>
         </section>
         <section class="settings-section">
-          <h2 class="settings-section-title">命令行</h2>
-          <label class="field"><span class="field-label">Shell</span><select class="select-input" id="settings-shell-type">${SHELL_OPTIONS.map(([value, label]) => `<option value="${value}"${value === (settings.shellType || 'git-bash') ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
-          <label class="field"><span class="field-label">Shell 可执行文件路径（可选）</span><input class="text-input" id="settings-shell-path" type="text" value="${esc(settings.shellPath || '')}" placeholder="留空自动查找 Git Bash" spellcheck="false" autocomplete="off"></label>
-          <p class="settings-hint">当前解析：<span class="settings-shell-resolved" id="settings-shell-resolved">${esc(shellStateText(settings.resolvedShell))}</span></p>
-          <p class="settings-hint">Windows 下 shell 工具默认使用 Git Bash；可改为 cmd.exe / PowerShell 或自定义 POSIX Shell（以 <code>-l script</code> 调用）。</p>
+          <h2 class="settings-section-title">Git Bash</h2>
+          <div class="settings-inline">
+            <span class="settings-state${settings.gitBash?.ok ? ' ok' : ''}" id="settings-gitbash-state">${esc(gitBashStateText(settings.gitBash))}</span>
+            <button class="flat-btn" id="settings-gitbash-check" type="button">检查更新</button>
+          </div>
+          <p class="settings-hint" id="settings-gitbash-latest">正在检查官方最新版本…</p>
+          <p class="settings-hint">YAH 在 Windows 下固定使用随应用附带的官方 Git Bash（<code>vendor/git-bash</code>），不再读取或配置系统 Git / Shell。</p>
         </section>
         <div class="provider-actions">
           <span class="provider-status" id="settings-status"></span>
@@ -1831,9 +1833,10 @@
     const stateEl = document.getElementById('settings-github-state');
     const clearBtn = document.getElementById('settings-clear-github');
     const openTokenBtn = document.getElementById('settings-open-github-token');
-    const shellTypeEl = document.getElementById('settings-shell-type');
-    const shellPathEl = document.getElementById('settings-shell-path');
-    const resolvedEl = document.getElementById('settings-shell-resolved');
+    const gitBashStateEl = document.getElementById('settings-gitbash-state');
+    const gitBashCheckBtn = document.getElementById('settings-gitbash-check');
+    const gitBashLatestEl = document.getElementById('settings-gitbash-latest');
+    let gitBashCheckSeq = 0;
     const saveBtn = document.getElementById('settings-save');
     const statusEl = document.getElementById('settings-status');
     let statusTimer = 0;
@@ -1856,14 +1859,49 @@
       stateEl.textContent = tokenStateText(settings);
       stateEl.classList.toggle('ok', !!settings.hasGithubToken);
       clearBtn.hidden = settings.githubTokenSource !== 'settings';
-      resolvedEl.textContent = shellStateText(settings.resolvedShell);
+      gitBashStateEl.textContent = gitBashStateText(settings.gitBash);
+      gitBashStateEl.classList.toggle('ok', !!settings.gitBash?.ok);
+    };
+    const setGitBashLatest = (message, tone = '') => {
+      if (!gitBashLatestEl) return;
+      gitBashLatestEl.textContent = message;
+      gitBashLatestEl.classList.toggle('ok', tone === 'ok');
+      gitBashLatestEl.classList.toggle('warn', tone === 'warn');
+    };
+    const checkGitBashLatest = async () => {
+      if (gitBashCheckBtn?.disabled) return;
+      const seq = ++gitBashCheckSeq;
+      if (gitBashCheckBtn) gitBashCheckBtn.disabled = true;
+      setGitBashLatest('正在检查官方最新版本…');
+      try {
+        const res = await api.checkGitBash();
+        if (seq !== gitBashCheckSeq) return;
+        if (!res?.ok) {
+          setGitBashLatest(`检查更新失败：${res?.error || '未知错误'}`, 'warn');
+          return;
+        }
+        const latest = res.latest || {};
+        const latestLabel = `${latest.version || latest.tag || '未知'}${latest.prerelease ? '（预发布）' : ''}`;
+        const published = formatReleaseTime(latest.publishedAt);
+        if (res.updateAvailable) {
+          setGitBashLatest(`发现新版本：官方最新 ${latestLabel}${published ? ` · ${published}` : ''}`, 'warn');
+        } else if (res.isLatest) {
+          setGitBashLatest(`已是最新版本 · 官方最新 ${latestLabel}${published ? ` · ${published}` : ''}`, 'ok');
+        } else if (res.aheadOfLatest) {
+          setGitBashLatest(`当前 ${res.current?.version || ''} 新于 GitHub 列表最新 ${latestLabel}`, 'ok');
+        } else {
+          setGitBashLatest(`当前 ${res.current?.version || '未检测'} · 官方最新 ${latestLabel}`);
+        }
+      } catch (error) {
+        if (seq !== gitBashCheckSeq) return;
+        setGitBashLatest(`检查更新失败：${error.message || error}`, 'warn');
+      } finally {
+        if (seq === gitBashCheckSeq && gitBashCheckBtn) gitBashCheckBtn.disabled = false;
+      }
     };
     saveBtn.addEventListener('click', async () => {
       if (saveBtn.disabled) return;
-      const payload = {
-        shellType: shellTypeEl.value,
-        shellPath: shellPathEl.value.trim(),
-      };
+      const payload = {};
       const token = tokenEl.value.trim();
       if (token) payload.githubToken = token;
       saveBtn.disabled = true;
@@ -1893,12 +1931,138 @@
     openTokenBtn.addEventListener('click', () => {
       window.open('https://github.com/settings/tokens', '_blank', 'noopener');
     });
-    for (const el of [tokenEl, shellPathEl]) {
-      el.addEventListener('keydown', ev => {
-        if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); saveBtn.click(); }
-      });
-    }
+    gitBashCheckBtn?.addEventListener('click', () => { checkGitBashLatest(); });
+    tokenEl.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); saveBtn.click(); }
+    });
+    checkGitBashLatest();
     signalWindowReady();
+  }
+
+  /* ================= Sandbox window ================= */
+  async function initSandboxWindow() {
+    document.title = '沙箱';
+    const chainId = params.get('chainId') || '';
+    const conversationId = params.get('conversationId') || '';
+    const projectId = params.get('projectId') || '';
+    const SHIELD_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 5 6.5v5.2c0 4.2 2.8 7.6 7 8.8 4.2-1.2 7-4.6 7-8.8V6.5Z"/><path d="M9 12.2l2.1 2.1 4-4.4"/></svg>';
+    subcontent.innerHTML = `
+      <div class="solo-head compact" data-window-drag>
+        <span class="solo-title">沙箱</span>
+        <span class="sbw-badge" id="sbw-status">读取中</span>
+      </div>
+      <div class="sbw-body" id="sbw-body">
+        <div class="sbw-loading">正在读取沙箱状态…</div>
+      </div>`;
+    const badgeEl = document.getElementById('sbw-status');
+    const bodyEl = document.getElementById('sbw-body');
+    let ready = false;
+    let seq = 0;
+    let status = null;
+    let error = '';
+
+    const formatBytes = bytes => {
+      const value = Number(bytes) || 0;
+      if (value <= 0) return '不限';
+      const gb = value / (1024 * 1024 * 1024);
+      if (gb >= 1) return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
+      const mb = value / (1024 * 1024);
+      return `${Number.isInteger(mb) ? mb : mb.toFixed(0)} MB`;
+    };
+    const pathRow = (role, value, tone = '') => `<div class="sbw-row${tone ? ` ${tone}` : ''}"><span class="sbw-role">${esc(role)}</span><span class="sbw-path" title="${esc(value)}">${esc(value)}</span></div>`;
+    const rowsHtml = rows => rows.length ? rows.join('') : '<div class="sbw-empty">—</div>';
+
+    function paint() {
+      const unavailable = !!error || !status || status.available === false || !!status.error;
+      const errorText = error || status?.error || '';
+      if (badgeEl) {
+        badgeEl.className = `sbw-badge ${unavailable ? 'warn' : 'ok'}`;
+        if (status || error) badgeEl.textContent = unavailable ? '不可用' : '已启用';
+      }
+      if (!bodyEl) return;
+      if (!status && !error) return;
+      if (!status) {
+        bodyEl.innerHTML = `
+          <div class="sbw-hero warn">
+            <div class="sbw-hero-icon">${SHIELD_SVG}</div>
+            <div class="sbw-hero-copy">
+              <div class="sbw-hero-title">沙箱不可用</div>
+              <div class="sbw-hero-desc">无法读取当前链的沙箱状态，任务里的命令可能被拒绝执行。</div>
+            </div>
+          </div>
+          <div class="sbw-error">${esc(error || '状态读取失败')}</div>`;
+        return;
+      }
+      const writable = [];
+      if (status.userDir) writable.push(pathRow('用户目录', status.userDir));
+      for (const dir of Array.isArray(status.projectDirs) ? status.projectDirs : []) writable.push(pathRow('当前项目', dir));
+      for (const dir of Array.isArray(status.projectRepoDirs) ? status.projectRepoDirs : []) writable.push(pathRow('项目 repo', dir));
+      for (const dir of Array.isArray(status.extraWritableDirs) ? status.extraWritableDirs : []) writable.push(pathRow('其他授权', dir));
+      const readonly = [];
+      for (const dir of Array.isArray(status.systemDirs) ? status.systemDirs : []) readonly.push(pathRow('系统目录', dir, 'ro'));
+      for (const dir of Array.isArray(status.toolDirs) ? status.toolDirs : []) readonly.push(pathRow('工具链', dir, 'ro'));
+      for (const dir of Array.isArray(status.readonlyPaths) ? status.readonlyPaths : []) readonly.push(pathRow('附加只读', dir, 'ro'));
+      readonly.push('<div class="sbw-row ro note"><span class="sbw-role">其他位置</span><span class="sbw-path">未列出的目录一律不可写</span></div>');
+      const limits = status.limits || {};
+      const backend = status.platform === 'win32' ? 'Windows 写限制令牌' : status.platform === 'linux' ? 'Linux Landlock' : String(status.platform || '未知');
+      bodyEl.innerHTML = `
+        <div class="sbw-hero${unavailable ? ' warn' : ''}">
+          <div class="sbw-hero-icon">${SHIELD_SVG}</div>
+          <div class="sbw-hero-copy">
+            <div class="sbw-hero-title">${unavailable ? '沙箱不可用' : '仅限制写入'}</div>
+            <div class="sbw-hero-desc">${unavailable
+              ? '沙箱 helper 或授权尚未就绪，任务里的命令会被拒绝执行。'
+              : '沙箱里的命令可以读取当前用户能读取的文件，但只能写入下方列出的可写范围；写入其他位置会被系统拒绝。'}</div>
+          </div>
+        </div>
+        ${unavailable && errorText ? `<div class="sbw-error">${esc(errorText)}</div>` : ''}
+        <section class="sbw-section">
+          <div class="sbw-section-head"><h2>可写范围</h2><span>只能修改这些位置</span></div>
+          <div class="sbw-list">${rowsHtml(writable)}</div>
+        </section>
+        <section class="sbw-section">
+          <div class="sbw-section-head"><h2>只读与不可写</h2><span>可以读取，写入会被拒绝</span></div>
+          <div class="sbw-list">${rowsHtml(readonly)}</div>
+        </section>
+        <section class="sbw-section">
+          <div class="sbw-section-head"><h2>运行限制</h2></div>
+          <div class="sbw-limits">
+            <div class="sbw-limit"><div class="sbw-limit-label">最大进程数</div><div class="sbw-limit-value">${esc(String(Number(limits.maxProcesses) || 0) || '不限')}</div></div>
+            <div class="sbw-limit"><div class="sbw-limit-label">内存上限</div><div class="sbw-limit-value">${esc(formatBytes(limits.memoryBytes))}</div></div>
+            <div class="sbw-limit"><div class="sbw-limit-label">沙箱后端</div><div class="sbw-limit-value">${esc(backend)}</div></div>
+          </div>
+        </section>`;
+    }
+
+    async function refresh() {
+      if (!chainId) {
+        status = null;
+        error = '缺少链信息，无法读取沙箱状态。';
+        paint();
+        if (!ready) { ready = true; signalWindowReady(); }
+        return;
+      }
+      const mine = ++seq;
+      try {
+        const res = await api.getSandboxStatus({ chainId, conversationId, projectId });
+        if (mine !== seq) return;
+        status = res || null;
+        error = '';
+        paint();
+      } catch (err) {
+        if (mine !== seq) return;
+        error = String(err?.message || err || '状态读取失败');
+        paint();
+      } finally {
+        if (mine === seq && !ready) {
+          ready = true;
+          signalWindowReady();
+        }
+      }
+    }
+
+    window.addEventListener('focus', () => { refresh(); });
+    refresh();
   }
 
   /* ================= Provider window ================= */
@@ -1981,6 +2145,7 @@
     else { renderEmpty('?'); signalWindowReady(); }
   } else if (mode === 'tools') initToolsWindow();
   else if (mode === 'settings') initSettingsWindow();
+  else if (mode === 'sandbox') initSandboxWindow();
   else if (mode === 'provider') initProviderWindow();
   else if (mode === 'env') initEnvWindow();
   else if (mode === 'report') initReportWindow();

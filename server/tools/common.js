@@ -7,6 +7,8 @@ const MAX_OUTPUT = 60000;
 
 function text(value) { return value == null ? '' : String(value); }
 function workspace(ctx) {
+  const harborWorkspace = String(ctx?.harbor?.workspace || '').trim();
+  if (harborWorkspace) return harborWorkspace;
   const dirs = Array.isArray(ctx?.workspaceDirs) ? ctx.workspaceDirs : [];
   const first = dirs.find(d => { try { return fs.statSync(d).isDirectory(); } catch (_) { return false; } });
   return first ? path.resolve(first) : process.cwd();

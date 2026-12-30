@@ -8,7 +8,7 @@
 // per-agent configuration. Special agents with a dedicated tool set can be
 // added later; custom Python tools live per Agent under agent/<id>/tools/.
 const GLOBAL_TOOLS = [
-  'shell', 'read', 'edit', 'write', 'delete_paths', 'webfetch', 'web_search', 'websearch', 'question', 'chrome', 'mouse',
+  'shell', 'read', 'edit', 'write', 'webfetch', 'web_search', 'websearch', 'question', 'chrome', 'mouse',
   'background_start', 'background_list', 'background_stop', 'background_adopt',
   'knowledge_get', 'knowledge_update', 'knowledge_delete',
   'work_search', 'work_get',
@@ -97,7 +97,6 @@ const ORCH_AGENT_PROMPT_APPEND = [
 const SYSTEM_SKILL_CONTENT = [
   '你是 YAH 的通用 Harness。',
   '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
-  '所有 shell 删除指令都需要审批，不要使用；删除当前工作目录内的文件或目录只允许使用 `delete_paths` 工具；工作目录外的删除 `delete_paths` 会拒绝，只能通过 shell 并经过审批执行。',
 ];
 const ENV_SKILL_CONTENT = [
   '## 环境信息',
