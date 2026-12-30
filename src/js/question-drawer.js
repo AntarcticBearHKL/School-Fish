@@ -278,6 +278,9 @@
       render();
     } catch (error) {
       submitted.delete(pending.id);
+      // The pending item was already cleared elsewhere (for example a timed-out
+      // tool finished on its own and auto-resumed the Block): just refresh.
+      if (error?.status === 409) { close(); render(); return; }
       setBusy(false);
       const timedOut = !!pending.payload?.timeout;
       errorEl.textContent = error.message || (decision === 'allow'

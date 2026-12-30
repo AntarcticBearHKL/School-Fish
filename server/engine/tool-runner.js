@@ -134,7 +134,33 @@ async function executeToolDefinition(block, definition, args, signal = null, opt
     const entry = inflightTools.get(callId);
     if (entry && entry.run === run) inflightTools.delete(callId);
   };
-  if (callId) inflightTools.set(callId, { run, cancel: abortController, detach, startedAt, blockId: block?.id || '', callId });
+  let entry = null;
+  if (callId) {
+    entry = {
+      run,
+      cancel: abortController,
+      detach,
+      startedAt,
+      blockId: block?.id || '',
+      callId,
+      settled: false,
+      outcome: null,
+      timedOut: false,
+      pendingId: '',
+      consumed: false,
+    };
+    inflightTools.set(callId, entry);
+    run.then(outcome => {
+      entry.settled = true;
+      entry.outcome = outcome;
+      if (entry.consumed || !entry.timedOut || !entry.pendingId) return;
+      if (inflightTools.get(callId) !== entry) return;
+      // The timed-out tool finished on its own while the user was still being
+      // asked whether to keep waiting. Process progress wins: auto-resume the
+      // waiting Block with the real outcome instead of leaving it stuck.
+      try { require('./lifecycle').autoResumeTimedOutCall?.(entry.blockId, entry.pendingId, callId); } catch (_) {}
+    });
+  }
   const timeoutMs = timeoutMsFor(definition, args || {});
   if (!timeoutMs) {
     try {
@@ -159,13 +185,25 @@ async function executeToolDefinition(block, definition, args, signal = null, opt
   }
   // Keep the execution running and its inflight entry alive. The caller pauses
   // the Block with an approval pending asking whether to keep waiting.
-  return { __waitingTimeout: true, pending: makeTimeoutPending(call, args || {}, timeoutMs, startedAt) };
+  const pending = makeTimeoutPending(call, args || {}, timeoutMs, startedAt);
+  if (entry) {
+    if (entry.settled) {
+      // The tool completed in the same tick the timeout fired: return the real
+      // result instead of opening a pointless approval prompt.
+      forget();
+      return entry.outcome;
+    }
+    entry.timedOut = true;
+    entry.pendingId = pending.id;
+  }
+  return { __waitingTimeout: true, pending };
 }
 
 async function continueTimedOutCall(block, callItem) {
   const callId = callItem?.callId || '';
   const entry = inflightTools.get(callId);
   if (entry) {
+    entry.consumed = true;
     try {
       return await entry.run;
     } finally {
@@ -181,7 +219,16 @@ async function continueTimedOutCall(block, callItem) {
 function cancelTimedOutCall(callItem) {
   const callId = callItem?.callId || '';
   const entry = inflightTools.get(callId);
+  // Process progress takes priority over the timeout review: if the command
+  // already completed, never turn it into a cancelled timeout result.
+  if (entry?.settled && entry.outcome) {
+    entry.consumed = true;
+    inflightTools.delete(callId);
+    try { entry.detach?.(); } catch (_) {}
+    return entry.outcome;
+  }
   if (entry) {
+    entry.consumed = true;
     inflightTools.delete(callId);
     try { entry.cancel?.(); } catch (_) {}
     try { entry.detach?.(); } catch (_) {}

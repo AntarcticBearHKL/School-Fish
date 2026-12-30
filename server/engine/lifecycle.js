@@ -264,6 +264,49 @@ async function resumeBlock(blockId, pending, resolution) {
   return trackActive(blockId, signal => blockRunner.resumeWaiting(blockId, { pending, resolution, signal }));
 }
 
+// A timed-out tool keeps running while the timeout approval is shown. If it
+// settles before the user answers, the real outcome takes priority over the
+// review: automatically resume the waiting Block (equivalent to 继续等待) and
+// clear the pending prompt. The brief retry covers the tiny gap between the
+// tool settling and the Block record being persisted as waiting.
+function autoResumeTimedOutCall(blockId, pendingId, callId) {
+  const blockKey = String(blockId || '').trim();
+  const targetPendingId = String(pendingId || '').trim();
+  const targetCallId = String(callId || '').trim();
+  if (!blockKey || !targetPendingId) return;
+  const deadline = Date.now() + 2000;
+  const attempt = () => {
+    const block = store.getBlock(blockKey);
+    if (!block) return;
+    const waitingTarget = block.status === 'waiting'
+      && block.pending
+      && block.pending.id === targetPendingId
+      && block.pending.type === 'approval'
+      && !!block.pending.payload?.timeout
+      && String(block.pending.toolCallId || '') === targetCallId;
+    if (!waitingTarget) {
+      // Still finishing the tool round that persists the waiting state.
+      if (block.status === 'running' && active.has(blockKey) && Date.now() < deadline) {
+        const timer = setTimeout(attempt, 25);
+        timer.unref?.();
+      }
+      return;
+    }
+    if (active.has(blockKey)) {
+      if (Date.now() < deadline) {
+        const timer = setTimeout(attempt, 25);
+        timer.unref?.();
+      }
+      return;
+    }
+    clearApprovalTimer(blockKey);
+    resumeBlock(blockKey, block.pending, { decision: 'allow', auto: true }).catch(error => {
+      console.error('auto resume timed out tool failed:', error?.message || error);
+    });
+  };
+  attempt();
+}
+
 function approvalCommandFor(tool, args) {
   if (tool === 'shell' && args && typeof args === 'object') {
     const list = Array.isArray(args.commands) ? args.commands : [args.command || ''];
@@ -813,6 +856,7 @@ module.exports = {
   notifyTerminal,
   publishProjects,
   updateConversationLifecycle,
+  autoResumeTimedOutCall,
   resolveBlock,
   scheduleApprovalAutoDeny,
   clearApprovalTimer,
