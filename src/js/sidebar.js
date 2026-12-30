@@ -274,7 +274,7 @@
             <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
             <button class="project-icon-btn" type="button" data-new-task="${esc(project.id)}" aria-label="新建任务" data-tip="新建任务">${ICONS.plus}</button>
             <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="环境变量" data-tip="环境变量">${ICONS.env}</button>
-            <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="工作检索" data-tip="工作检索与记忆">${ICONS.memory}</button>
+            <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="长期记忆" data-tip="长期记忆">${ICONS.memory}</button>
           </div>
         </div>
         <div class="project-roots">

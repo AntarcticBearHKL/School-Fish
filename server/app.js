@@ -440,9 +440,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const project = store.getProject(segments[2]);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
     const query = String(body?.query ?? '');
+    // Long-term memory is strictly project-scoped: never search other projects.
     const results = workIndex.search(query, {
       projectId: project.id,
-      scope: body?.scope === 'all' ? 'all' : 'project',
+      scope: 'project',
       limit: body?.limit,
       includeArchived: body?.includeArchived !== false,
       sourceBlockId: '',

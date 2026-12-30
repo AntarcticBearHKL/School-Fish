@@ -536,7 +536,7 @@ if (gotLock) {
       const projectId = String(payload?.projectId || '').trim();
       if (!projectId) return { ok: false };
       const query = `window=work-memory&projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`work-memory:${projectId}`, query, { title: '工作检索与记忆', width: 980, height: 680, minWidth: 720, minHeight: 480 });
+      return openChildWindow(`work-memory:${projectId}`, query, { title: '长期记忆', width: 980, height: 680, minWidth: 720, minHeight: 480 });
     });
     ipcMain.handle('window:open-env', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();
