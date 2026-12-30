@@ -7,6 +7,7 @@ const schema = require('./db/schema');
 const projects = require('./db/projects');
 const conversations = require('./db/conversations');
 const blocks = require('./db/blocks');
+const asks = require('./db/asks');
 const calls = require('./db/calls');
 const notifications = require('./db/notifications');
 const skills = require('./db/skills');
@@ -34,6 +35,7 @@ const api = {
   ...projects,
   ...conversations,
   ...blocks,
+  ...asks,
   ...calls,
   ...notifications,
   ...skills,

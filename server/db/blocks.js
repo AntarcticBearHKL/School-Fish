@@ -57,6 +57,10 @@ function blockFromRow(row) {
     summarySkillVersion: row.summary_skill_version ?? null,
     summaryGeneratedAt: row.summary_generated_at || null,
     summaryError: row.summary_error || null,
+    facts: parseArray(row.summary_facts, []).map(String).filter(Boolean),
+    keywords: parseArray(row.summary_keywords, []).map(String).filter(Boolean),
+    reviewed: !!row.reviewed,
+    reviewCount: Number(row.review_count) || 0,
     archivedAt: row.archived_at || null,
     archiveGroupId: row.archive_group_id || null,
     status: row.status,
@@ -186,6 +190,10 @@ function updateBlock(id, patch = {}) {
   if (patch.summarySkillVersion !== undefined) set('summary_skill_version', patch.summarySkillVersion == null ? null : Number(patch.summarySkillVersion));
   if (patch.summaryGeneratedAt !== undefined) set('summary_generated_at', patch.summaryGeneratedAt == null ? null : Number(patch.summaryGeneratedAt));
   if (patch.summaryError !== undefined) set('summary_error', patch.summaryError == null ? null : String(patch.summaryError));
+  if (patch.facts !== undefined) set('summary_facts', JSON.stringify(Array.isArray(patch.facts) ? patch.facts.map(String) : []));
+  if (patch.keywords !== undefined) set('summary_keywords', JSON.stringify(Array.isArray(patch.keywords) ? patch.keywords.map(String) : []));
+  if (patch.reviewed !== undefined) set('reviewed', patch.reviewed ? 1 : 0);
+  if (patch.reviewCount !== undefined) set('review_count', Math.max(0, Number(patch.reviewCount) || 0));
   if (patch.archivedAt !== undefined) set('archived_at', patch.archivedAt == null ? null : Number(patch.archivedAt));
   if (patch.archiveGroupId !== undefined) set('archive_group_id', patch.archiveGroupId == null ? null : String(patch.archiveGroupId));
   if (patch.status !== undefined) set('status', String(patch.status));

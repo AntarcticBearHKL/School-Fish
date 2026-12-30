@@ -293,6 +293,7 @@
         const state = target.summaryStatus === 'ready' ? 'ready' : target.summaryStatus === 'pending' ? 'generating' : target.summaryStatus === 'failed' ? 'failed' : '—';
         const tokenText = Number(target.summaryTokens) > 0 ? ` · ${formatNumber(target.summaryTokens)} tokens${target.summaryTokensEstimated ? ' (estimated)' : ''}` : '';
         rows.push(['Summary', `${state}${tokenText}${target.summaryModel ? ` · ${target.summaryModel}` : ''}`]);
+        rows.push(['审查', `${target.reviewed ? '已审查' : '未审查'} · ${Number(target.reviewCount) || 0} 次`]);
         if (target.archivedAt) rows.push(['归档', `${formatDateTime(target.archivedAt)}${target.archiveGroupId ? ` · ${target.archiveGroupId}` : ''}`]);
       }
       return `<div class="node-info">${rows.map(([label, value]) => `<div class="node-info-row"><span class="node-info-label">${esc(label)}</span><span class="node-info-value">${esc(value)}</span></div>`).join('')}</div>`;
@@ -336,16 +337,25 @@
         const tokens = Number(block.summaryTokens) || 0;
         const tokenNote = tokens ? ` (${formatNumber(tokens)}${block.summaryTokensEstimated ? '≈' : ''})` : '';
         const meta = [`Summary tokens: ${formatNumber(tokens)} (${block.summaryTokensEstimated ? 'estimated' : 'actual'})`];
+        meta.push(`Review: ${block.reviewed ? `reviewed ×${Number(block.reviewCount) || 0}` : 'not reviewed'}`);
         if (block.summaryModel) meta.push(`Model: ${block.summaryModel}`);
         if (block.summaryAgentId) meta.push(`Agent: ${block.summaryAgentId}`);
         if (block.summarySkillId) meta.push(`Skill: ${block.summarySkillId}${block.summarySkillVersion ? ` v${block.summarySkillVersion}` : ''}`);
         if (block.summaryGeneratedAt) meta.push(`Generated: ${formatDateTime(block.summaryGeneratedAt)}`);
+        const facts = Array.isArray(block.facts) ? block.facts : [];
+        const keywords = Array.isArray(block.keywords) ? block.keywords : [];
         const buildSummary = () => {
           if (summaryText) {
-            return `<div class="work-detail-meta">${esc(meta.join(' · '))}</div><div class="work-summary" style="margin-top:10px">${dom.rich(summaryText)}</div>`;
+            const factsHtml = facts.length
+              ? `<div class="work-detail-meta" style="margin-top:14px">Facts (${facts.length})</div><ul class="work-fact-list">${facts.map(fact => `<li>${esc(fact)}</li>`).join('')}</ul>`
+              : '';
+            const keywordsHtml = keywords.length
+              ? `<div class="work-detail-meta" style="margin-top:14px">Keywords</div><div class="work-keywords">${keywords.map(keyword => `<span class="work-kw">${esc(keyword)}</span>`).join('')}</div>`
+              : '';
+            return `<div class="work-detail-meta">${esc(meta.join(' · '))}</div><div class="work-summary" style="margin-top:10px">${dom.rich(summaryText)}</div>${factsHtml}${keywordsHtml}`;
           }
-          if (summaryState === 'pending') return '<div class="pane-empty">Generating summary…</div>';
-          if (summaryState === 'failed') return `<div class="pane-text tool-error">Summary generation failed: ${esc(block.summaryError || 'unknown error')}</div><div class="pending-actions"><button class="subbtn primary" type="button" data-summary-retry>Retry summary</button></div>`;
+          if (summaryState === 'pending') return `<div class="work-detail-meta">${esc(meta.join(' · '))}</div><div class="pane-empty" style="margin-top:10px">Generating review…</div>`;
+          if (summaryState === 'failed') return `<div class="work-detail-meta">${esc(meta.join(' · '))}</div><div class="pane-text tool-error" style="margin-top:10px">Review generation failed: ${esc(block.summaryError || 'unknown error')}</div><div class="pending-actions"><button class="subbtn primary" type="button" data-summary-retry>Retry summary</button></div>`;
           return '<div class="pane-empty">No summary</div>';
         };
         out.push(lazyTabHtml({ key: 'summary', label: `Summary${tokenNote}`, info: overviewInfo }, () => `<div class="pane-rich">${buildSummary()}</div>`));
@@ -766,7 +776,7 @@
     const ICON_ARCHIVE = '<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="2.5" width="10" height="3" rx="0.8"/><path d="M3 5.5v5.2c0 .4.3.8.8.8h6.4c.5 0 .8-.4.8-.8V5.5M5.7 8h2.6"/></svg>';
     const ICON_RESTORE = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7a4.5 4.5 0 1 0 1.3-3.2"/><path d="M2.5 3v3.2h3.2"/></svg>';
     const ICON_BACK = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4"/></svg>';
-    const DETAIL_TABS = [['summary', '摘要'], ['result', '回复'], ['ask', '提问'], ['process', '过程']];
+    const DETAIL_TABS = [['summary', '总结'], ['facts', '事实'], ['keywords', '关键字'], ['result', '回复'], ['ask', '提问']];
 
     subcontent.innerHTML = `<div class="lm-window">
       <div class="lm-top" data-window-drag>
@@ -807,7 +817,7 @@
           <div class="lm-db-wrap" id="lm-db-list-wrap">
             <div class="lm-db-head"><span>节点</span><b id="lm-db-count">0</b></div>
             <div class="lm-db-scroll">
-              <div class="lm-db-grid lm-db-th"><span>节点</span><span>状态</span><span>分支</span><span>摘要</span><span>引用</span><span>更新时间</span></div>
+              <div class="lm-db-grid lm-db-th"><span>节点</span><span>状态</span><span>分支</span><span>审查</span><span>引用</span><span>更新时间</span></div>
               <div id="lm-db-rows"></div>
             </div>
           </div>
@@ -858,12 +868,15 @@
     let searchSeq = 0;
     let notice = '';
     let noticeWarn = false;
-    // LLM ask state (prompt -> questions -> input -> output).
+    // LLM ask state (prompt -> questions -> input -> output) + persisted history.
     let askPromptDefault = '';
     let askPrompt = '';
     let askQuestions = '';
     let askTrace = null;
     let askRunning = false;
+    let asks = [];
+    let asksLoading = false;
+    let asksError = '';
 
     function pad2(value) { return String(value).padStart(2, '0'); }
     function fmtNumber(value) { return (Number(value) || 0).toLocaleString('en-US'); }
@@ -901,6 +914,20 @@
       if (item?.status === 'running' || item?.status === 'queued' || item?.status === 'waiting') return ' doing';
       return ' done';
     }
+    function reviewLabel(item) {
+      const count = Number(item?.reviewCount) || 0;
+      const past = count > 0 ? ` · 已审查 ${count} 次` : '';
+      if (item?.summaryStatus === 'pending') return `审查中${past}`;
+      if (item?.summaryStatus === 'failed') return `审查失败${past}`;
+      if (item?.reviewed) return count > 0 ? `已审查 ${count} 次` : '已审查';
+      return '未审查';
+    }
+    function reviewClass(item) {
+      if (item?.summaryStatus === 'pending') return ' doing';
+      if (item?.summaryStatus === 'failed') return ' err';
+      if (item?.reviewed) return ' on';
+      return '';
+    }
     function roleLabel(agentId) {
       const id = String(agentId || '').trim().toLowerCase();
       if (id === 'orch' || id === 'orchestrator') return 'Orchestrator';
@@ -937,24 +964,48 @@
       detailError = '';
       askTrace = null;
       askQuestions = '';
+      asks = [];
+      asksLoading = false;
+      asksError = '';
     }
 
     function askMeta(trace) {
       const parts = [];
       if (trace.model) parts.push(`模型 ${trace.model}`);
-      if (trace.usage) {
-        parts.push(`输入 ${Number(trace.usage.inputTokens) || 0} tokens`);
-        parts.push(`输出 ${Number(trace.usage.outputTokens) || 0} tokens`);
+      const inputTokens = trace.usage ? Number(trace.usage.inputTokens) || 0 : Number(trace.inputTokens) || 0;
+      const outputTokens = trace.usage ? Number(trace.usage.outputTokens) || 0 : Number(trace.outputTokens) || 0;
+      if (inputTokens || outputTokens) {
+        parts.push(`输入 ${inputTokens} tokens`);
+        parts.push(`输出 ${outputTokens} tokens`);
       }
       parts.push(`耗时 ${Number(trace.durationMs) || 0}ms`);
       if (trace.customPrompt) parts.push('自定义提示词');
       return parts.join(' · ');
     }
 
-    function renderAskHtml() {
+    function askSubtabsHtml() {
+      const askOn = detailMode === 'ask';
+      return `<div class="lm-subtabs" role="tablist">
+          <button type="button" role="tab" data-lm-action="ask-view" data-lm-view="ask"${askOn ? ' class="on"' : ''}>问答</button>
+          <button type="button" role="tab" data-lm-action="ask-view" data-lm-view="process"${detailMode === 'process' ? ' class="on"' : ''}>原始过程</button>
+        </div>`;
+    }
+
+    function askCardHtml(ask) {
+      const questions = Array.isArray(ask.questions) ? ask.questions : [];
+      const time = Number(ask.createdAt) > 0 ? `${fmtFull(ask.createdAt)} · ` : '';
+      return `<article class="lm-ask-card">
+          <div class="lm-ask-qlist">${questions.map((question, index) => `<div class="lm-ask-q"><span class="lm-ask-qnum">${index + 1}</span><span>${esc(question)}</span></div>`).join('')}</div>
+          <div class="lm-rich lm-ask-a">${dom.rich(ask.output || '—')}</div>
+          <div class="lm-ask-meta">${esc(time + askMeta(ask))}</div>
+          ${ask.prompt ? `<details class="lm-ask-detail"><summary>提示词</summary><pre class="lm-code">${esc(ask.prompt)}</pre></details>` : ''}
+        </article>`;
+    }
+
+    function renderAskHtml(item) {
       const disabled = askRunning ? ' disabled' : '';
       const promptValue = askPrompt || askPromptDefault;
-      const trace = askTrace;
+      const trace = askTrace && askTrace.blockId === item?.blockId ? askTrace : null;
       const traceHtml = trace ? `
         <section class="lm-section">
           <div class="lm-section-title">提示词</div>
@@ -973,51 +1024,88 @@
           ${trace.error ? `<div class="lm-error">${esc(trace.error)}</div>` : `<div class="lm-rich">${dom.rich(trace.output || '—')}</div>`}
           <div class="lm-ask-meta">${esc(askMeta(trace))}</div>
         </section>` : '';
-      return `<label class="lm-label" for="lm-ask-prompt">提示词</label>
+      const historyHtml = asksLoading
+        ? '<div class="lm-empty">读取中…</div>'
+        : asksError
+          ? `<div class="lm-error">${esc(asksError)}</div>`
+          : asks.length
+            ? asks.map(askCardHtml).join('')
+            : '<div class="lm-empty">暂无提问记录</div>';
+      return `${askSubtabsHtml()}
+        <p class="lm-hint">对当前 Block 的完整内容（输入、过程、结果）提问，答案会作为「提问」层长期保存。</p>
+        <label class="lm-label" for="lm-ask-prompt">提示词</label>
         <textarea class="lm-field" id="lm-ask-prompt" rows="5" spellcheck="false"${disabled}>${esc(promptValue)}</textarea>
         <label class="lm-label" for="lm-ask-questions">问题</label>
         <textarea class="lm-field" id="lm-ask-questions" rows="4" placeholder="一行一个" spellcheck="false"${disabled}>${esc(askQuestions)}</textarea>
         <div class="lm-ask-row">
           <button class="lm-ghost" type="button" data-lm-action="reset-prompt"${disabled}>默认提示词</button>
           <button class="lm-run" type="button" data-lm-action="run-ask"${disabled}>${askRunning ? '运行中…' : '运行'}</button>
-        </div>${traceHtml}`;
+        </div>${traceHtml}
+        <section class="lm-section">
+          <div class="lm-section-title">提问记录 <em>${asks.length}</em></div>
+          <div class="lm-ask-history">${historyHtml}</div>
+        </section>`;
+    }
+
+    function renderFactsHtml(item) {
+      const src = (detail && detail.mode === 'facts' && detail.info) || {};
+      const facts = Array.isArray(src.facts) && src.facts.length ? src.facts : (Array.isArray(item?.facts) ? item.facts : []);
+      if (detailError && !facts.length) return `<div class="lm-error">${esc(detailError)}</div>`;
+      if (!facts.length) return `<div class="lm-empty">${detailLoading ? '读取中…' : '暂无事实条目'}</div>`;
+      return `<ol class="lm-fact-list">${facts.map(fact => `<li>${esc(fact)}</li>`).join('')}</ol>`;
+    }
+
+    function renderKeywordsHtml(item) {
+      const src = (detail && detail.mode === 'keywords' && detail.info) || {};
+      const keywords = Array.isArray(src.keywords) && src.keywords.length ? src.keywords : (Array.isArray(item?.keywords) ? item.keywords : []);
+      if (detailError && !keywords.length) return `<div class="lm-error">${esc(detailError)}</div>`;
+      if (!keywords.length) return `<div class="lm-empty">${detailLoading ? '读取中…' : '暂无关键字'}</div>`;
+      return `<div class="lm-keywords">${keywords.map(keyword => `<button type="button" class="lm-kw" data-lm-action="search-keyword" data-lm-keyword="${esc(keyword)}" title="在当前项目内搜索：${esc(keyword)}">${esc(keyword)}</button>`).join('')}</div>`;
     }
 
     function renderDetailBody(item) {
-      if (detailMode === 'ask') return renderAskHtml();
-      if (detailLoading) return '<div class="lm-empty">读取中…</div>';
-      if (detailError) return `<div class="lm-error">${esc(detailError)}</div>`;
-      if (!detail || detail.mode !== detailMode) return '<div class="lm-empty">—</div>';
+      if (detailMode === 'ask') return renderAskHtml(item);
+      if (detailMode === 'facts') return renderFactsHtml(item);
+      if (detailMode === 'keywords') return renderKeywordsHtml(item);
       if (detailMode === 'process') {
+        if (detailLoading) return `${askSubtabsHtml()}<div class="lm-empty">读取中…</div>`;
+        if (detailError) return `${askSubtabsHtml()}<div class="lm-error">${esc(detailError)}</div>`;
+        if (!detail || detail.mode !== 'process') return `${askSubtabsHtml()}<div class="lm-empty">—</div>`;
         const content = String(detail.content || '');
         const pageInfo = `第 ${fmtNumber(detail.cursor)}–${fmtNumber(detail.cursor + content.length)} / ${fmtNumber(detail.totalChars)} 字符`;
         const more = detail.nextCursor != null
           ? `<button class="lm-ghost" type="button" data-lm-action="more"${moreLoading ? ' disabled' : ''}>${moreLoading ? '…' : '更多'}</button>`
           : '';
-        return `<pre class="lm-process">${esc(content || '—')}</pre><div class="lm-pager"><span>${esc(pageInfo)}</span>${more}</div>`;
+        return `${askSubtabsHtml()}<pre class="lm-process">${esc(content || '—')}</pre><div class="lm-pager"><span>${esc(pageInfo)}</span>${more}</div>`;
       }
+      if (detailLoading) return '<div class="lm-empty">读取中…</div>';
+      if (detailError) return `<div class="lm-error">${esc(detailError)}</div>`;
+      if (!detail || detail.mode !== detailMode) return '<div class="lm-empty">—</div>';
       const content = String(detail.content || '').trim();
       if (!content) return '<div class="lm-empty">—</div>';
       return `<div class="lm-rich">${dom.rich(content)}</div>`;
     }
 
     function detailHtml(item) {
-      const tabs = DETAIL_TABS.map(([key, label]) => `<button type="button" role="tab" data-lm-action="detail-tab" data-lm-mode="${key}"${detailMode === key ? ' class="on"' : ''}>${label}</button>`).join('');
+      const activeTab = detailMode === 'process' ? 'ask' : detailMode;
+      const tabs = DETAIL_TABS.map(([key, label]) => `<button type="button" role="tab" data-lm-action="detail-tab" data-lm-mode="${key}"${activeTab === key ? ' class="on"' : ''}>${label}</button>`).join('');
       const meta = [`<code>${esc(item.blockId)}</code>`];
       if (item.branch) meta.push(`<span class="lm-branch">${esc(item.branch)}</span>`);
       const agentName = roleLabel(item.agentId);
       if (agentName) meta.push(`<span>${esc(agentName)}</span>`);
+      meta.push(`<span class="lm-review${reviewClass(item)}">${esc(reviewLabel(item))}</span>`);
       if (Number(item.summaryTokens) > 0) meta.push(`<span>${fmtNumber(item.summaryTokens)}${item.summaryTokensEstimated ? '≈' : ''} tokens</span>`);
-      else if (item.summaryStatus === 'pending') meta.push('<span>摘要生成中</span>');
-      else if (item.summaryStatus === 'failed') meta.push('<span>摘要失败</span>');
       meta.push(`<span>${Number(item.refCount) || 0} 次引用</span>`);
       meta.push(`<span>${esc(fmtFull(itemTime(item)))}</span>`);
+      const reviewing = item.summaryStatus === 'pending';
+      const reviewText = reviewing ? '审查中…' : (item.reviewed ? '重新审查' : '审查');
       return `<div class="lm-detail-head">
           <div class="lm-title-row">
             <h1 class="lm-detail-title">${esc(item.title || item.blockId)}</h1>
             <span class="lm-tag${statusTagClass(item)}">${esc(statusLabel(item))}</span>
             ${item.archived ? '<span class="lm-tag arch">已归档</span>' : ''}
             <div class="lm-actions">
+              <button class="lm-ghost" type="button" data-lm-action="review" data-lm-block="${esc(item.blockId)}"${reviewing ? ' disabled' : ''} title="让 LLM 重新审查该 Block 并更新总结/事实/关键字">${ICON_RESTORE}<span>${reviewText}</span></button>
               <button class="lm-ghost" type="button" data-lm-action="open-block" data-lm-block="${esc(item.blockId)}" data-lm-conv="${esc(item.conversationId || '')}">${ICON_OPEN}<span>打开 Block</span></button>
               <button class="lm-ghost" type="button" data-lm-action="${item.archived ? 'restore' : 'archive'}" data-lm-block="${esc(item.blockId)}">${item.archived ? ICON_RESTORE : ICON_ARCHIVE}<span>${item.archived ? '恢复' : '归档'}</span></button>
             </div>
@@ -1034,19 +1122,20 @@
       const score = item.score != null && Number.isFinite(Number(item.score)) ? `<span class="lm-score">${Number(item.score).toFixed(2)}</span>` : '';
       return `<button type="button" class="lm-rrow${on}${arch}" data-lm-result="${esc(item.blockId)}">
           <div class="lm-rrow-top"><span class="lm-dot${statusDotClass(item)}"></span><span class="lm-rrow-title">${esc(item.title || item.blockId)}</span></div>
-          <div class="lm-rrow-meta"><span class="lm-rrow-branch">${esc(item.branch || '—')}</span><span>·</span><span>${esc(fmtRelative(itemTime(item)))}</span>${score}</div>
+          <div class="lm-rrow-meta"><span class="lm-rrow-branch">${esc(item.branch || '—')}</span><span>·</span><span>${esc(fmtRelative(itemTime(item)))}</span><span class="lm-review${reviewClass(item)}">${esc(reviewLabel(item))}</span>${score}</div>
         </button>`;
     }
 
     function dbRowHtml(item) {
-      const tokens = Number(item.summaryTokens) > 0
-        ? fmtNumber(item.summaryTokens)
-        : (item.summaryStatus === 'pending' ? '…' : '—');
+      const count = Number(item.reviewCount) || 0;
+      const review = item.summaryStatus === 'pending' ? (count > 0 ? `审查中 ${count}` : '审查中')
+        : item.summaryStatus === 'failed' ? '审查失败'
+          : item.reviewed ? `已审查 ${count}` : '未审查';
       return `<button type="button" class="lm-db-grid lm-db-row${item.archived ? ' archived' : ''}" data-lm-db="${esc(item.blockId)}">
           <span class="lm-db-node"><span class="lm-dot${statusDotClass(item)}"></span><span class="lm-db-node-text"><span class="lm-db-name">${esc(item.title || item.blockId)}</span><span class="lm-db-id">${esc(item.blockId)}</span></span></span>
           <span class="lm-db-status">${esc(item.archived ? '已归档' : statusLabel(item))}</span>
           <span class="lm-db-branch">${esc(item.branch || '—')}</span>
-          <span class="lm-db-num">${esc(tokens)}</span>
+          <span class="lm-db-review${reviewClass(item)}">${esc(review)}</span>
           <span class="lm-db-num">${Number(item.refCount) || 0}</span>
           <span class="lm-db-time">${esc(fmtRelative(itemTime(item)))}</span>
         </button>`;
@@ -1095,6 +1184,7 @@
 
     async function loadDetail(blockId, mode = 'summary', reset = true) {
       if (!blockId) return;
+      const prevBlockId = detailBlockId;
       const seq = ++detailSeq;
       detailBlockId = blockId;
       detailMode = mode;
@@ -1103,8 +1193,28 @@
         detailLoading = false;
         moreLoading = false;
         detailError = '';
+        if (prevBlockId !== blockId) {
+          asks = [];
+          askTrace = null;
+        }
+        asksLoading = true;
+        asksError = '';
         if (!askPrompt) askPrompt = askPromptDefault;
         renderAll();
+        try {
+          const res = await api.getBlockAsks(blockId, 50);
+          if (seq !== detailSeq || detailBlockId !== blockId || detailMode !== 'ask') return;
+          asks = Array.isArray(res?.asks) ? res.asks : [];
+        } catch (error) {
+          if (seq === detailSeq && detailBlockId === blockId && detailMode === 'ask') {
+            asksError = String(error?.message || error || '读取提问记录失败');
+          }
+        } finally {
+          if (seq === detailSeq && detailBlockId === blockId && detailMode === 'ask') {
+            asksLoading = false;
+            renderAll();
+          }
+        }
         return;
       }
       if (reset) detail = null;
@@ -1150,6 +1260,9 @@
         const trace = await api.askWork({ blockId, prompt, questions });
         if (currentDetailTarget() !== blockId || detailMode !== 'ask') return;
         askTrace = trace;
+        if (trace?.ask?.id) {
+          asks = [trace.ask, ...asks.filter(item => item.id !== trace.ask.id)];
+        }
       } catch (error) {
         if (currentDetailTarget() !== blockId || detailMode !== 'ask') return;
         askTrace = {
@@ -1234,6 +1347,20 @@
         await loadList(true);
       } catch (error) {
         setNotice(`操作失败：${error?.message || error}`, true);
+        renderAll();
+      }
+    }
+
+    async function retryReview(blockId, button) {
+      if (!blockId) return;
+      if (button) button.disabled = true;
+      clearNotice();
+      try {
+        await api.retrySummary(blockId);
+        setNotice('已开始重新审查');
+        await loadList(true);
+      } catch (error) {
+        setNotice(`重新审查失败：${error?.message || error}`, true);
         renderAll();
       }
     }
@@ -1388,6 +1515,31 @@
         loadDetail(item.blockId, mode, true);
         return;
       }
+      if (action === 'ask-view') {
+        const view = actionBtn.dataset.lmView === 'process' ? 'process' : 'ask';
+        if (view === detailMode) return;
+        const item = findItem(currentDetailTarget());
+        if (!item) return;
+        clearNotice();
+        if (detailMode === 'ask') collectAskDraft();
+        loadDetail(item.blockId, view, true);
+        return;
+      }
+      if (action === 'review') {
+        const blockId = actionBtn.dataset.lmBlock || '';
+        await retryReview(blockId, actionBtn);
+        return;
+      }
+      if (action === 'search-keyword') {
+        const keyword = String(actionBtn.dataset.lmKeyword || '').trim();
+        if (!keyword) return;
+        clearNotice();
+        if (mainTab !== 'search') switchTopTab('search');
+        inputEl.value = keyword;
+        updateClearBtn();
+        runSearch(keyword);
+        return;
+      }
       if (action === 'open-block') {
         const blockId = actionBtn.dataset.lmBlock || '';
         openBlockWindow(blockId, actionBtn.dataset.lmConv || '', projectId);
@@ -1413,20 +1565,42 @@
       if ((event.type === 'work-index' && event.projectId === projectId) || event.type === 'blocks.deleted' || event.type === 'blocks.archived') {
         loadList(true);
       } else if (event.type === 'block' && event.block && (event.block.id === activeId || event.block.id === dbActiveId || event.block.id === detailBlockId)) {
-        const patch = list => list.map(item => item.blockId === event.block.id
+        const b = event.block;
+        const patch = list => list.map(item => item.blockId === b.id
           ? {
               ...item,
-              status: event.block.status || item.status,
-              archived: !!event.block.archivedAt,
-              summary: event.block.summary || item.summary,
-              summaryStatus: event.block.summaryStatus || item.summaryStatus,
-              summaryTokens: event.block.summaryTokens || item.summaryTokens,
-              summaryTokensEstimated: !!event.block.summaryTokensEstimated,
-              updatedAt: event.block.updatedAt || item.updatedAt,
+              status: b.status || item.status,
+              archived: !!b.archivedAt,
+              summary: b.summary || item.summary,
+              facts: Array.isArray(b.facts) ? b.facts : item.facts,
+              keywords: Array.isArray(b.keywords) ? b.keywords : item.keywords,
+              reviewed: !!b.reviewed,
+              reviewCount: Number(b.reviewCount) || 0,
+              summaryStatus: b.summaryStatus || item.summaryStatus,
+              summaryTokens: b.summaryTokens || item.summaryTokens,
+              summaryTokensEstimated: !!b.summaryTokensEstimated,
+              updatedAt: b.updatedAt || item.updatedAt,
             }
           : item);
         items = patch(items);
         searchResults = patch(searchResults);
+        if (detail && detailBlockId === b.id) {
+          const facts = Array.isArray(b.facts) ? b.facts : [];
+          const keywords = Array.isArray(b.keywords) ? b.keywords : [];
+          detail.info = {
+            ...(detail.info || {}),
+            summary: b.summary || (detail.info?.summary || ''),
+            facts,
+            keywords,
+            reviewed: !!b.reviewed,
+            reviewCount: Number(b.reviewCount) || 0,
+            summaryStatus: b.summaryStatus || detail.info?.summaryStatus || '',
+          };
+          if (detail.mode === 'summary' && b.summary) detail.content = b.summary;
+          else if (detail.mode === 'facts') detail.content = facts.map(fact => `- ${fact}`).join('\n');
+          else if (detail.mode === 'keywords') detail.content = keywords.join('\n');
+          else if (detail.mode === 'result' && typeof b.result === 'string') detail.content = b.result;
+        }
         renderAll();
       }
     });

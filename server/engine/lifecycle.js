@@ -750,6 +750,8 @@ async function restartBlock(blockId) {
     summaryTokensEstimated: 0,
     summaryGeneratedAt: null,
     summaryError: null,
+    facts: [],
+    keywords: [],
   });
   blockRunner.publishBlock(store.getBlock(blockId));
   publishProjects();

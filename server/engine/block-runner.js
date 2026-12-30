@@ -78,6 +78,8 @@ function markBlockTerminal(blockId, status, extra = {}) {
     summaryModel: '',
     summaryGeneratedAt: null,
     summaryError: null,
+    facts: [],
+    keywords: [],
   } : {};
   const block = store.updateBlock(blockId, {
     status,

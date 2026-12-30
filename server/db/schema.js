@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 43;
+const SCHEMA_VERSION = 44;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS blocks (
   summary_skill_version INTEGER,
   summary_generated_at INTEGER,
   summary_error TEXT,
+  summary_facts TEXT NOT NULL DEFAULT '[]',
+  summary_keywords TEXT NOT NULL DEFAULT '[]',
+  reviewed INTEGER NOT NULL DEFAULT 0,
+  review_count INTEGER NOT NULL DEFAULT 0,
   archived_at INTEGER,
   archive_group_id TEXT,
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','waiting','done','error','cancelled')),
@@ -163,6 +167,10 @@ CREATE TABLE IF NOT EXISTS work_index (
   title TEXT NOT NULL DEFAULT '',
   summary TEXT NOT NULL DEFAULT '',
   summary_tokens INTEGER NOT NULL DEFAULT 0,
+  facts TEXT NOT NULL DEFAULT '[]',
+  keywords TEXT NOT NULL DEFAULT '[]',
+  reviewed INTEGER NOT NULL DEFAULT 0,
+  review_count INTEGER NOT NULL DEFAULT 0,
   embedding BLOB,
   embedding_model TEXT NOT NULL DEFAULT '',
   embedding_dim INTEGER NOT NULL DEFAULT 0,
@@ -192,6 +200,23 @@ CREATE TABLE IF NOT EXISTS work_references (
 );
 CREATE INDEX IF NOT EXISTS idx_work_refs_target ON work_references(target_block_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_work_refs_source ON work_references(source_block_id);
+
+CREATE TABLE IF NOT EXISTS block_asks (
+  id TEXT PRIMARY KEY,
+  block_id TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  questions TEXT NOT NULL DEFAULT '[]',
+  output TEXT NOT NULL DEFAULT '',
+  error TEXT,
+  model TEXT NOT NULL DEFAULT '',
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  custom_prompt INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_block_asks_block ON block_asks(block_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS board_items (
   id TEXT PRIMARY KEY,
@@ -1367,6 +1392,61 @@ function ensureSchema() {
         // v43: the short-term project memory feature was removed; drop its
         // storage table. Long-term memory lives in work_index.
         db.exec('DROP TABLE IF EXISTS project_memory');
+      }
+      if (version > 0 && version < 44) {
+        // v44: structured Block review — summary (what was done), factual
+        // items, keywords, reviewed flag + review count, and persisted Ask
+        // Q&A records. work_index carries the same review fields.
+        const colsOf = table => db.prepare(`PRAGMA table_info(${table})`).all().map(col => col.name);
+        const addCol = (table, col, ddl) => { if (!colsOf(table).includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`); };
+        addCol('blocks', 'summary_facts', "summary_facts TEXT NOT NULL DEFAULT '[]'");
+        addCol('blocks', 'summary_keywords', "summary_keywords TEXT NOT NULL DEFAULT '[]'");
+        addCol('blocks', 'reviewed', 'reviewed INTEGER NOT NULL DEFAULT 0');
+        addCol('blocks', 'review_count', 'review_count INTEGER NOT NULL DEFAULT 0');
+        addCol('work_index', 'facts', "facts TEXT NOT NULL DEFAULT '[]'");
+        addCol('work_index', 'keywords', "keywords TEXT NOT NULL DEFAULT '[]'");
+        addCol('work_index', 'reviewed', 'reviewed INTEGER NOT NULL DEFAULT 0');
+        addCol('work_index', 'review_count', 'review_count INTEGER NOT NULL DEFAULT 0');
+        db.exec(`CREATE TABLE IF NOT EXISTS block_asks (
+          id TEXT PRIMARY KEY,
+          block_id TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
+          project_id TEXT NOT NULL DEFAULT '',
+          prompt TEXT NOT NULL DEFAULT '',
+          questions TEXT NOT NULL DEFAULT '[]',
+          output TEXT NOT NULL DEFAULT '',
+          error TEXT,
+          model TEXT NOT NULL DEFAULT '',
+          input_tokens INTEGER NOT NULL DEFAULT 0,
+          output_tokens INTEGER NOT NULL DEFAULT 0,
+          duration_ms INTEGER NOT NULL DEFAULT 0,
+          custom_prompt INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        )`);
+        db.exec('CREATE INDEX IF NOT EXISTS idx_block_asks_block ON block_asks(block_id, created_at DESC)');
+        // Existing ready summaries count as the first review pass.
+        db.exec("UPDATE blocks SET reviewed = 1, review_count = 1 WHERE summary_status = 'ready' AND TRIM(COALESCE(summary, '')) != '' AND review_count = 0");
+        db.exec(`UPDATE work_index SET
+          facts = COALESCE((SELECT summary_facts FROM blocks WHERE blocks.id = work_index.block_id), '[]'),
+          keywords = COALESCE((SELECT summary_keywords FROM blocks WHERE blocks.id = work_index.block_id), '[]'),
+          reviewed = COALESCE((SELECT reviewed FROM blocks WHERE blocks.id = work_index.block_id), 0),
+          review_count = COALESCE((SELECT review_count FROM blocks WHERE blocks.id = work_index.block_id), 0)`);
+        // Every Agent's Work Summary prompt (system templates + project
+        // agents) switches to the structured review output.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const { SUMMARY_CONTENT, SUMMARY_SKILLS } = require('../agent-defaults');
+        const description = SUMMARY_SKILLS[0]?.description || '';
+        const skillRows = db.prepare("SELECT id, latest_version FROM skills WHERE id LIKE '%.work-summary'").all();
+        for (const row of skillRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(SUMMARY_CONTENT)) continue;
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Work Summary', description, serializeSkillItems(SUMMARY_CONTENT), hashSkillItems(SUMMARY_CONTENT), ts, 'structured review prompt: summary + facts + keywords'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

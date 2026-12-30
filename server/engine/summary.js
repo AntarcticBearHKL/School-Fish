@@ -75,6 +75,45 @@ function buildSummaryInput(block) {
   ].join('\n');
 }
 
+function tryJson(text) {
+  try { return JSON.parse(text); } catch (_) { return null; }
+}
+
+// The Work Summary Skill asks for strict JSON { summary, facts, keywords }.
+// Be tolerant of code fences and stray prose around the object, but a plain
+// non-JSON answer is rejected so the review is retried instead of storing junk.
+function parseStructuredSummary(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) throw new Error('summary model returned empty text');
+  const fenced = trimmed.match(/^```[a-zA-Z0-9_-]*\s*([\s\S]*?)\s*```$/);
+  const body = fenced ? fenced[1].trim() : trimmed;
+  let parsed = tryJson(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const start = body.indexOf('{');
+    const end = body.lastIndexOf('}');
+    parsed = start >= 0 && end > start ? tryJson(body.slice(start, end + 1)) : null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('summary model did not return a valid JSON object');
+  }
+  const summary = String(parsed.summary ?? '').replace(/\s+/g, ' ').trim();
+  if (!summary) throw new Error('summary JSON is missing "summary"');
+  const asList = value => {
+    if (Array.isArray(value)) return value;
+    if (typeof value === 'string') return value.split(/\r?\n/);
+    return [];
+  };
+  const unique = list => [...new Set(list)];
+  const facts = unique(asList(parsed.facts).map(item => String(item ?? '').trim()).filter(Boolean)).slice(0, 300);
+  const keywords = unique(
+    asList(parsed.keywords)
+      .flatMap(item => String(item ?? '').split(/[,，、]/))
+      .map(item => item.replace(/^#+/, '').trim().toLowerCase())
+      .filter(Boolean)
+  ).slice(0, 30);
+  return { summary, facts, keywords };
+}
+
 async function runSummary(blockId, generation) {
   let block = store.getBlock(blockId);
   if (!block || block.kind !== 'task') return;
@@ -100,19 +139,24 @@ async function runSummary(blockId, generation) {
         tools: [],
         reasoningEffort: 'low',
         task: 'chat',
-        maxTokens: 2000,
+        maxTokens: 4000,
         sessionId: blockId,
       });
       const fresh = store.getBlock(blockId);
       if (!fresh || fresh.kind !== 'task' || !TERMINAL.has(fresh.status)) return;
       if (generations.get(blockId) !== generation) return;
-      const summary = String(result?.content || '').trim();
-      if (!summary) throw new Error('summary model returned empty text');
+      const rawOutput = String(result?.content || '').trim();
+      const { summary, facts, keywords } = parseStructuredSummary(rawOutput);
       const outputTokens = Number(result?.usage?.outputTokens) || 0;
-      const tokens = outputTokens > 0 ? outputTokens : estimateTokens(summary);
+      const tokens = outputTokens > 0 ? outputTokens : estimateTokens(rawOutput);
       const estimated = outputTokens <= 0;
       const updated = store.updateBlock(blockId, {
         summary,
+        facts,
+        keywords,
+        // One successful structured review increments the Block's review count.
+        reviewed: true,
+        reviewCount: (Number(fresh.reviewCount) || 0) + 1,
         summaryStatus: 'ready',
         summaryTokens: tokens,
         summaryTokensEstimated: estimated,

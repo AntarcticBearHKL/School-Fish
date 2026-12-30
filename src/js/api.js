@@ -58,6 +58,7 @@
     getWork: (blockId, mode = 'summary', cursor = 0) => request('GET', `/api/blocks/${encodeURIComponent(blockId)}/work?mode=${encodeURIComponent(mode)}&cursor=${Number(cursor) || 0}`),
     getWorkAskDefault: () => request('GET', '/api/work/ask-default'),
     askWork: (payload = {}) => request('POST', '/api/work/ask', payload),
+    getBlockAsks: (blockId, limit = 50) => request('GET', `/api/blocks/${encodeURIComponent(blockId)}/asks?limit=${Number(limit) || 50}`),
     archiveBlock: (blockId, payload = {}) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/archive`, payload),
     restoreBlock: (blockId, payload = {}) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/restore`, payload),
     restoreProjectWork: (projectId, payload = {}) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/work-restore`, payload),

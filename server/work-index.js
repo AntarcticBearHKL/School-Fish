@@ -6,7 +6,7 @@
 // + same-project + recency), so it works without an external embedding
 // provider; the stored model/dim allow swapping providers later.
 const store = require('./store');
-const { getDb, now } = require('./db/connection');
+const { getDb, now, parseArray } = require('./db/connection');
 const { localTranscriptText } = require('./local-transcript');
 
 const EMBED_MODEL = 'local-hash-v1';
@@ -122,7 +122,11 @@ function indexBlock(input) {
   const summary = String(block.summary || '');
   const excerpt = oneLine(block.result || '', 600);
   const title = titleOf(block);
-  const embedText = [title, summary, excerpt].filter(Boolean).join('\n');
+  const facts = (Array.isArray(block.facts) ? block.facts : []).map(item => String(item ?? '').trim()).filter(Boolean);
+  const keywords = (Array.isArray(block.keywords) ? block.keywords : []).map(item => String(item ?? '').trim()).filter(Boolean);
+  const reviewed = block.reviewed ? 1 : 0;
+  const reviewCount = Math.max(0, Number(block.reviewCount) || 0);
+  const embedText = [title, summary, keywords.join(' '), facts.join('\n'), excerpt].filter(Boolean).join('\n');
   const vec = embed(embedText);
   const timestamp = now();
   const refTotal = existing?.ref_count_total ?? 0;
@@ -138,6 +142,10 @@ function indexBlock(input) {
     title,
     summary,
     summary_tokens: Number(block.summaryTokens) || 0,
+    facts: JSON.stringify(facts),
+    keywords: JSON.stringify(keywords),
+    reviewed,
+    review_count: reviewCount,
     embedding: vec.blob,
     embedding_model: vec.model,
     embedding_dim: vec.dim,
@@ -156,12 +164,14 @@ function indexBlock(input) {
   };
   getDb().prepare(`INSERT INTO work_index (
       block_id, project_id, conversation_id, parent_block_id, agent_id, title, summary,
-      summary_tokens, embedding, embedding_model, embedding_dim, result_excerpt,
+      summary_tokens, facts, keywords, reviewed, review_count,
+      embedding, embedding_model, embedding_dim, result_excerpt,
       worktree_id, branch, block_status, archived_at, created_at, updated_at,
       ref_count_total, ref_count_recent, last_referenced_at, payload_bytes, storage_tier
     ) VALUES (
       :block_id, :project_id, :conversation_id, :parent_block_id, :agent_id, :title, :summary,
-      :summary_tokens, :embedding, :embedding_model, :embedding_dim, :result_excerpt,
+      :summary_tokens, :facts, :keywords, :reviewed, :review_count,
+      :embedding, :embedding_model, :embedding_dim, :result_excerpt,
       :worktree_id, :branch, :block_status, :archived_at, :created_at, :updated_at,
       :ref_count_total, :ref_count_recent, :last_referenced_at, :payload_bytes, :storage_tier
     )
@@ -169,6 +179,8 @@ function indexBlock(input) {
       project_id=excluded.project_id, conversation_id=excluded.conversation_id,
       parent_block_id=excluded.parent_block_id, agent_id=excluded.agent_id,
       title=excluded.title, summary=excluded.summary, summary_tokens=excluded.summary_tokens,
+      facts=excluded.facts, keywords=excluded.keywords,
+      reviewed=excluded.reviewed, review_count=excluded.review_count,
       embedding=excluded.embedding, embedding_model=excluded.embedding_model,
       embedding_dim=excluded.embedding_dim, result_excerpt=excluded.result_excerpt,
       worktree_id=excluded.worktree_id, branch=excluded.branch, block_status=excluded.block_status,
@@ -242,6 +254,10 @@ function workFromRow(row, extra = {}) {
     agentId: row.agent_id || 'worker',
     title: row.title || '',
     summary: row.summary || '',
+    facts: parseArray(row.facts, []).map(String).filter(Boolean),
+    keywords: parseArray(row.keywords, []).map(String).filter(Boolean),
+    reviewed: !!row.reviewed,
+    reviewCount: Number(row.review_count) || 0,
     summaryTokens: Number(row.summary_tokens) || 0,
     summaryStatus: extra.summaryStatus || '',
     summaryTokensEstimated: !!extra.summaryTokensEstimated,
@@ -330,7 +346,13 @@ function search(query, options = {}) {
     if (!includeArchived && row.archived_at) continue;
     // Never return the searching Block itself as a search candidate.
     if (sourceBlockId && String(row.block_id) === sourceBlockId) continue;
-    const hay = `${row.title || ''}\n${row.summary || ''}\n${row.result_excerpt || ''}`;
+    const hay = [
+      row.title || '',
+      row.summary || '',
+      parseArray(row.facts, []).join(' '),
+      parseArray(row.keywords, []).join(' '),
+      row.result_excerpt || '',
+    ].join('\n');
     let vectorScore = 0;
     if (qVec) {
       const rv = row.embedding_model === EMBED_MODEL ? vectorFromBlob(row.embedding, row.embedding_dim) : null;
@@ -388,21 +410,27 @@ function pageText(text, cursor, pageChars) {
 }
 
 // work_get modes:
-//  - summary: the Block's one-line work summary (falls back to its title)
-//  - result:  the Block's entire final reply content
-//  - process: the full LOCAL work transcript (input + tools + result), paginated
+//  - summary:  the Block's one-paragraph work summary (falls back to its title)
+//  - facts:    every extracted factual statement, one per line
+//  - keywords: every extracted search keyword, one per line
+//  - result:   the Block's entire final reply content
+//  - process:  the full LOCAL work transcript (input + tools + result), paginated
 // Only work_get / work-ask from a tool counts as a strong reference.
 function getWork(blockId, options = {}) {
   const id = String(blockId || '').trim();
   const block = id ? store.getBlock(id) : null;
   if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
   const requested = String(options.mode || 'summary');
-  const mode = ['summary', 'result', 'process'].includes(requested) ? requested : 'summary';
+  const mode = ['summary', 'facts', 'keywords', 'result', 'process'].includes(requested) ? requested : 'summary';
   const sourceBlockId = String(options.sourceBlockId || '');
   const cursor = Math.max(0, Number(options.cursor) || 0);
+  const facts = (Array.isArray(block.facts) ? block.facts : []).map(String).filter(Boolean);
+  const keywords = (Array.isArray(block.keywords) ? block.keywords : []).map(String).filter(Boolean);
   let fullText;
   if (mode === 'process') fullText = localTranscriptText(block);
-  else if (mode === 'summary') fullText = String(block.summary || '').trim() || titleOf(block);
+  else if (mode === 'summary') fullText = String(block.summary || '').trim();
+  else if (mode === 'facts') fullText = facts.map(fact => `- ${fact}`).join('\n');
+  else if (mode === 'keywords') fullText = keywords.join('\n');
   else fullText = String(block.result || '');
   const page = mode === 'process'
     ? pageText(fullText, cursor, options.pageChars)
@@ -419,6 +447,10 @@ function getWork(blockId, options = {}) {
     mode,
     ...page,
     summary: String(block.summary || ''),
+    facts,
+    keywords,
+    reviewed: !!block.reviewed,
+    reviewCount: Number(block.reviewCount) || 0,
     summaryTokens: Number(block.summaryTokens) || 0,
     summaryTokensEstimated: !!block.summaryTokensEstimated,
     summaryStatus: block.summaryStatus || '',
@@ -546,7 +578,10 @@ function backfill() {
   try {
     rows = db.prepare(`SELECT b.id FROM blocks b LEFT JOIN work_index w ON w.block_id = b.id
       WHERE b.kind = 'task' AND b.status IN ('done','error','cancelled')
-        AND (w.block_id IS NULL OR (b.summary_status = 'ready' AND (w.summary <> b.summary OR w.summary_tokens <> b.summary_tokens)))
+        AND (w.block_id IS NULL
+          OR (b.summary_status = 'ready' AND (w.summary <> b.summary OR w.summary_tokens <> b.summary_tokens))
+          OR w.facts <> b.summary_facts OR w.keywords <> b.summary_keywords
+          OR w.reviewed <> b.reviewed OR w.review_count <> b.review_count)
       ORDER BY b.updated_at DESC LIMIT 500`).all();
   } catch (_) { return 0; }
   let count = 0;

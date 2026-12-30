@@ -1,11 +1,14 @@
 'use strict';
 
 // work_search / work_get: retrieve previous Blocks through the work index.
-// work_get has three practical choices (+ optional process debug):
-//  - summary: one-line Block work summary
-//  - result:  the entire final reply content of the Block
-//  - ask:     send the Block's complete content plus a list of questions to
-//             the model with a designed prompt, and return the model's reply
+// work_get exposes every long-term memory layer of a Block:
+//  - summary:  one-paragraph Block work summary
+//  - facts:    every extracted factual statement
+//  - keywords: every extracted search keyword
+//  - result:   the entire final reply content of the Block
+//  - ask:      send the Block's complete content plus a list of questions to
+//              the model with a designed prompt, and return the model's reply
+//  - process:  the complete local transcript (paginated, debugging)
 // Only work_get / its ask call counts as a strong reference.
 const workIndex = require('../work-index');
 const workAsk = require('../work-ask');
@@ -13,7 +16,7 @@ const workAsk = require('../work-ask');
 function workSearchTool() {
   return {
     name: 'work_search',
-    description: 'Search previous work in this project\'s historical Blocks (work memory). Returns candidate Blocks with blockId, title, summary, summary token count, status, branch, score, and archived flag. Then use work_get to choose: mode="summary" for a one-line summary, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
+    description: 'Search previous work in this project\'s historical Blocks (work memory). Returns candidate Blocks with blockId, title, summary, facts, keywords, reviewed/reviewCount, summary token count, status, branch, score, and archived flag. Then use work_get to choose: mode="summary" for the summary, mode="facts" for all factual items, mode="keywords" for search keywords, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
     parallelSafe: true,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -39,6 +42,10 @@ function workSearchTool() {
           blockId: item.blockId,
           title: item.title,
           summary: item.summary,
+          facts: item.facts || [],
+          keywords: item.keywords || [],
+          reviewed: !!item.reviewed,
+          reviewCount: Number(item.reviewCount) || 0,
           summaryTokens: item.summaryTokens,
           summaryTokensEstimated: item.summaryTokensEstimated,
           summaryStatus: item.summaryStatus,
@@ -57,7 +64,7 @@ function workSearchTool() {
 function workGetTool() {
   return {
     name: 'work_get',
-    description: 'Read a historical Block found by work_search. mode="summary" returns the Block\'s one-line summary; mode="result" returns the Block\'s complete final reply; mode="ask" sends the full Block content (input, work process, tool calls and results, final result) plus the questions to an LLM and returns its answer directly as the tool result; mode="process" pages through the complete local work process (debugging). For ask, questions may be a list of questions or newline-separated question text.',
+    description: 'Read a historical Block found by work_search. mode="summary" returns the Block\'s one-paragraph summary of what it did; mode="facts" returns every factual item extracted from the Block; mode="keywords" returns the extracted search keywords; mode="result" returns the Block\'s complete final reply; mode="ask" sends the full Block content (input, work process, tool calls and results, final result) plus the questions to an LLM and returns its answer directly as the tool result; mode="process" pages through the complete local work transcript (debugging). For ask, questions may be a list of questions or newline-separated question text.',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 180000,
@@ -65,7 +72,7 @@ function workGetTool() {
       const blockId = String(args?.blockId || args?.block_id || '').trim();
       if (!blockId) throw new Error('blockId is required');
       const rawMode = String(args?.mode || 'summary').toLowerCase();
-      const mode = ['summary', 'result', 'ask', 'process'].includes(rawMode) ? rawMode : 'summary';
+      const mode = ['summary', 'facts', 'keywords', 'result', 'ask', 'process'].includes(rawMode) ? rawMode : 'summary';
       const sourceBlockId = ctx?.blockId || '';
       if (mode === 'ask') {
         const questions = args?.questions ?? args?.question ?? '';
@@ -90,6 +97,8 @@ function workGetTool() {
       }
       const result = workIndex.getWork(blockId, { mode, sourceBlockId });
       if (mode === 'summary') return result.content || '(no summary yet)';
+      if (mode === 'facts') return result.content || '(no facts yet)';
+      if (mode === 'keywords') return result.content || '(no keywords yet)';
       return result.content || '';
     },
   };

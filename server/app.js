@@ -167,6 +167,11 @@ function lightBlockForMobile(block) {
     tools: Array.isArray(block.tools) ? block.tools : [],
     compactSkills,
     hasResult: Boolean(String(block.result == null ? '' : block.result).trim()),
+    summary: block.summary || '',
+    facts: Array.isArray(block.facts) ? block.facts : [],
+    keywords: Array.isArray(block.keywords) ? block.keywords : [],
+    reviewed: !!block.reviewed,
+    reviewCount: Number(block.reviewCount) || 0,
     summaryStatus: block.summaryStatus || '',
   };
 }
@@ -428,6 +433,27 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       questions: body?.questions ?? body?.question ?? '',
       prompt: body?.prompt ?? '',
     });
+    if (trace.ok) {
+      // Successful UI asks become durable "提问" records of the Block.
+      try {
+        const block = store.getBlock(blockId);
+        const projectId = block ? (store.getConversationRow(block.conversationId)?.project_id || '') : '';
+        trace.ask = store.saveBlockAsk({
+          blockId,
+          projectId,
+          prompt: trace.systemPrompt,
+          questions: trace.questions,
+          output: trace.output,
+          model: trace.model,
+          inputTokens: Number(trace.usage?.inputTokens) || 0,
+          outputTokens: Number(trace.usage?.outputTokens) || 0,
+          durationMs: trace.durationMs,
+          customPrompt: trace.customPrompt,
+        });
+      } catch (error) {
+        console.error('save block ask failed:', error?.message || error);
+      }
+    }
     return json(res, 200, trace);
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'work-index' && !segments[4] && method === 'GET') {
@@ -655,6 +681,12 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
       const prompt = require('./engine/prompt').renderedPromptForBlock(block);
       return json(res, 200, { block, prompt, calls: store.listCalls(blockId, { phase: 'all', includePayload: false }), chainStats: store.getChainStats(blockId) });
+    }
+    if (segments[3] === 'asks' && !segments[4] && method === 'GET') {
+      const block = store.getBlock(blockId);
+      if (!block) throw Object.assign(new Error('block not found'), { status: 404 });
+      const asks = store.listBlockAsks(blockId, { limit: url.searchParams.get('limit') || 50 });
+      return json(res, 200, { blockId, asks });
     }
     if (segments[3] === 'work' && !segments[4] && method === 'GET') {
       const block = store.getBlock(blockId);

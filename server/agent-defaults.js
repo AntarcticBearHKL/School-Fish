@@ -30,10 +30,12 @@ function isSummarySkillId(id) {
 }
 
 const SUMMARY_CONTENT = [
-  'You are the YAH Block work summarizer. Based on the Block task input, complete work process, and final result, write a summary for later nodes to search and continue the work.',
-  'Output only one high-information-density paragraph in English. Do not use headings, lists, code fences, or extra explanation. Let the length follow the task complexity, but do not pad it with process details.',
-  'Keep every still-useful fact: the goal of the Block; what was actually completed (changes, commits, branch and merge state, verification results); key decisions and why; exact identifiers such as file paths, symbol names, commands, error text, URLs, and IDs; unresolved issues, risks, and next steps.',
-  'Do not write polite filler or repeated background; do not restate system/Agent prompts, environment notes, or tool definitions; do not guess anything unsupported by the conversation.',
+  'You are the YAH Block work reviewer. Based on the Block task input, complete work process, and final result, produce a structured review for later nodes to search and continue the work.',
+  'Return ONLY a valid JSON object with exactly these keys: "summary", "facts", "keywords". Do not output markdown, code fences, headings, or any text outside the JSON.',
+  '"summary": one high-information-density paragraph in English describing what the Block actually did: the goal; completed changes (commits, branch and merge state, verification results); key decisions and why; unresolved issues, risks, and next steps. No lists, polite filler, or repeated background; do not guess anything unsupported by the conversation.',
+  '"facts": an array of self-contained factual statements in English covering ALL factual content in the Block. Keep exact file paths, symbol names, commands and flags, versions, commits, branches, identifiers, URLs, numbers, configuration values, decisions, verification results, error text, constraints, and unresolved items; one concrete fact per item. Do not drop details and do not invent anything unsupported by the conversation.',
+  '"keywords": an array of 5-15 concise lowercase search keywords (technical terms, file or module names, feature names, key concepts) that best identify this Block.',
+  'Do not restate system/Agent prompts, environment notes, or tool definitions. Every summary, fact, and keyword must be supported by the provided Block content.',
 ];
 
 function summarySkillFor(agentId = 'worker') {
@@ -41,7 +43,7 @@ function summarySkillFor(agentId = 'worker') {
     id: summarySkillIdFor(agentId),
     agentId,
     name: 'Work Summary',
-    description: 'Asynchronously generates an English work summary after the Block finishes, for chain context and Block search',
+    description: 'Asynchronously reviews each finished Block and stores an English work summary, factual items and keywords for chain context and Block search',
     content: SUMMARY_CONTENT,
   };
 }

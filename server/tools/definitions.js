@@ -387,7 +387,7 @@ const KNOWLEDGE_TOOLS = [
 const WORK_MEMORY_TOOLS = [
   fn(
     'work_search',
-    'Search previous work in this project\'s historical Blocks (work memory). Returns candidate Blocks with blockId, title, summary, summary token count, status, branch, score, and archived flag. Then use work_get to choose: mode="summary" for a one-line summary, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
+    'Search previous work in this project\'s historical Blocks (work memory). Returns candidate Blocks with blockId, title, summary, facts, keywords, reviewed/reviewCount, summary token count, status, branch, score, and archived flag. Then use work_get to choose: mode="summary" for the summary, mode="facts" for all factual items, mode="keywords" for search keywords, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
     {
       query: str('Search query or keywords describing the historical work you are looking for'),
       limit: num('Number of candidates to return (1-20, default 5)'),
@@ -398,10 +398,10 @@ const WORK_MEMORY_TOOLS = [
   ),
   fn(
     'work_get',
-    'Read a historical Block found by work_search. mode="summary" returns the Block\'s one-line summary; mode="result" returns the Block\'s complete final reply; mode="ask" sends the full Block content (input, work process, tool calls and results, final result) plus the questions to an LLM and returns its answer directly as the tool result; mode="process" pages through the complete local work process (debugging). For ask, questions may be a list of questions or newline-separated question text.',
+    'Read a historical Block found by work_search. mode="summary" returns the Block\'s one-paragraph summary of what it did; mode="facts" returns every factual item extracted from the Block; mode="keywords" returns the extracted search keywords; mode="result" returns the Block\'s complete final reply; mode="ask" sends the full Block content (input, work process, tool calls and results, final result) plus the questions to an LLM and returns its answer directly as the tool result; mode="process" pages through the complete local work transcript (debugging). For ask, questions may be a list of questions or newline-separated question text.',
     {
       blockId: str('Block ID returned by work_search or otherwise known'),
-      mode: { type: 'string', enum: ['summary', 'result', 'ask', 'process'], description: 'Read mode: summary (default, one-line summary), result (full reply content), ask (LLM answers questions from the whole Block), process (complete local process, paginated)' },
+      mode: { type: 'string', enum: ['summary', 'facts', 'keywords', 'result', 'ask', 'process'], description: 'Read mode: summary (default, one-paragraph summary), facts (all factual items), keywords (search keywords), result (full reply content), ask (LLM answers questions from the whole Block), process (complete local process, paginated)' },
       questions: arr('Questions for the LLM in ask mode (answered in order)', { type: 'string' }),
       question: str('A single question or multi-line question text for ask mode (alias of questions)'),
       cursor: num('Pagination cursor (process only, default 0; pass nextCursor from the previous page to continue)'),

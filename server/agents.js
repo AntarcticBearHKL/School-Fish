@@ -263,8 +263,8 @@ function fallbackTemplateSkill(role, slot) {
   if (slot === 'summary') {
     return {
       name: 'Work Summary',
-      description: 'Asynchronously generates an English work summary after the Block finishes, for chain context and Block search',
-      content: [SUMMARY_CONTENT],
+      description: 'Asynchronously reviews each finished Block and stores an English work summary, factual items and keywords for chain context and Block search',
+      content: SUMMARY_CONTENT,
     };
   }
   const defs = role === 'orch' ? ORCH_REQUIRED_SKILLS : WORKER_REQUIRED_SKILLS;
