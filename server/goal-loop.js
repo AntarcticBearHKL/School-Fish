@@ -13,8 +13,9 @@ const MAX_STALLED_CONTINUATIONS = 5;
 function loopMessage(open) {
   const parts = ['【目标循环】目标板仍有未完成内容：'];
   if (open.pendingRequirements > 0) parts.push(`- 待分解的原始需求：${open.pendingRequirements} 条`);
+  if (open.openRequirements > 0) parts.push(`- 未完成判定的原始需求：${open.openRequirements} 条`);
   if (open.openGoals > 0) parts.push(`- 未完成的目标：${open.openGoals} 个`);
-  parts.push('请先调用 `goal_board` 查看目标板：把待处理的原始需求分解为解耦目标加入目标板，再把所有未完成目标拆分成可并行的任务并用 `dispatch_tasks` 分派（用 goalIds 关联目标，需要先后顺序时用 dependsOn）；收到并行结果并完成合并后，再次查看目标板，更新目标状态并继续下一轮，直到目标板全部完成。');
+  parts.push('请按目标循环继续：先调用 `goal_board` 查看目标板；有新的原始需求就先分解为解耦目标并用 add_goals 写入；再把所有未完成目标一口气拆分成可并行任务并用 `dispatch_tasks` 分派（goalIds 关联目标、dependsOn 标明先后顺序）；并行结果返回后先合并所有子分支，再分析哪些任务完成/未完成；调用 `goal_board` 的 update_goals 批量同步所有目标的 progress、progressNote 和 status；如果某需求的所有目标都完成，判定该需求是否真正完成：未完成就用 add_goals 补充新目标继续循环，确认完成就调用 `send_report` 发放报告（带 requirementId）；重复以上流程，直到所有原始需求都 done/cancelled 且没有未完成目标。');
   return parts.join('\n');
 }
 

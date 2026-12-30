@@ -5,7 +5,7 @@
 // pending raw requirements or unfinished goals exist.
 const { getDb, now, newId, parseArray, clip } = require('./connection');
 
-const RAW_STATUSES = ['pending', 'planned', 'done', 'cancelled'];
+const RAW_STATUSES = ['pending', 'planned', 'doing', 'done', 'cancelled'];
 const GOAL_STATUSES = ['open', 'doing', 'done', 'blocked', 'cancelled'];
 const OPEN_GOAL_STATUSES = ['open', 'doing', 'blocked'];
 
@@ -18,6 +18,7 @@ function rawFromRow(row) {
     sourceBlockId: row.source_block_id || '',
     input: row.input || '',
     status: row.status || 'pending',
+    completionNote: row.completion_note || '',
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
     processedAt: row.processed_at ? Number(row.processed_at) : null,
@@ -36,6 +37,8 @@ function goalFromRow(row) {
     description: row.description || '',
     status: row.status || 'open',
     priority: Number(row.priority) || 0,
+    progress: Math.max(0, Math.min(100, Number(row.progress) || 0)),
+    progressNote: row.progress_note || '',
     dependsOn: parseArray(row.depends_on, []).map(String).filter(Boolean),
     sourceBlockId: row.source_block_id || '',
     createdAt: Number(row.created_at) || 0,
@@ -86,11 +89,15 @@ function updateRawRequirement(id, patch = {}) {
   if (!current) return null;
   const status = patch.status && RAW_STATUSES.includes(patch.status) ? patch.status : current.status;
   const ts = now();
-  const processedAt = status === 'planned' || status === 'done'
+  const processedAt = status !== 'pending'
     ? (patch.processedAt ?? current.processedAt ?? ts)
     : (patch.processedAt !== undefined ? patch.processedAt : current.processedAt);
-  getDb().prepare('UPDATE raw_requirements SET status = ?, source_block_id = ?, processed_at = ?, updated_at = ? WHERE id = ?').run(
+  const completionNote = patch.completionNote !== undefined
+    ? clip(String(patch.completionNote || '').trim(), 4000)
+    : current.completionNote;
+  getDb().prepare('UPDATE raw_requirements SET status = ?, completion_note = ?, source_block_id = ?, processed_at = ?, updated_at = ? WHERE id = ?').run(
     status,
+    completionNote,
     patch.sourceBlockId !== undefined ? String(patch.sourceBlockId || '') : current.sourceBlockId,
     processedAt,
     ts,
@@ -122,13 +129,15 @@ function createGoal(input = {}) {
     ? [...new Set(input.dependsOn.map(item => String(item || '').trim()).filter(Boolean))]
     : [];
   const status = GOAL_STATUSES.includes(String(input.status || '')) ? String(input.status) : 'open';
+  const progress = status === 'done' ? 100 : Math.max(0, Math.min(100, Number(input.progress) || 0));
+  const progressNote = clip(String(input.progressNote || '').trim(), 2000);
   const id = newId('goal');
   const ts = now();
   getDb().prepare(`INSERT INTO goals
-      (id, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, depends_on, source_block_id, created_at, updated_at, completed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      (id, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, progress, progress_note, depends_on, source_block_id, created_at, updated_at, completed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     id, projectId, conversationId, raw ? raw.id : '', String(input.parentGoalId || ''), title, description,
-    status, Number(input.priority) || 0, JSON.stringify(dependsOn), String(input.sourceBlockId || ''),
+    status, Number(input.priority) || 0, progress, progressNote, JSON.stringify(dependsOn), String(input.sourceBlockId || ''),
     ts, ts, status === 'done' ? ts : null
   );
   if (raw && raw.status === 'pending') markRawRequirementPlanned(raw.id, String(input.sourceBlockId || ''));
@@ -142,7 +151,11 @@ function getGoal(id) {
 function updateGoal(id, patch = {}) {
   const current = getGoal(id);
   if (!current) return null;
-  const status = patch.status && GOAL_STATUSES.includes(String(patch.status)) ? String(patch.status) : current.status;
+  let status = patch.status && GOAL_STATUSES.includes(String(patch.status)) ? String(patch.status) : current.status;
+  let progress = patch.progress !== undefined ? Math.max(0, Math.min(100, Number(patch.progress) || 0)) : current.progress;
+  if (status === 'done') progress = 100;
+  else if (patch.progress !== undefined && progress >= 100 && !patch.status) status = 'done';
+  const progressNote = patch.progressNote !== undefined ? clip(String(patch.progressNote || '').trim(), 2000) : current.progressNote;
   const title = patch.title !== undefined ? (clip(String(patch.title || '').replace(/\s+/g, ' ').trim(), 200) || current.title) : current.title;
   const description = patch.description !== undefined ? clip(String(patch.description || '').trim(), 4000) : current.description;
   const dependsOn = patch.dependsOn !== undefined
@@ -152,9 +165,9 @@ function updateGoal(id, patch = {}) {
   const ts = now();
   const completedAt = status === 'done' ? (current.completedAt || ts) : null;
   getDb().prepare(`UPDATE goals SET
-      title = ?, description = ?, status = ?, priority = ?, depends_on = ?, parent_goal_id = ?, raw_requirement_id = ?, completed_at = ?, updated_at = ?
+      title = ?, description = ?, status = ?, priority = ?, progress = ?, progress_note = ?, depends_on = ?, parent_goal_id = ?, raw_requirement_id = ?, completed_at = ?, updated_at = ?
     WHERE id = ?`).run(
-    title, description, status, priority, JSON.stringify(dependsOn),
+    title, description, status, priority, progress, progressNote, JSON.stringify(dependsOn),
     patch.parentGoalId !== undefined ? String(patch.parentGoalId || '') : current.parentGoalId,
     patch.rawRequirementId !== undefined ? String(patch.rawRequirementId || '') : current.rawRequirementId,
     completedAt, ts, current.id
@@ -222,40 +235,121 @@ function decorateGoal(goal, extra = {}) {
   return { ...goal, tasks: listGoalTasks(goal.id), ...extra };
 }
 
+/* ---------------- requirement reports ---------------- */
+
+function reportFromRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    projectId: row.project_id || '',
+    conversationId: row.conversation_id || '',
+    requirementId: row.requirement_id || '',
+    blockId: row.block_id || '',
+    title: row.title || '',
+    content: row.content || '',
+    createdAt: Number(row.created_at) || 0,
+  };
+}
+
+function createRequirementReport(input = {}) {
+  const projectId = String(input.projectId || '').trim();
+  const title = clip(String(input.title || '').replace(/\s+/g, ' ').trim(), 240);
+  const content = clip(String(input.content || '').trim(), 100000);
+  if (!projectId) throw Object.assign(new Error('projectId is required'), { status: 400 });
+  if (!title) throw Object.assign(new Error('report title is required'), { status: 400 });
+  if (!content) throw Object.assign(new Error('report content is required'), { status: 400 });
+  const id = newId('rep');
+  const ts = now();
+  getDb().prepare(`INSERT INTO requirement_reports
+      (id, project_id, conversation_id, requirement_id, block_id, title, content, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    id, projectId, String(input.conversationId || ''), String(input.requirementId || ''),
+    String(input.blockId || ''), title, content, ts
+  );
+  return getRequirementReport(id);
+}
+
+function getRequirementReport(id) {
+  return reportFromRow(getDb().prepare('SELECT * FROM requirement_reports WHERE id = ?').get(String(id || '')));
+}
+
+function listRequirementReports(options = {}) {
+  const db = getDb();
+  const projectId = String(options.projectId || '').trim();
+  const conversationId = String(options.conversationId || '').trim();
+  const requirementId = String(options.requirementId || '').trim();
+  const limit = Math.max(1, Math.min(500, Number(options.limit) || 100));
+  const where = [];
+  const params = [];
+  if (projectId) { where.push('project_id = ?'); params.push(projectId); }
+  if (conversationId) { where.push('conversation_id = ?'); params.push(conversationId); }
+  if (requirementId) { where.push('requirement_id = ?'); params.push(requirementId); }
+  const sql = `SELECT * FROM requirement_reports${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, rowid DESC LIMIT ?`;
+  return db.prepare(sql).all(...params, limit).map(reportFromRow);
+}
+
+function decorateRawRequirement(raw, goals, reports) {
+  if (!raw) return null;
+  const linkedGoals = goals.filter(goal => goal.rawRequirementId === raw.id);
+  const doneGoalCount = linkedGoals.filter(goal => goal.status === 'done').length;
+  const cancelledGoalCount = linkedGoals.filter(goal => goal.status === 'cancelled').length;
+  const progress = linkedGoals.length
+    ? Math.round(linkedGoals.reduce((sum, goal) => sum + (goal.status === 'done' ? 100 : Number(goal.progress) || 0), 0) / linkedGoals.length)
+    : 0;
+  return {
+    ...raw,
+    goalCount: linkedGoals.length,
+    doneGoalCount,
+    cancelledGoalCount,
+    progress,
+    goals: linkedGoals.map(goal => ({
+      id: goal.id, title: goal.title, status: goal.status, progress: goal.progress, progressNote: goal.progressNote,
+    })),
+    reports: reports.filter(report => report.requirementId === raw.id),
+  };
+}
+
 function boardForConversation(conversationId, projectId = '') {
   const cid = String(conversationId || '').trim();
   const pid = String(projectId || '').trim();
-  const rawRequirements = listRawRequirements({ projectId: pid || undefined, conversationId: cid, limit: 200 });
+  const rawBase = listRawRequirements({ projectId: pid || undefined, conversationId: cid, limit: 200 });
   const goals = listGoals({ projectId: pid || undefined, conversationId: cid, limit: 300 }).map(goal => decorateGoal(goal));
-  return { conversationId: cid, projectId: pid, rawRequirements, goals };
+  const reports = listRequirementReports({ projectId: pid || undefined, conversationId: cid, limit: 200 });
+  const rawRequirements = rawBase.map(raw => decorateRawRequirement(raw, goals, reports));
+  return { conversationId: cid, projectId: pid, rawRequirements, goals, reports };
 }
 
 function boardForProject(projectId) {
   const pid = String(projectId || '').trim();
-  const rawRequirements = listRawRequirements({ projectId: pid, limit: 300 });
+  const rawBase = listRawRequirements({ projectId: pid, limit: 300 });
   const goals = listGoals({ projectId: pid, limit: 500 }).map(goal => decorateGoal(goal));
-  const convIds = new Set([...rawRequirements, ...goals].map(item => item.conversationId).filter(Boolean));
+  const reports = listRequirementReports({ projectId: pid, limit: 300 });
+  const rawRequirements = rawBase.map(raw => decorateRawRequirement(raw, goals, reports));
+  const convIds = new Set([...rawRequirements, ...goals, ...reports].map(item => item.conversationId).filter(Boolean));
   const conversations = {};
   const db = getDb();
   for (const id of convIds) {
     const row = db.prepare('SELECT id, title, status FROM conversations WHERE id = ?').get(id);
     if (row) conversations[id] = { id: row.id, title: row.title || '', status: row.status || '' };
   }
-  return { projectId: pid, rawRequirements, goals, conversations };
+  return { projectId: pid, rawRequirements, goals, reports, conversations };
 }
 
 function conversationOpenWork(conversationId) {
   const cid = String(conversationId || '').trim();
-  if (!cid) return { pendingRequirements: 0, openGoals: 0, hasWork: false };
+  if (!cid) return { pendingRequirements: 0, openRequirements: 0, openGoals: 0, hasWork: false };
   const db = getDb();
   const pendingRequirements = Number(db.prepare("SELECT COUNT(*) AS n FROM raw_requirements WHERE conversation_id = ? AND status = 'pending'").get(cid).n) || 0;
+  // A decomposed requirement stays open until the Orchestrator assesses it and
+  // either sends a completion report (done) or adds more goals.
+  const openRequirements = Number(db.prepare("SELECT COUNT(*) AS n FROM raw_requirements WHERE conversation_id = ? AND status NOT IN ('done','cancelled')").get(cid).n) || 0;
   const openGoals = Number(db.prepare("SELECT COUNT(*) AS n FROM goals WHERE conversation_id = ? AND status IN ('open','doing','blocked')").get(cid).n) || 0;
-  return { pendingRequirements, openGoals, hasWork: pendingRequirements > 0 || openGoals > 0 };
+  return { pendingRequirements, openRequirements, openGoals, hasWork: openRequirements > 0 || openGoals > 0 };
 }
 
 function listConversationsWithOpenWork() {
   return getDb().prepare(`SELECT DISTINCT conversation_id FROM (
-      SELECT conversation_id FROM raw_requirements WHERE status = 'pending'
+      SELECT conversation_id FROM raw_requirements WHERE status NOT IN ('done','cancelled')
       UNION
       SELECT conversation_id FROM goals WHERE status IN ('open','doing','blocked')
     ) WHERE conversation_id != ''`).all().map(row => row.conversation_id);
@@ -277,6 +371,10 @@ module.exports = {
   linkGoalTask,
   listGoalTasks,
   decorateGoal,
+  reportFromRow,
+  createRequirementReport,
+  getRequirementReport,
+  listRequirementReports,
   boardForConversation,
   boardForProject,
   conversationOpenWork,

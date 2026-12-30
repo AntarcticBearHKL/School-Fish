@@ -2,14 +2,19 @@
 
 // goal_board: Orchestrator-facing access to the immediate goal layer.
 // Raw user requirements live on the board until decomposed into decoupled
-// goals; goals are linked to dispatched tasks and drive the persistent loop.
+// goals; goals carry implementation progress updated after every merged round
+// and stay open until the Orchestrator assesses requirement completion.
 const store = require('../store');
 const events = require('../engine/events');
+
+function cleanStatus(value) {
+  return String(value || '').trim().toLowerCase();
+}
 
 function goalBoardTool() {
   return {
     name: 'goal_board',
-    description: 'Read and update the current task\'s immediate goal board. The board has rawRequirements (the user\'s original requirements waiting to be decomposed) and goals (decoupled goals with status open/doing/done/blocked/cancelled, dependencies and linked tasks). Actions: "list" returns the board; "add_goals" decomposes raw requirements into decoupled goals (provide goals array or a single title/description; pass rawRequirementId to mark that raw requirement planned; optional dependsOn goal ids and priority); "update_goal" changes a goal\'s status/title/description/dependsOn/priority; "mark_requirement" updates a raw requirement status. Always inspect the board first, add goals for pending raw requirements, then dispatch tasks linked to unfinished goals; mark goals done after their work is merged and verified.',
+    description: 'Read and update the current task\'s immediate goal board. The board has rawRequirements (original user requirements with completion status/note and linked reports) and goals (decoupled goals with status open/doing/done/blocked/cancelled, progress 0-100, progressNote analysis, dependencies and linked tasks). Actions: "list" returns the board; "add_goals" decomposes requirements into decoupled goals (provide goals array or a single title/description; pass rawRequirementId; optional dependsOn goal ids, priority, progress, progressNote); "update_goal" updates one goal; "update_goals" batch-updates multiple goals (progress, progressNote, status, title, description, dependsOn, priority) in one call; "update_requirement" updates a raw requirement status (planned/doing/done/cancelled) and completionNote; "mark_requirement" is an alias for updating a raw requirement status. Workflow: list -> add_goals for pending raw requirements -> dispatch_tasks covering all unfinished goals -> merge results -> analyze task completion -> update_goals to sync every goal\'s progress and status -> when all goals of a requirement are done, judge the requirement itself: add more goals if incomplete, or send a completion report with send_report (which marks the requirement done).',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -25,15 +30,15 @@ function goalBoardTool() {
         try { events.publish({ type: 'goals', projectId, conversationId }); } catch (_) {}
       };
       const board = () => store.boardForConversation(conversationId, projectId);
-      const syncRequirement = rawRequirementId => {
-        const rawId = String(rawRequirementId || '').trim();
-        if (!rawId) return;
-        const raw = store.getRawRequirement(rawId);
-        if (!raw || raw.status === 'cancelled' || raw.status === 'done') return;
-        const goals = store.listGoals({ projectId, conversationId }).filter(goal => goal.rawRequirementId === rawId);
-        if (goals.length && goals.every(goal => goal.status === 'done' || goal.status === 'cancelled')) {
-          store.updateRawRequirement(rawId, { status: 'done' });
-        }
+      const findGoal = goalId => {
+        const goal = store.getGoal(String(goalId || '').trim());
+        if (!goal || goal.projectId !== projectId || (goal.conversationId && goal.conversationId !== conversationId)) return null;
+        return goal;
+      };
+      const findRequirement = requirementId => {
+        const raw = store.getRawRequirement(String(requirementId || '').trim());
+        if (!raw || raw.projectId !== projectId || (raw.conversationId && raw.conversationId !== conversationId)) return null;
+        return raw;
       };
 
       if (action === 'list') {
@@ -43,7 +48,7 @@ function goalBoardTool() {
       if (action === 'add_goals') {
         const input = Array.isArray(args?.goals) && args.goals.length
           ? args.goals
-          : [{ title: args?.title, description: args?.description, rawRequirementId: args?.rawRequirementId, dependsOn: args?.dependsOn, priority: args?.priority }];
+          : [{ title: args?.title, description: args?.description, rawRequirementId: args?.rawRequirementId, dependsOn: args?.dependsOn, priority: args?.priority, progress: args?.progress, progressNote: args?.progressNote }];
         const added = [];
         const pendingBefore = store.listRawRequirements({ projectId, conversationId, statuses: ['pending'], limit: 1 })[0] || null;
         for (const item of input) {
@@ -52,15 +57,13 @@ function goalBoardTool() {
           if (!title) continue;
           let rawRequirementId = String(item.rawRequirementId || '').trim();
           if (rawRequirementId) {
-            const raw = store.getRawRequirement(rawRequirementId);
-            if (!raw || raw.projectId !== projectId || (raw.conversationId && raw.conversationId !== conversationId)) {
-              rawRequirementId = '';
-            }
+            const raw = findRequirement(rawRequirementId);
+            if (!raw) rawRequirementId = '';
           }
           if (!rawRequirementId && pendingBefore) rawRequirementId = pendingBefore.id;
           const dependsOn = (Array.isArray(item.dependsOn) ? item.dependsOn : [])
             .map(value => String(value || '').trim())
-            .filter(value => value && store.getGoal(value));
+            .filter(value => value && findGoal(value));
           const goal = store.createGoal({
             projectId,
             conversationId,
@@ -69,6 +72,8 @@ function goalBoardTool() {
             description: item.description,
             dependsOn,
             priority: item.priority,
+            progress: item.progress,
+            progressNote: item.progressNote,
             sourceBlockId,
           });
           if (goal) added.push(goal);
@@ -78,36 +83,51 @@ function goalBoardTool() {
         return { ok: true, added, board: board() };
       }
 
-      if (action === 'update_goal') {
-        const goalId = String(args?.goalId || args?.id || '').trim();
-        if (!goalId) throw new Error('goalId is required');
-        const current = store.getGoal(goalId);
-        if (!current || current.projectId !== projectId || (current.conversationId && current.conversationId !== conversationId)) {
-          throw new Error('goal not found in this task');
+      if (action === 'update_goal' || action === 'update_goals') {
+        const list = action === 'update_goals' && Array.isArray(args?.updates)
+          ? args.updates
+          : [{ ...(args || {}), goalId: args?.goalId || args?.id }];
+        const updated = [];
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          const current = findGoal(item.goalId || item.id);
+          if (!current) continue;
+          const patch = {};
+          for (const key of ['status', 'title', 'description', 'priority', 'progress', 'progressNote']) {
+            if (Object.prototype.hasOwnProperty.call(item, key)) patch[key] = item[key];
+          }
+          if (patch.status) patch.status = cleanStatus(patch.status);
+          if (patch.status && !store.GOAL_STATUSES.includes(patch.status)) throw new Error(`invalid goal status: ${patch.status}`);
+          if (Array.isArray(item.dependsOn)) patch.dependsOn = item.dependsOn.map(String).filter(id => id && findGoal(id));
+          const goal = store.updateGoal(current.id, patch);
+          if (goal) updated.push(goal);
         }
-        const patch = {};
-        for (const key of ['status', 'title', 'description', 'priority']) {
-          if (args && Object.prototype.hasOwnProperty.call(args, key)) patch[key] = args[key];
-        }
-        if (Array.isArray(args?.dependsOn)) patch.dependsOn = args.dependsOn.map(String).filter(id => id && store.getGoal(id));
-        if (patch.status) patch.status = String(patch.status).trim().toLowerCase();
-        if (patch.status && !store.GOAL_STATUSES.includes(String(patch.status))) throw new Error('invalid goal status');
-        const updated = store.updateGoal(goalId, patch);
-        syncRequirement(current.rawRequirementId);
+        if (!updated.length) throw new Error(`${action} requires at least one valid goal update`);
         publish();
-        return { ok: true, goal: updated, board: board() };
+        return { ok: true, updated, board: board() };
       }
 
-      if (action === 'mark_requirement') {
+      if (action === 'update_requirement' || action === 'mark_requirement') {
         const requirementId = String(args?.requirementId || args?.rawRequirementId || '').trim();
         if (!requirementId) throw new Error('requirementId is required');
-        const current = store.getRawRequirement(requirementId);
-        if (!current || current.projectId !== projectId || (current.conversationId && current.conversationId !== conversationId)) {
-          throw new Error('raw requirement not found in this task');
+        const current = findRequirement(requirementId);
+        if (!current) throw new Error('raw requirement not found in this task');
+        const patch = { sourceBlockId };
+        if (Object.prototype.hasOwnProperty.call(args || {}, 'status')) {
+          const status = cleanStatus(args.status);
+          if (!store.RAW_STATUSES.includes(status)) throw new Error(`invalid raw requirement status: ${status}`);
+          patch.status = status;
         }
-        const status = String(args?.status || '').trim().toLowerCase();
-        if (!store.RAW_STATUSES.includes(status)) throw new Error('invalid raw requirement status');
-        const updated = store.updateRawRequirement(requirementId, { status, sourceBlockId });
+        if (Object.prototype.hasOwnProperty.call(args || {}, 'completionNote')) {
+          patch.completionNote = args.completionNote;
+        }
+        if (Object.prototype.hasOwnProperty.call(args || {}, 'note') && patch.completionNote === undefined) {
+          patch.completionNote = args.note;
+        }
+        if (!Object.keys(patch).some(key => key !== 'sourceBlockId')) {
+          throw new Error('update_requirement requires status or completionNote');
+        }
+        const updated = store.updateRawRequirement(requirementId, patch);
         publish();
         return { ok: true, rawRequirement: updated, board: board() };
       }

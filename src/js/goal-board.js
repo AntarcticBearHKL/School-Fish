@@ -37,7 +37,7 @@
   }
 
   function rawStatusLabel(status) {
-    return ({ pending: '待分解', planned: '已分解', done: '完成', cancelled: '取消' })[status] || status || '待分解';
+    return ({ pending: '待分解', planned: '已分解', doing: '进行中', done: '完成', cancelled: '取消' })[status] || status || '待分解';
   }
   function goalStatusLabel(status) {
     return ({ open: '待处理', doing: '进行中', done: '完成', blocked: '阻塞', cancelled: '取消' })[status] || status || '待处理';
@@ -50,15 +50,36 @@
     return data.conversations?.[conversationId]?.title || '';
   }
 
+  function reportHtml(report) {
+    return `<details class="goal-report">
+      <summary><span class="goal-report-tag">报告</span><span class="goal-report-title">${esc(report.title || '完成报告')}</span><span class="goal-report-time">${esc(fmtTime(report.createdAt))}</span></summary>
+      <div class="goal-report-body">${YAH.dom.rich ? YAH.dom.rich(report.content || '') : esc(report.content || '')}</div>
+    </details>`;
+  }
+
+  function progressHtml(progress) {
+    const value = Math.max(0, Math.min(100, Number(progress) || 0));
+    return `<span class="goal-progress"><span class="goal-progress-bar"><i style="width:${value}%"></i></span><b>${value}%</b></span>`;
+  }
+
   function renderHtml() {
     const raws = Array.isArray(data.rawRequirements) ? data.rawRequirements : [];
     const goals = Array.isArray(data.goals) ? data.goals : [];
+    const allReports = Array.isArray(data.reports) ? data.reports : [];
     const rawHtml = raws.length
-      ? raws.map(item => `<div class="goal-raw${item.status === 'done' ? ' done' : ''}">
-          <div class="goal-raw-head"><span class="goal-chip raw-${esc(item.status || 'pending')}">${esc(rawStatusLabel(item.status))}</span><span class="goal-raw-time">${esc(fmtTime(item.createdAt))}</span></div>
-          <div class="goal-raw-text">${esc(item.input || '')}</div>
-          ${convTitle(item.conversationId) ? `<div class="goal-raw-conv">${esc(convTitle(item.conversationId))}</div>` : ''}
-        </div>`).join('')
+      ? raws.map(item => {
+          const reports = Array.isArray(item.reports) ? item.reports : [];
+          const goalInfo = item.goalCount ? `<span class="goal-raw-goals">目标 ${Number(item.doneGoalCount) || 0}/${Number(item.goalCount) || 0} 完成</span>` : '';
+          const progress = item.goalCount ? progressHtml(item.progress) : '';
+          const completion = item.completionNote ? `<div class="goal-raw-note">${esc(item.completionNote)}</div>` : '';
+          return `<div class="goal-raw${item.status === 'done' ? ' done' : ''}">
+            <div class="goal-raw-head"><span class="goal-chip raw-${esc(item.status || 'pending')}">${esc(rawStatusLabel(item.status))}</span>${goalInfo}${progress}<span class="goal-raw-time">${esc(fmtTime(item.createdAt))}</span></div>
+            <div class="goal-raw-text">${esc(item.input || '')}</div>
+            ${completion}
+            ${convTitle(item.conversationId) ? `<div class="goal-raw-conv">${esc(convTitle(item.conversationId))}</div>` : ''}
+            ${reports.length ? `<div class="goal-raw-reports">${reports.map(reportHtml).join('')}</div>` : ''}
+          </div>`;
+        }).join('')
       : '<div class="goal-empty">暂无原始需求</div>';
     const goalsHtml = goals.length
       ? goals.map(goal => {
@@ -70,13 +91,18 @@
             ? `<div class="goal-deps">依赖：${goal.dependsOn.map(id => `<code>${esc(id)}</code>`).join(' ')}</div>`
             : '';
           return `<div class="goal-card status-${esc(goal.status || 'open')}">
-            <div class="goal-card-head"><span class="goal-chip ${esc(goal.status || 'open')}">${esc(goalStatusLabel(goal.status))}</span><b class="goal-card-title">${esc(goal.title || '')}</b></div>
+            <div class="goal-card-head"><span class="goal-chip ${esc(goal.status || 'open')}">${esc(goalStatusLabel(goal.status))}</span><b class="goal-card-title">${esc(goal.title || '')}</b>${progressHtml(goal.progress)}</div>
             ${goal.description ? `<div class="goal-desc">${esc(goal.description)}</div>` : ''}
+            ${goal.progressNote ? `<div class="goal-note">${esc(goal.progressNote)}</div>` : ''}
             ${deps}${taskHtml}
             <div class="goal-card-foot"><span class="goal-id">${esc(goal.id)}</span>${convTitle(goal.conversationId) ? `<span>${esc(convTitle(goal.conversationId))}</span>` : ''}<span>${esc(fmtTime(goal.updatedAt || goal.createdAt))}</span></div>
           </div>`;
         }).join('')
       : '<div class="goal-empty">暂无目标</div>';
+    const looseReports = allReports.filter(report => !report.requirementId);
+    const reportsHtml = looseReports.length
+      ? `<section class="goal-section"><div class="goal-section-head"><span>报告</span><em>${looseReports.length}</em></div><div class="goal-raw-list">${looseReports.map(reportHtml).join('')}</div></section>`
+      : '';
     bodyEl.innerHTML = `
       <section class="goal-section">
         <div class="goal-section-head"><span>原始需求</span><em>${raws.length}</em></div>
@@ -85,7 +111,7 @@
       <section class="goal-section">
         <div class="goal-section-head"><span>目标</span><em>${goals.length}</em></div>
         <div class="goal-list">${goalsHtml}</div>
-      </section>`;
+      </section>${reportsHtml}`;
   }
 
   function paintMode() {
@@ -105,7 +131,7 @@
     if (!pid) {
       projectId = '';
       loaded = false;
-      data = { rawRequirements: [], goals: [], conversations: {} };
+      data = { rawRequirements: [], goals: [], reports: [], conversations: {} };
       if (bodyEl) bodyEl.innerHTML = '<div class="goal-empty">—</div>';
       return;
     }
@@ -113,7 +139,7 @@
     if (pid !== projectId) {
       projectId = pid;
       loaded = false;
-      data = { rawRequirements: [], goals: [], conversations: {} };
+      data = { rawRequirements: [], goals: [], reports: [], conversations: {} };
     }
     loading = true;
     try {
@@ -122,6 +148,7 @@
       data = {
         rawRequirements: Array.isArray(res?.rawRequirements) ? res.rawRequirements : [],
         goals: Array.isArray(res?.goals) ? res.goals : [],
+        reports: Array.isArray(res?.reports) ? res.reports : [],
         conversations: res?.conversations || {},
       };
       loaded = true;

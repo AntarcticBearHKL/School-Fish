@@ -73,6 +73,7 @@
     ['work_search', 'memory'],
     ['work_get', 'memory'],
     ['goal_board', 'memory'],
+    ['send_report', 'memory'],
     ['dispatch_tasks', 'subagent'],
     ['question', 'view'],
     ['tool_register', 'custom'],

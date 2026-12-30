@@ -733,6 +733,12 @@
         YAH.goalBoard?.onEvent?.(event);
         return;
       }
+      if (event.type === 'report') {
+        const report = event.report || {};
+        toast(`收到完成报告：${report.title || '需求完成报告'}`, 'success');
+        YAH.goalBoard?.onEvent?.(event);
+        return;
+      }
       if (event.type === 'projects') {
         const hadConversation = !!S.conversation;
         YAH.state.replaceProjectList(event.projects || []);

@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 45;
+const SCHEMA_VERSION = 46;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -256,6 +256,7 @@ CREATE TABLE IF NOT EXISTS raw_requirements (
   source_block_id TEXT NOT NULL DEFAULT '',
   input TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
+  completion_note TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   processed_at INTEGER
@@ -273,6 +274,8 @@ CREATE TABLE IF NOT EXISTS goals (
   description TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'open',
   priority INTEGER NOT NULL DEFAULT 0,
+  progress INTEGER NOT NULL DEFAULT 0,
+  progress_note TEXT NOT NULL DEFAULT '',
   depends_on TEXT NOT NULL DEFAULT '[]',
   source_block_id TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
@@ -296,6 +299,19 @@ CREATE TABLE IF NOT EXISTS goal_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_goal_tasks_goal ON goal_tasks(goal_id);
 CREATE INDEX IF NOT EXISTS idx_goal_tasks_block ON goal_tasks(block_id);
+
+CREATE TABLE IF NOT EXISTS requirement_reports (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL DEFAULT '',
+  conversation_id TEXT NOT NULL DEFAULT '',
+  requirement_id TEXT NOT NULL DEFAULT '',
+  block_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_requirement_reports_project ON requirement_reports(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_requirement_reports_requirement ON requirement_reports(requirement_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS board_items (
   id TEXT PRIMARY KEY,
@@ -1579,6 +1595,40 @@ function ensureSchema() {
           const ts = now();
           db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
             row.id, version, latest?.name || 'Agent', latest?.description || '', serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'memory tiers + goal loop workflow'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
+      }
+      if (version > 0 && version < 46) {
+        // v46: explicit goal progress + requirement completion assessment +
+        // user reports, and the refined Orchestrator goal-loop workflow.
+        const colsOf = table => db.prepare(`PRAGMA table_info(${table})`).all().map(col => col.name);
+        const addCol = (table, col, ddl) => { if (!colsOf(table).includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`); };
+        addCol('goals', 'progress', 'progress INTEGER NOT NULL DEFAULT 0');
+        addCol('goals', 'progress_note', "progress_note TEXT NOT NULL DEFAULT ''");
+        addCol('raw_requirements', 'completion_note', "completion_note TEXT NOT NULL DEFAULT ''");
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.orch' OR id LIKE 'agent.%.orch'`).all();
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          if (current.some(line => String(line).includes('send_report') && String(line).includes('update_goals'))) continue;
+          // Replace the previous "## 目标循环" section (if any) with the refined workflow.
+          const nextItems = [];
+          let skipping = false;
+          for (const line of current) {
+            const text = String(line);
+            if (text.trim() === '## 目标循环') { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text.trim())) skipping = false;
+            if (!skipping) nextItems.push(line);
+          }
+          nextItems.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Orchestrator', latest?.description || '', serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'goal loop workflow v2: progress + requirement report'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
         }

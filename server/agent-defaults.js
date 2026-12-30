@@ -13,6 +13,7 @@ const GLOBAL_TOOLS = [
   'knowledge_get', 'knowledge_update', 'knowledge_delete',
   'work_search', 'work_get',
   'goal_board',
+  'send_report',
   'dispatch_tasks',
   'tool_register', 'tool_list', 'tool_delete',
 ];
@@ -82,11 +83,13 @@ const KNOWLEDGE_MEMORY_PROMPT_LINES = [
 
 const GOAL_LOOP_PROMPT_LINES = [
   '## 目标循环',
-  '- 每一轮开始时先调用 `goal_board` 查看目标板：读取原始需求（rawRequirements）和现有目标（goals）。',
-  '- 先把所有待处理的原始需求分解成相互解耦的目标，用 `goal_board` 的 add_goals 写入目标板；目标之间如有先后依赖用 dependsOn 标明。',
-  '- 再把目标板中所有未完成的目标转换成可并行的任务，调用 `dispatch_tasks` 分派；每个任务用 goalIds 关联目标，有先后顺序的任务用 dependsOn 标明，系统会让后置任务等待前置任务完成并基于其分支继续。',
-  '- 收到并行结果后，先合并所有子分支、解决冲突并验证；然后再次调用 `goal_board` 查看目标板：把已完成的目标标记为 done，检查是否有新的原始需求或未完成目标，继续分解并分派下一轮任务。',
-  '- 只要目标板里还有未完成的目标或待处理的原始需求，就不要结束，继续下一轮；只有目标板全部完成且没有待处理原始需求时，才输出最终报告。',
+  '- 每一轮开始时先调用 `goal_board` 查看目标板：读取原始需求（rawRequirements）和现有目标（goals，含 progress 进度与 progressNote 分析结论）。',
+  '- 如果目标板上有待处理的原始需求，先把每条原始需求分解成一组相互解耦的目标，用 `goal_board` 的 add_goals 一次性写入目标板（带上 rawRequirementId；目标之间有先后依赖用 dependsOn 标明）。',
+  '- 然后查看目标板上的全部未完成目标，一口气把所有目标拆分成可并行的任务，用一次 `dispatch_tasks` 分派出去；每个任务用 goalIds 关联它推进的目标，有先后顺序的任务用 dependsOn 标明（任务序号或标题）。',
+  '- 并行任务执行完后，你首先合并所有子分支、解决冲突并完成验证；然后逐个分析哪些任务完成、哪些未完成或失败、各自产出了什么。',
+  '- 接着调用 `goal_board` 的 update_goals 批量更新所有目标的实现进度：progress（0-100）、progressNote（基于任务结果的分析结论）、status（open/doing/done/blocked）；未完成的目标要继续拆分任务或补充新目标。',
+  '- 如果某条原始需求的所有目标都已完成，再分析这条原始需求本身是否真正完成：没有完成就用 add_goals 为它补充新的目标并回到目标分解流程；确认完成就调用 `send_report` 向用户发放完成报告（带上 requirementId，会自动把该原始需求标记 done）。',
+  '- 之后重新进入循环：看目标板 → 获取需求 → 分解需求为目标 → 一口气分解目标为并行任务并分派 → 并行执行 → 合并变更 → 分析任务完成情况 → 同步所有目标进度到目标板 → 判定目标是否完成 → 判定需求是否完成 → 完成则 send_report 报告，未完成则补充新目标继续。只要还有未完成的原始需求或目标，就不要结束；只有所有原始需求都 done/cancelled 且没有未完成目标时，才输出最终结果。',
 ];
 
 const WORKER_AGENT_PROMPT_APPEND = [

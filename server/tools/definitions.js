@@ -386,9 +386,9 @@ const KNOWLEDGE_TOOLS = [
   ),
   fn(
     'goal_board',
-    'Read and update the current task\'s immediate goal board. The board has rawRequirements (the user\'s original requirements waiting to be decomposed) and goals (decoupled goals with status open/doing/done/blocked/cancelled, dependencies and linked tasks). Actions: "list" returns the board; "add_goals" decomposes raw requirements into decoupled goals (provide goals array or a single title/description; pass rawRequirementId to mark that raw requirement planned; optional dependsOn goal ids and priority); "update_goal" changes a goal\'s status/title/description/dependsOn/priority; "mark_requirement" updates a raw requirement status. Always inspect the board first, add goals for pending raw requirements, then dispatch tasks linked to unfinished goals; mark goals done after their work is merged and verified.',
+    'Read and update the current task\'s immediate goal board. The board has rawRequirements (original user requirements with completion status/note and linked reports) and goals (decoupled goals with status open/doing/done/blocked/cancelled, progress 0-100, progressNote analysis, dependencies and linked tasks). Actions: "list" returns the board; "add_goals" decomposes requirements into decoupled goals (provide goals array or a single title/description; pass rawRequirementId; optional dependsOn goal ids, priority, progress, progressNote); "update_goal" updates one goal; "update_goals" batch-updates multiple goals (progress, progressNote, status, title, description, dependsOn, priority) in one call; "update_requirement" updates a raw requirement status (planned/doing/done/cancelled) and completionNote; "mark_requirement" is an alias for updating a raw requirement status. Workflow: list -> add_goals for pending raw requirements -> dispatch_tasks covering all unfinished goals -> merge results -> analyze task completion -> update_goals to sync every goal\'s progress and status -> when all goals of a requirement are done, judge the requirement itself: add more goals if incomplete, or send a completion report with send_report (which marks the requirement done).',
     {
-      action: { type: 'string', enum: ['list', 'add_goals', 'update_goal', 'mark_requirement'], description: 'Board action (default list)' },
+      action: { type: 'string', enum: ['list', 'add_goals', 'update_goal', 'update_goals', 'update_requirement', 'mark_requirement'], description: 'Board action (default list)' },
       goals: arr('For add_goals: list of goals to add', {
         type: 'object',
         properties: {
@@ -397,18 +397,48 @@ const KNOWLEDGE_TOOLS = [
           rawRequirementId: str('Optional raw requirement id this goal decomposes'),
           dependsOn: arr('Optional goal ids this goal depends on', { type: 'string' }),
           priority: num('Optional priority (higher first)'),
+          progress: num('Optional initial progress 0-100'),
+          progressNote: str('Optional initial progress analysis note'),
         },
         required: ['title'],
+      }),
+      updates: arr('For update_goals: list of goal updates', {
+        type: 'object',
+        properties: {
+          goalId: str('Goal id to update'),
+          status: { type: 'string', enum: ['open', 'doing', 'done', 'blocked', 'cancelled'] },
+          progress: num('Implementation progress 0-100'),
+          progressNote: str('Analysis conclusion for this goal based on merged task results'),
+          title: str('Optional new title'),
+          description: str('Optional new description'),
+          dependsOn: arr('Optional goal ids this goal depends on', { type: 'string' }),
+          priority: num('Optional priority (higher first)'),
+        },
+        required: ['goalId'],
       }),
       title: str('Single goal title for add_goals, or new title for update_goal'),
       description: str('Goal description'),
       rawRequirementId: str('Raw requirement id for add_goals'),
       goalId: str('Goal id for update_goal'),
-      requirementId: str('Raw requirement id for mark_requirement'),
-      status: { type: 'string', description: 'Goal status (open/doing/done/blocked/cancelled) or raw requirement status (pending/planned/done/cancelled)' },
+      requirementId: str('Raw requirement id for update_requirement / mark_requirement'),
+      completionNote: str('Requirement completion assessment note for update_requirement'),
+      status: { type: 'string', description: 'Goal status (open/doing/done/blocked/cancelled) or raw requirement status (pending/planned/doing/done/cancelled)' },
+      progress: num('Goal implementation progress 0-100 for update_goal'),
+      progressNote: str('Goal progress analysis note for update_goal'),
       dependsOn: arr('Goal ids this goal depends on', { type: 'string' }),
       priority: num('Optional priority (higher first)'),
     }
+  ),
+  fn(
+    'send_report',
+    'Send a completion report to the user. Use this when a requirement is judged complete (after all its goals are done and verified). The report is saved and shown to the user immediately. Pass requirementId to link the report to a raw requirement and mark that requirement done (this is what ends its goal loop). If the requirement is not actually complete yet, do NOT call send_report; add more goals with goal_board instead.',
+    {
+      title: str('Short report title shown to the user'),
+      content: str('Complete Markdown completion report: what was done, evidence, verification results, remaining issues'),
+      requirementId: str('Raw requirement id this report completes (marks the requirement done)'),
+      completionNote: str('Optional short completion assessment note for the requirement'),
+    },
+    ['title', 'content']
   ),
 ];
 
