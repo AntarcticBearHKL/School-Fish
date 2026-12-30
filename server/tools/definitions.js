@@ -369,25 +369,53 @@ const KNOWLEDGE_TOOLS = [
   ),
   fn(
     'dispatch_tasks',
-    'Split the current orchestration task into parallel Worker subtasks and dispatch them in one batch. After this call the current node finishes immediately; the system creates a parallel task node with at least one subtask. When every subtask is done, a result-synthesis node (an orchestrator at the top level) is created automatically to receive the packed results. Each subtask gets its own worktree/branch and Merge blocks and inherits the context of the current node\'s chain. Subtasks should have independent responsibilities and avoid editing the same files at the same time.',
+    'Split the current orchestration task into parallel Worker subtasks and dispatch them in one batch. After this call the current node finishes immediately; the system creates a parallel task node with at least one subtask. When every subtask is done, a result-synthesis node (an orchestrator at the top level) is created automatically to receive the packed results. Each subtask gets its own worktree/branch forked from the current branch and inherits the context of the current node\'s chain. Use goalIds to link tasks to goal-board goals, and dependsOn (1-based task indexes or titles within this batch) to enforce ordering: dependent tasks wait for their prerequisites, start from the prerequisite branch, and only run after it is done. Subtasks should have independent responsibilities and avoid editing the same files at the same time.',
     {
       tasks: arr('List of subtasks to dispatch (at least 1, no upper limit). Each entry is a self-contained task description; subtasks also inherit the context of the parent node\'s chain.', {
         type: 'object',
         properties: {
           title: str('Short subtask title (optional, used as the child card title)'),
           input: str('Complete subtask instructions (goal, scope, files involved, acceptance criteria, and caveats)'),
+          goalIds: arr('Optional goal ids from goal_board that this task advances', { type: 'string' }),
+          dependsOn: arr('Optional prerequisite tasks in this batch: 1-based task indexes or exact task titles; the task starts only after all prerequisites are done', { type: ['integer', 'string'] }),
         },
         required: ['input'],
       }),
     },
     ['tasks']
   ),
+  fn(
+    'goal_board',
+    'Read and update the current task\'s immediate goal board. The board has rawRequirements (the user\'s original requirements waiting to be decomposed) and goals (decoupled goals with status open/doing/done/blocked/cancelled, dependencies and linked tasks). Actions: "list" returns the board; "add_goals" decomposes raw requirements into decoupled goals (provide goals array or a single title/description; pass rawRequirementId to mark that raw requirement planned; optional dependsOn goal ids and priority); "update_goal" changes a goal\'s status/title/description/dependsOn/priority; "mark_requirement" updates a raw requirement status. Always inspect the board first, add goals for pending raw requirements, then dispatch tasks linked to unfinished goals; mark goals done after their work is merged and verified.',
+    {
+      action: { type: 'string', enum: ['list', 'add_goals', 'update_goal', 'mark_requirement'], description: 'Board action (default list)' },
+      goals: arr('For add_goals: list of goals to add', {
+        type: 'object',
+        properties: {
+          title: str('Short decoupled goal title'),
+          description: str('What must be achieved, scope and acceptance criteria'),
+          rawRequirementId: str('Optional raw requirement id this goal decomposes'),
+          dependsOn: arr('Optional goal ids this goal depends on', { type: 'string' }),
+          priority: num('Optional priority (higher first)'),
+        },
+        required: ['title'],
+      }),
+      title: str('Single goal title for add_goals, or new title for update_goal'),
+      description: str('Goal description'),
+      rawRequirementId: str('Raw requirement id for add_goals'),
+      goalId: str('Goal id for update_goal'),
+      requirementId: str('Raw requirement id for mark_requirement'),
+      status: { type: 'string', description: 'Goal status (open/doing/done/blocked/cancelled) or raw requirement status (pending/planned/done/cancelled)' },
+      dependsOn: arr('Goal ids this goal depends on', { type: 'string' }),
+      priority: num('Optional priority (higher first)'),
+    }
+  ),
 ];
 
 const WORK_MEMORY_TOOLS = [
   fn(
     'work_search',
-    'Search previous work in this project\'s historical Blocks (work memory). Returns candidate Blocks with blockId, title, summary, facts, keywords, reviewed/reviewCount, summary token count, status, branch, score, and archived flag. Then use work_get to choose: mode="summary" for the summary, mode="facts" for all factual items, mode="keywords" for search keywords, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
+    'Search the project knowledge base (every historical Block\'s reviewed summary, facts, keywords, result and asks). Returns candidate Blocks with blockId, title, summary, facts, keywords, reviewed/reviewCount, knowledgeTime, summary token count, status, branch, score, and archived flag. Knowledge is temporal: when facts conflict, trust the newer knowledgeTime (later Block) over older Blocks. Then use work_get to choose: mode="summary" for the summary, mode="facts" for all factual items, mode="keywords" for search keywords, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
     {
       query: str('Search query or keywords describing the historical work you are looking for'),
       limit: num('Number of candidates to return (1-20, default 5)'),

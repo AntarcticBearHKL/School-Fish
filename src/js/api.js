@@ -54,6 +54,8 @@
     getAgentMemory: (agentId) => request('GET', `/api/agents/${encodeURIComponent(agentId)}/memory`),
     getAgentMemoryFile: (agentId, filePath) => request('GET', `/api/agents/${encodeURIComponent(agentId)}/memory/file?path=${encodeURIComponent(filePath)}`),
     getWorkIndex: (projectId, includeArchived = true) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/work-index${includeArchived ? '' : '?includeArchived=false'}`),
+    getGoals: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/goals`),
+    updateGoal: (goalId, payload = {}) => request('PATCH', `/api/goals/${encodeURIComponent(goalId)}`, payload),
     searchWork: (projectId, payload = {}) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/work-search`, payload),
     getWork: (blockId, mode = 'summary', cursor = 0) => request('GET', `/api/blocks/${encodeURIComponent(blockId)}/work?mode=${encodeURIComponent(mode)}&cursor=${Number(cursor) || 0}`),
     getWorkAskDefault: () => request('GET', '/api/work/ask-default'),

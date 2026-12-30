@@ -12,6 +12,7 @@ const GLOBAL_TOOLS = [
   'background_start', 'background_list', 'background_stop', 'background_adopt',
   'knowledge_get', 'knowledge_update', 'knowledge_delete',
   'work_search', 'work_get',
+  'goal_board',
   'dispatch_tasks',
   'tool_register', 'tool_list', 'tool_delete',
 ];
@@ -30,12 +31,14 @@ function isSummarySkillId(id) {
 }
 
 const SUMMARY_CONTENT = [
-  'You are the YAH Block work reviewer. Based on the Block task input, complete work process, and final result, produce a structured review for later nodes to search and continue the work.',
-  'Return ONLY a valid JSON object with exactly these keys: "summary", "facts", "keywords". Do not output markdown, code fences, headings, or any text outside the JSON.',
+  'You are the YAH Block reviewer and RSI memory extractor. Based on the Block task input, complete work process, final result, and the earlier project knowledge provided, produce a structured review for later nodes to search, continue work, and improve the Agent.',
+  'Return ONLY a valid JSON object with exactly these keys: "summary", "facts", "keywords", "relations", "agentMemory". Do not output markdown, code fences, headings, or any text outside the JSON.',
   '"summary": one high-information-density paragraph in English describing what the Block actually did: the goal; completed changes (commits, branch and merge state, verification results); key decisions and why; unresolved issues, risks, and next steps. No lists, polite filler, or repeated background; do not guess anything unsupported by the conversation.',
   '"facts": an array of self-contained factual statements in English covering ALL factual content in the Block. Keep exact file paths, symbol names, commands and flags, versions, commits, branches, identifiers, URLs, numbers, configuration values, decisions, verification results, error text, constraints, and unresolved items; one concrete fact per item. Do not drop details and do not invent anything unsupported by the conversation.',
   '"keywords": an array of 5-15 concise lowercase search keywords (technical terms, file or module names, feature names, key concepts) that best identify this Block.',
-  'Do not restate system/Agent prompts, environment notes, or tool definitions. Every summary, fact, and keyword must be supported by the provided Block content.',
+  '"relations": an array describing how this Block\'s knowledge relates to the earlier project knowledge listed in the input. Each item is {"olderBlockId":"<id from earlier knowledge>","relation":"supersedes|conflicts|extends|depends|duplicates","topic":"short topic","reason":"one English sentence"}. Use "supersedes" or "conflicts" when this newer Block changes or contradicts an older fact; newer knowledge always wins. Only include real relations and return [] when none.',
+  '"agentMemory": an array of durable reusable lessons for the Agent that did this Block, not block-specific status. Each item is {"kind":"problem_solving|user_habit|tool_usage","title":"short English title","content":"one or two English sentences"}. problem_solving = how to solve this class of problem; user_habit = observed user preferences and workflow habits; tool_usage = how to use newly created or custom tools and functions effectively. Return 0-6 items, or [] when nothing durable.',
+  'Do not restate system/Agent prompts, environment notes, or tool definitions. Every summary, fact, keyword, relation and memory must be supported by the provided Block content or earlier knowledge.',
 ];
 
 function summarySkillFor(agentId = 'worker') {
@@ -43,7 +46,7 @@ function summarySkillFor(agentId = 'worker') {
     id: summarySkillIdFor(agentId),
     agentId,
     name: 'Work Summary',
-    description: 'Asynchronously reviews each finished Block and stores an English work summary, factual items and keywords for chain context and Block search',
+    description: 'Asynchronously reviews each finished Block and stores an English work summary, factual items, keywords, temporal knowledge relations and RSI Agent memories',
     content: SUMMARY_CONTENT,
   };
 }
@@ -70,10 +73,27 @@ const FILE_TOOL_PROMPT = [
   '- 只有新建文件或明确整文件重写时才使用 `write`。',
 ];
 
+const KNOWLEDGE_MEMORY_PROMPT_LINES = [
+  '## 记忆与知识',
+  '- 项目知识：项目里每个历史 Block 的总结、事实、关键字和原始内容共同构成项目知识库；用 `work_search` 与 `work_get` 查询（summary / facts / keywords / result / ask / process）。',
+  '- 知识会随时间更新：事实冲突时优先相信更新的知识（knowledgeTime 更晚或关系为 supersedes 的 Block），不要把旧事实当成当前事实。',
+  '- Agent 记忆会显示在你的提示词中（problem_solving / user_habit / tool_usage）；复用已验证的解决方法、用户习惯和新工具用法，不要重复踩坑。',
+];
+
+const GOAL_LOOP_PROMPT_LINES = [
+  '## 目标循环',
+  '- 每一轮开始时先调用 `goal_board` 查看目标板：读取原始需求（rawRequirements）和现有目标（goals）。',
+  '- 先把所有待处理的原始需求分解成相互解耦的目标，用 `goal_board` 的 add_goals 写入目标板；目标之间如有先后依赖用 dependsOn 标明。',
+  '- 再把目标板中所有未完成的目标转换成可并行的任务，调用 `dispatch_tasks` 分派；每个任务用 goalIds 关联目标，有先后顺序的任务用 dependsOn 标明，系统会让后置任务等待前置任务完成并基于其分支继续。',
+  '- 收到并行结果后，先合并所有子分支、解决冲突并验证；然后再次调用 `goal_board` 查看目标板：把已完成的目标标记为 done，检查是否有新的原始需求或未完成目标，继续分解并分派下一轮任务。',
+  '- 只要目标板里还有未完成的目标或待处理的原始需求，就不要结束，继续下一轮；只有目标板全部完成且没有待处理原始需求时，才输出最终报告。',
+];
+
 const WORKER_AGENT_PROMPT_APPEND = [
   '## 执行约定',
   '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
   '- 并行子任务只在分配的分支上完成并提交自己的工作，不要自行合并其他分支；合并由后续 Orchestrator 负责。',
+  ...KNOWLEDGE_MEMORY_PROMPT_LINES,
   ...PARALLEL_TOOL_PROMPT,
   ...FILE_TOOL_PROMPT,
   '## 输出格式',
@@ -89,6 +109,8 @@ const ORCH_AGENT_PROMPT_APPEND = [
   '- 收到并行结果后，先整合上下文与各子节点结论，再在当前工作区用 `shell` 逐一执行 `git merge <子分支>` 合并所有子分支；不要跳过未合并的子分支，也不要把合并交给其他节点。',
   '- 合并冲突必须自己用 `read` / `edit` / `write` 解决，并完成 `git add` / `git commit`；确认所有子分支都已合入当前分支后再汇报或继续分派。',
   '- 合并与整合完成后可以直接给出最终报告，也可以继续调用 `dispatch_tasks` 分派下一轮并行任务（融合后的 Orchestrator 本身可以再次分派并再次融合）。',
+  ...KNOWLEDGE_MEMORY_PROMPT_LINES,
+  ...GOAL_LOOP_PROMPT_LINES,
   ...PARALLEL_TOOL_PROMPT,
   ...FILE_TOOL_PROMPT,
   '## 输出格式',
@@ -185,6 +207,8 @@ module.exports = {
   WORKER_REQUIRED_SKILL_IDS,
   ORCH_REQUIRED_SKILLS,
   ORCH_REQUIRED_SKILL_IDS,
+  KNOWLEDGE_MEMORY_PROMPT_LINES,
+  GOAL_LOOP_PROMPT_LINES,
   WORKER_AGENT_PROMPT_APPEND,
   ORCH_AGENT_PROMPT_APPEND,
   SUMMARY_SKILL,

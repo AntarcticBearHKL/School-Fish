@@ -718,6 +718,7 @@
       if (event.type === 'block') {
         const changed = event.block;
         if (changed) YAH.board?.onBlockUpdate?.(changed);
+        if (changed) YAH.goalBoard?.onBlockUpdate?.(changed);
         if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
           schedulePendingRefresh();
         }
@@ -726,6 +727,10 @@
       }
       if (event.type === 'board') {
         YAH.board?.onBoardEvent?.(event.projectId || '');
+        return;
+      }
+      if (event.type === 'goals') {
+        YAH.goalBoard?.onEvent?.(event);
         return;
       }
       if (event.type === 'projects') {

@@ -391,7 +391,14 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const agent = agents.getAgent(segments[2]);
     if (!agent) throw Object.assign(new Error('agent not found'), { status: 404 });
     if (!segments[4] && method === 'GET') {
-      return json(res, 200, { agentId: agent.id, role: agent.role, scope: agent.scope, projectId: agent.projectId, entries: agentMemory.listEntries(agent.id) });
+      return json(res, 200, {
+        agentId: agent.id,
+        role: agent.role,
+        scope: agent.scope,
+        projectId: agent.projectId,
+        entries: agentMemory.listEntries(agent.id),
+        memories: store.listAgentMemories(agent.id, { limit: 100 }),
+      });
     }
     if (segments[4] === 'file' && !segments[5] && method === 'GET') {
       return json(res, 200, { entry: agentMemory.readEntry(agent.id, url.searchParams.get('path') || '') });
@@ -455,6 +462,23 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       }
     }
     return json(res, 200, trace);
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'goals' && !segments[4] && method === 'GET') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    return json(res, 200, store.boardForProject(project.id));
+  }
+  if (segments[1] === 'goals' && segments[2] && !segments[3] && method === 'PATCH') {
+    const current = store.getGoal(segments[2]);
+    if (!current) throw Object.assign(new Error('goal not found'), { status: 404 });
+    const patch = {};
+    for (const key of ['status', 'title', 'description', 'priority']) {
+      if (body && Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key];
+    }
+    const goal = store.updateGoal(current.id, patch);
+    const project = store.getProject(current.projectId);
+    engine.publish({ type: 'goals', projectId: current.projectId, conversationId: current.conversationId });
+    return json(res, 200, { ok: true, goal, board: project ? store.boardForProject(project.id) : null });
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'work-index' && !segments[4] && method === 'GET') {
     const project = store.getProject(segments[2]);

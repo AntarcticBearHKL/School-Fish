@@ -70,6 +70,7 @@
     let skillsMountedFor = '';
     let toolsCache = null;
     let memoryEntries = [];
+    let memoryRecords = [];
     let memoryActive = '';
     let memoryLoading = false;
 
@@ -97,59 +98,94 @@
       if (YAH.skillsWindow) YAH.skillsWindow.mount(skillsHost, { agentId: activeAgentId });
     }
 
+    const MEMORY_KIND_LABELS = { problem_solving: '解决问题', user_habit: '用户习惯', tool_usage: '工具用法' };
+    function memoryRecordText(record) {
+      const lines = [
+        `[${MEMORY_KIND_LABELS[record.kind] || record.kind}] ${record.title || ''}`,
+        '',
+        String(record.content || ''),
+      ];
+      if (Array.isArray(record.keywords) && record.keywords.length) lines.push('', `关键词：${record.keywords.join(', ')}`);
+      if (record.sourceBlockId) lines.push(`来源 Block：${record.sourceBlockId}`);
+      if (record.updatedAt) lines.push(`更新时间：${new Date(Number(record.updatedAt)).toLocaleString()}`);
+      return lines.join('\n');
+    }
     function renderMemory() {
       if (!activeAgentId) return;
       const entries = memoryEntries;
+      const records = memoryRecords;
+      const recordList = records.map(record => {
+        const label = `${MEMORY_KIND_LABELS[record.kind] || record.kind} · ${record.title || ''}`;
+        const key = `record:${record.id}`;
+        return `<button class="agentcfg-mem-item${key === memoryActive ? ' active' : ''}" type="button" data-mem-record="${esc(record.id)}" title="${esc(record.content || '')}">${esc(label)}</button>`;
+      }).join('');
       const list = entries.map(entry => {
         const label = entry.name || entry.path || '未命名';
-        return `<button class="agentcfg-mem-item${entry.path === memoryActive ? ' active' : ''}" type="button" data-mem-path="${esc(entry.path)}" title="${esc(entry.path)}">${esc(label)}</button>`;
+        const key = `file:${entry.path}`;
+        return `<button class="agentcfg-mem-item${key === memoryActive ? ' active' : ''}" type="button" data-mem-path="${esc(entry.path)}" title="${esc(entry.path)}">${esc(label)}</button>`;
       }).join('');
       memoryHost.innerHTML = `
         <div class="agentcfg-split">
           <aside class="agentcfg-subside" data-window-drag>
-            <div class="agentcfg-subsect">Memory <em>${entries.length}</em></div>
-            <div class="agentcfg-mem-list">${list || '<div class="cat-empty">暂无记忆</div>'}</div>
+            <div class="agentcfg-subsect">Agent 记忆 <em>${records.length}</em></div>
+            <div class="agentcfg-mem-list">${recordList || '<div class="cat-empty">暂无 Agent 记忆</div>'}</div>
+            <div class="agentcfg-subsect">Memory 文件 <em>${entries.length}</em></div>
+            <div class="agentcfg-mem-list">${list || '<div class="cat-empty">暂无记忆文件</div>'}</div>
           </aside>
           <div class="agentcfg-submain"><pre class="agentcfg-mem-code" id="agentcfg-mem-code">${memoryLoading ? '读取中…' : esc(memoryActive ? '' : '暂无记忆')}</pre></div>
         </div>`;
     }
-    async function selectMemory(filePath) {
-      memoryActive = String(filePath || '');
+    async function selectMemory(key) {
+      memoryActive = String(key || '');
       memoryLoading = !!memoryActive;
       renderMemory();
       if (!memoryActive) return;
       const requested = memoryActive;
+      const codeEl = () => document.getElementById('agentcfg-mem-code');
+      if (requested.startsWith('record:')) {
+        const record = memoryRecords.find(item => `record:${item.id}` === requested);
+        memoryLoading = false;
+        if (codeEl()) codeEl().textContent = record ? memoryRecordText(record) : '记忆不存在';
+        return;
+      }
+      const filePath = requested.startsWith('file:') ? requested.slice(5) : requested;
       try {
-        const res = await api.getAgentMemoryFile(activeAgentId, requested);
+        const res = await api.getAgentMemoryFile(activeAgentId, filePath);
         if (memoryActive !== requested) return;
-        const codeEl = document.getElementById('agentcfg-mem-code');
-        if (codeEl) codeEl.textContent = String(res?.entry?.content ?? '');
+        if (codeEl()) codeEl().textContent = String(res?.entry?.content ?? '');
       } catch (error) {
-        const codeEl = document.getElementById('agentcfg-mem-code');
-        if (codeEl) codeEl.textContent = `读取失败：${error?.message || error}`;
+        if (codeEl()) codeEl().textContent = `读取失败：${error?.message || error}`;
       }
       memoryLoading = false;
     }
     async function ensureMemory(force = false) {
       if (!activeAgentId) return;
-      if (memoryEntries.length && !force && !memoryActive) return;
+      if ((memoryEntries.length || memoryRecords.length) && !force && !memoryActive) return;
       const agentId = activeAgentId;
       try {
         const res = await api.getAgentMemory(agentId);
         if (agentId !== activeAgentId) return;
         memoryEntries = Array.isArray(res.entries) ? res.entries : [];
-        if (!memoryEntries.some(entry => entry.path === memoryActive)) memoryActive = memoryEntries[0]?.path || '';
+        memoryRecords = Array.isArray(res.memories) ? res.memories : [];
+        const valid = new Set([
+          ...memoryEntries.map(entry => `file:${entry.path}`),
+          ...memoryRecords.map(record => `record:${record.id}`),
+        ]);
+        if (!valid.has(memoryActive)) memoryActive = memoryRecords[0] ? `record:${memoryRecords[0].id}` : (memoryEntries[0] ? `file:${memoryEntries[0].path}` : '');
         await selectMemory(memoryActive);
       } catch (_) {
         if (agentId !== activeAgentId) return;
         memoryEntries = [];
+        memoryRecords = [];
         memoryActive = '';
         renderMemory();
       }
     }
     memoryHost.addEventListener('click', ev => {
+      const recordBtn = ev.target.closest('[data-mem-record]');
+      if (recordBtn) { selectMemory(`record:${recordBtn.dataset.memRecord}`); return; }
       const btn = ev.target.closest('[data-mem-path]');
-      if (btn) selectMemory(btn.dataset.memPath);
+      if (btn) selectMemory(`file:${btn.dataset.memPath}`);
     });
 
     function renderTools() {
@@ -221,6 +257,7 @@
       skillsMountedFor = '';
       toolsCache = null;
       memoryEntries = [];
+      memoryRecords = [];
       memoryActive = '';
       skillsHost.innerHTML = '';
       toolsHost.innerHTML = '';

@@ -116,17 +116,59 @@ function wakeQueuedRequirements(conversationId) {
   }
 }
 
+function threadBranchState(block) {
+  try { return require('../group-manager').branchState(block); } catch (_) { return block?.status || 'failed'; }
+}
+
 function dependenciesReady(block) {
-  // Subtasks inside a parallel group node start immediately, independent of
-  // the group's own status (the group mirrors its children and is not a model
-  // node that has to finish first).
-  if (block?.inputMeta?.threadGroupId) return true;
+  // Subtasks inside a parallel group node start independently of the group's
+  // own status, but a task may declare sibling prerequisites (dependsOn).
+  if (block?.inputMeta?.threadGroupId) {
+    const deps = Array.isArray(block.inputMeta?.dependsOnTaskIds) ? block.inputMeta.dependsOnTaskIds : [];
+    for (const depId of deps) {
+      const dep = store.getBlock(depId, { compact: true });
+      if (!dep || threadBranchState(dep) !== 'done') return false;
+    }
+    return true;
+  }
   // An explicit restart ignores the parent-done dependency (the user chose
   // to restart this node even if its parent failed, was paused or cancelled).
   if (block?.inputMeta?.restartPending) return true;
   if (!parentReady(block)) return false;
   if (!queuedRequirementReady(block)) return false;
   return true;
+}
+
+// A task with sibling prerequisites starts from the prerequisite branches so
+// sequential work builds on earlier results instead of the frozen dispatch
+// snapshot. Conflicts/failures surface as a clear task error.
+function prepareThreadDependencies(block) {
+  const deps = Array.isArray(block?.inputMeta?.dependsOnTaskIds) ? block.inputMeta.dependsOnTaskIds : [];
+  if (!deps.length) return '';
+  let worktrees = null;
+  let gitOps = null;
+  try {
+    worktrees = require('../worktrees');
+    gitOps = require('../git-ops');
+  } catch (_) { return ''; }
+  const targetPath = worktrees.worktreePathForBlock(block);
+  if (!targetPath) return '';
+  for (const depId of deps) {
+    const dep = store.getBlock(depId, { compact: true });
+    if (!dep || threadBranchState(dep) !== 'done') continue;
+    const depBranch = String(dep.inputMeta?.worktreeBranch || '');
+    if (!depBranch) continue;
+    const head = gitOps.revParse(targetPath, 'HEAD');
+    const tip = gitOps.revParse(targetPath, `refs/heads/${depBranch}`);
+    if (tip && head && gitOps.isAncestor(targetPath, tip, head)) continue;
+    const merged = gitOps.mergeInto(targetPath, depBranch, { message: `YAH: merge prerequisite ${depId} into ${block.id}` });
+    if (!merged.ok) {
+      try { gitOps.abortMerge(targetPath); } catch (_) {}
+      const reason = merged.error || (Array.isArray(merged.files) && merged.files.length ? `冲突文件：${merged.files.join('、')}` : 'merge failed');
+      return `前置任务 ${depId} 的分支 ${depBranch} 无法合入当前任务：${reason}`;
+    }
+  }
+  return '';
 }
 
 /**
@@ -155,11 +197,42 @@ function updateConversationLifecycle(conversationId) {
   return status;
 }
 
+function wakeThreadDependents(block) {
+  if (!block?.conversationId) return;
+  const waiting = store.listBlocks(block.conversationId, { compact: true })
+    .filter(item => item && item.kind === 'task' && item.status === 'queued'
+      && Array.isArray(item.inputMeta?.dependsOnTaskIds) && item.inputMeta.dependsOnTaskIds.length);
+  for (const sibling of waiting) {
+    const deps = sibling.inputMeta.dependsOnTaskIds;
+    const states = deps.map(depId => {
+      const dep = store.getBlock(depId, { compact: true });
+      return dep ? threadBranchState(dep) : 'failed';
+    });
+    if (states.some(state => state === 'failed' || state === 'paused')) {
+      const failed = store.updateBlock(sibling.id, {
+        status: 'error',
+        error: `前置任务未成功完成（${deps.join('、')}），依赖任务无法启动`,
+        endedAt: Date.now(),
+      });
+      if (failed) {
+        blockRunner.publishBlock(failed);
+        updateConversationLifecycle(failed.conversationId);
+      }
+      continue;
+    }
+    if (states.every(state => state === 'done')) startIfReady(sibling.id);
+  }
+}
+
 function notifyTerminal(block) {
   if (!block || !TERMINAL.has(block.status)) return;
   updateConversationLifecycle(block.conversationId);
   wakeDependents(block);
+  wakeThreadDependents(block);
   if (block.status === 'done') wakeQueuedRequirements(block.conversationId);
+  try { require('../goal-loop').onBlockTerminal(block); } catch (error) {
+    console.error('goal loop terminal hook failed:', error?.message || error);
+  }
 }
 
 function wakeDependents(block) {
@@ -177,6 +250,15 @@ function startIfReady(blockId) {
   if (!block || block.status !== 'queued' || block.kind !== 'task') return null;
   if (!dependenciesReady(block)) return null;
   if (String(block.inputMeta?.queueAfterRequirementId || '').trim()) relocateQueuedRequirement(block);
+  const dependencyError = prepareThreadDependencies(block);
+  if (dependencyError) {
+    const failed = store.updateBlock(block.id, { status: 'error', error: dependencyError, endedAt: Date.now() });
+    if (failed) {
+      blockRunner.publishBlock(failed);
+      updateConversationLifecycle(failed.conversationId);
+    }
+    return null;
+  }
   return start(block.id);
 }
 
@@ -783,6 +865,7 @@ async function redispatchBlock(blockId) {
   delete meta.pausedAt;
   delete meta.pauseRequestedAt;
   delete meta.restartPending;
+  delete meta.goalLoopGuard;
   meta.redispatchRequested = true;
   meta.pipelinePhase = 'working';
   summaryJobs.invalidateSummary(blockId);

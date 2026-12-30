@@ -72,6 +72,7 @@
     ['knowledge_delete', 'knowledge'],
     ['work_search', 'memory'],
     ['work_get', 'memory'],
+    ['goal_board', 'memory'],
     ['dispatch_tasks', 'subagent'],
     ['question', 'view'],
     ['tool_register', 'custom'],

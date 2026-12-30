@@ -8,7 +8,7 @@
 function dispatchTasksTool() {
   return {
     name: 'dispatch_tasks',
-    description: 'Split the current task into parallel subtasks and create a parallel task node (folder node) in one batch. Each subtask becomes a normal task Block inside the node with its own worktree/branch forked from the current branch and merged back automatically; when all finish, every result is packed into one text for the following node to continue. The number of tasks, concurrency, and nesting are unlimited. Keep subtasks independent and avoid editing the same files at the same time.',
+    description: 'Split the current orchestration task into parallel Worker subtasks and create a parallel task node (folder node) in one batch. Each subtask becomes a normal task Block inside the node with its own worktree/branch forked from the current branch; when all finish, every result is packed into one text for the following Orchestrator to merge and continue. Use goalIds to link tasks to goal-board goals and dependsOn (1-based task indexes or titles in this batch) to enforce ordering; dependent tasks start from the prerequisite branch and only run after it is done. The number of tasks, concurrency, and nesting are unlimited. Keep subtasks independent and avoid editing the same files at the same time.',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 300000,

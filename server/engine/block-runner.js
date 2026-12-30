@@ -356,6 +356,7 @@ function finishDispatch(blockId, groupId, runtime) {
   meta.dispatchGroupId = groupId;
   delete meta.verifyAttempts;
   delete meta.redispatchRequested;
+  delete meta.goalLoopGuard;
   delete meta.mergedMain;
   delete meta.mergedBranch;
   const updated = store.updateBlock(blockId, { inputMeta: meta, result: summary, process: runtime.process });

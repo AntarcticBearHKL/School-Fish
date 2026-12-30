@@ -70,6 +70,19 @@ function compactDocsFromNode(node) {
 // skills; a task/group returns the live prompt set of the Agent named on that
 // node; compact nodes return their compressed rows. No global prompt catalog
 // is injected here.
+function memoryDocForAgent(agent, name) {
+  try {
+    const memories = store.listAgentMemories(agent?.id, { limit: 24 });
+    const content = store.formatMemoriesForPrompt(memories);
+    if (!content) return null;
+    return {
+      id: 'agent-memory',
+      name: name ? `${name} · Agent Memory` : 'Agent Memory',
+      content,
+    };
+  } catch (_) { return null; }
+}
+
 function nodeContent(node) {
   if (!node) return { promptDocs: [] };
   if (node.kind === 'compact') return { promptDocs: compactDocsFromNode(node) };
@@ -81,6 +94,8 @@ function nodeContent(node) {
       ...doc,
       name: name ? `${name} · ${doc.name}` : doc.name,
     }));
+    const memoryDoc = memoryDocForAgent(agent, name);
+    if (memoryDoc) docs.push(memoryDoc);
     return { promptDocs: docs };
   }
   if (node.kind === 'task' || node.kind === 'group') {
@@ -90,6 +105,8 @@ function nodeContent(node) {
       ...doc,
       name: name ? `${name} · ${doc.name}` : doc.name,
     }));
+    const memoryDoc = memoryDocForAgent(agent, name);
+    if (memoryDoc) docs.push(memoryDoc);
     return { promptDocs: docs };
   }
   return { promptDocs: [] };

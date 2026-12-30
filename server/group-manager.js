@@ -42,7 +42,41 @@ function normalizeTasks(args) {
     const input = String(source.input ?? source.prompt ?? source.task ?? '').trim();
     if (!input) throw Object.assign(new Error(`tasks[${index}].input is required`), { status: 400 });
     const title = clipText(source.title, 80) || firstLine(input, 40) || `子任务 ${index + 1}`;
-    return { title, input };
+    const rawGoalIds = Array.isArray(source.goalIds) ? source.goalIds
+      : source.goalIds ? [source.goalIds]
+        : Array.isArray(source.goalId) ? source.goalId
+          : source.goalId ? [source.goalId] : [];
+    const goalIds = [...new Set(rawGoalIds.map(value => String(value ?? '').trim()).filter(Boolean))];
+    const rawDeps = Array.isArray(source.dependsOn) ? source.dependsOn
+      : Array.isArray(source.depends_on) ? source.depends_on
+      : source.dependsOn != null ? [source.dependsOn] : [];
+    const dependsOn = rawDeps.map(value => String(value ?? '').trim()).filter(Boolean);
+    return { title, input, goalIds, dependsOn };
+  });
+}
+
+// Resolve dependsOn references (1-based indexes or titles) to sibling indexes.
+function resolveTaskDependencies(items) {
+  const titleIndex = new Map();
+  items.forEach((item, index) => {
+    const key = String(item.title || '').trim().toLowerCase();
+    if (key && !titleIndex.has(key)) titleIndex.set(key, index);
+  });
+  return items.map((item, index) => {
+    const set = new Set();
+    for (const raw of item.dependsOn || []) {
+      const value = String(raw ?? '').trim();
+      if (!value) continue;
+      let target = -1;
+      if (/^\d+$/.test(value)) target = Number(value) - 1;
+      else target = titleIndex.has(value.toLowerCase()) ? titleIndex.get(value.toLowerCase()) : -1;
+      if (!Number.isInteger(target) || target < 0 || target >= items.length) {
+        throw Object.assign(new Error(`tasks[${index}].dependsOn 引用了不存在的任务：${value}`), { status: 400 });
+      }
+      if (target === index) throw Object.assign(new Error(`tasks[${index}].dependsOn 不能依赖自己`), { status: 400 });
+      set.add(target);
+    }
+    return [...set];
   });
 }
 
@@ -239,6 +273,7 @@ function dispatchTasks(parentBlockId, args = {}) {
   }
 
   const items = normalizeTasks(args);
+  const dependencyIndexes = resolveTaskDependencies(items);
   // Lazy require avoids a module cycle (worktree-pipeline requires dispatch helpers).
   const pipeline = require('./worktree-pipeline');
   const ctx = pipeline.contextForTask(parent);
@@ -350,11 +385,40 @@ function dispatchTasks(parentBlockId, args = {}) {
         orchestratorBlockId: parent.id,
         mergeTargetWorktreeId: ctx.worktreeId,
         mergeTargetBranch: parentBranch,
+        ...(item.goalIds.length ? { goalIds: item.goalIds } : {}),
       },
     });
     childIds.push(child.id);
     created.push({ index: i + 1, blockId: child.id, title: item.title, worktreeId: planned[i].worktreeId, branch: planned[i].worktreeBranch });
   }
+
+  // Link dispatched tasks to goal-board goals and resolve sibling ordering
+  // dependencies (dependsOnTaskIds) after every child block id exists.
+  for (let i = 0; i < childIds.length; i += 1) {
+    const item = items[i];
+    const depBlockIds = dependencyIndexes[i].map(index => childIds[index]).filter(Boolean);
+    const child = store.getBlock(childIds[i]);
+    if (child) {
+      const meta = { ...(child.inputMeta || {}) };
+      if (depBlockIds.length) meta.dependsOnTaskIds = depBlockIds;
+      if (item.goalIds.length) meta.goalIds = item.goalIds;
+      store.updateBlock(child.id, { inputMeta: meta });
+    }
+    for (const goalId of item.goalIds) {
+      const goal = store.getGoal(goalId);
+      if (!goal || goal.projectId !== ctx.project.id) continue;
+      if (goal.conversationId && goal.conversationId !== parent.conversationId) continue;
+      store.linkGoalTask({
+        goalId,
+        blockId: childIds[i],
+        conversationId: parent.conversationId,
+        projectId: ctx.project.id,
+        title: item.title,
+        orderIndex: i,
+      });
+    }
+  }
+  try { events.publish({ type: 'goals', projectId: ctx.project.id, conversationId: parent.conversationId }); } catch (_) {}
 
   const freshGroup = store.getBlock(groupBlock.id);
   const groupMeta = { ...(freshGroup.inputMeta?.group || {}), childIds, total: childIds.length, queued: childIds.length };

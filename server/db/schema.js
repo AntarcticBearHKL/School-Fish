@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 44;
+const SCHEMA_VERSION = 45;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS work_index (
   keywords TEXT NOT NULL DEFAULT '[]',
   reviewed INTEGER NOT NULL DEFAULT 0,
   review_count INTEGER NOT NULL DEFAULT 0,
+  knowledge_time INTEGER NOT NULL DEFAULT 0,
   embedding BLOB,
   embedding_model TEXT NOT NULL DEFAULT '',
   embedding_dim INTEGER NOT NULL DEFAULT 0,
@@ -217,6 +218,84 @@ CREATE TABLE IF NOT EXISTS block_asks (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_block_asks_block ON block_asks(block_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS knowledge_relations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL DEFAULT '',
+  newer_block_id TEXT NOT NULL,
+  older_block_id TEXT NOT NULL,
+  relation TEXT NOT NULL DEFAULT 'extends',
+  topic TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE(newer_block_id, older_block_id, relation)
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_rel_newer ON knowledge_relations(newer_block_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_rel_older ON knowledge_relations(older_block_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_rel_project ON knowledge_relations(project_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_memories (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL DEFAULT '',
+  agent_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'problem_solving',
+  title TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  keywords TEXT NOT NULL DEFAULT '[]',
+  source_block_id TEXT NOT NULL DEFAULT '',
+  source_conversation_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_memories_agent ON agent_memories(agent_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS raw_requirements (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL DEFAULT '',
+  source_block_id TEXT NOT NULL DEFAULT '',
+  input TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  processed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_raw_requirements_project ON raw_requirements(project_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_raw_requirements_conversation ON raw_requirements(conversation_id, status);
+
+CREATE TABLE IF NOT EXISTS goals (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL DEFAULT '',
+  raw_requirement_id TEXT NOT NULL DEFAULT '',
+  parent_goal_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  priority INTEGER NOT NULL DEFAULT 0,
+  depends_on TEXT NOT NULL DEFAULT '[]',
+  source_block_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  completed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_goals_project ON goals(project_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_goals_conversation ON goals(conversation_id, status);
+
+CREATE TABLE IF NOT EXISTS goal_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  goal_id TEXT NOT NULL DEFAULT '',
+  block_id TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  order_index INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(goal_id, block_id)
+);
+CREATE INDEX IF NOT EXISTS idx_goal_tasks_goal ON goal_tasks(goal_id);
+CREATE INDEX IF NOT EXISTS idx_goal_tasks_block ON goal_tasks(block_id);
 
 CREATE TABLE IF NOT EXISTS board_items (
   id TEXT PRIMARY KEY,
@@ -1444,6 +1523,62 @@ function ensureSchema() {
           const ts = now();
           db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
             row.id, version, latest?.name || 'Work Summary', description, serializeSkillItems(SUMMARY_CONTENT), hashSkillItems(SUMMARY_CONTENT), ts, 'structured review prompt: summary + facts + keywords'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
+      }
+      if (version > 0 && version < 45) {
+        // v45: three-tier memory architecture — temporal knowledge relations
+        // and knowledge_time on work_index, durable RSI Agent memories, and
+        // raw requirements + goal board + goal-task links for the goal loop.
+        const colsOf = table => db.prepare(`PRAGMA table_info(${table})`).all().map(col => col.name);
+        const addCol = (table, col, ddl) => { if (!colsOf(table).includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`); };
+        addCol('work_index', 'knowledge_time', 'knowledge_time INTEGER NOT NULL DEFAULT 0');
+        db.exec(`UPDATE work_index SET knowledge_time = COALESCE((
+          SELECT CASE WHEN COALESCE(ended_at, 0) > 0 THEN ended_at ELSE created_at END
+          FROM blocks WHERE blocks.id = work_index.block_id
+        ), updated_at, 0) WHERE knowledge_time = 0`);
+        // Every Agent's Work Summary prompt gains knowledge relations and
+        // RSI Agent memory extraction.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const summaryContent = defaults.SUMMARY_CONTENT;
+        const summaryDescription = defaults.SUMMARY_SKILLS[0]?.description || '';
+        const summaryRows = db.prepare("SELECT id, latest_version FROM skills WHERE id LIKE '%.work-summary'").all();
+        for (const row of summaryRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          if (Array.isArray(current) && JSON.stringify(current) === JSON.stringify(summaryContent)) continue;
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Work Summary', summaryDescription, serializeSkillItems(summaryContent), hashSkillItems(summaryContent), ts, 'memory tiers: relations + agentMemory'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
+        // Agent prompts: append the visible knowledge/memory tier and goal-loop
+        // workflow sections to every Worker / Orchestrator prompt that does not
+        // already contain them (system templates + every project Agent).
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.worker' OR id = 'agent.orch'
+             OR id LIKE 'agent.%.worker' OR id LIKE 'agent.%.orch'`).all();
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const isOrch = row.id === 'agent.orch' || /\.orch$/.test(row.id);
+          const additions = [];
+          if (!current.some(line => String(line).includes('work_search') && String(line).includes('项目知识'))) {
+            additions.push(...defaults.KNOWLEDGE_MEMORY_PROMPT_LINES);
+          }
+          if (isOrch && !current.some(line => String(line).includes('goal_board'))) {
+            additions.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          }
+          if (!additions.length) continue;
+          const nextItems = [...current, ...additions];
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Agent', latest?.description || '', serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'memory tiers + goal loop workflow'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
         }

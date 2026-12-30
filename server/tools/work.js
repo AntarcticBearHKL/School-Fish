@@ -16,7 +16,7 @@ const workAsk = require('../work-ask');
 function workSearchTool() {
   return {
     name: 'work_search',
-    description: 'Search previous work in this project\'s historical Blocks (work memory). Returns candidate Blocks with blockId, title, summary, facts, keywords, reviewed/reviewCount, summary token count, status, branch, score, and archived flag. Then use work_get to choose: mode="summary" for the summary, mode="facts" for all factual items, mode="keywords" for search keywords, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
+    description: 'Search the project knowledge base (every historical Block\'s reviewed summary, facts, keywords, result and asks). Returns candidate Blocks with blockId, title, summary, facts, keywords, reviewed/reviewCount, knowledgeTime, summary token count, status, branch, score, and archived flag. Knowledge is temporal: when facts conflict, trust the newer knowledgeTime (later Block) over older Blocks. Then use work_get to choose: mode="summary" for the summary, mode="facts" for all factual items, mode="keywords" for search keywords, mode="result" for the Block\'s full reply content, or mode="ask" to have an LLM answer your questions from the whole Block.',
     parallelSafe: true,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -46,6 +46,8 @@ function workSearchTool() {
           keywords: item.keywords || [],
           reviewed: !!item.reviewed,
           reviewCount: Number(item.reviewCount) || 0,
+          knowledgeTime: Number(item.knowledgeTime) || 0,
+          ...(Array.isArray(item.supersededBy) && item.supersededBy.length ? { supersededBy: item.supersededBy } : {}),
           summaryTokens: item.summaryTokens,
           summaryTokensEstimated: item.summaryTokensEstimated,
           summaryStatus: item.summaryStatus,

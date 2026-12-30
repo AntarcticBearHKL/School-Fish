@@ -63,7 +63,39 @@ function resolveSummarySkill(block) {
   return { agentId, skill };
 }
 
-function buildSummaryInput(block) {
+// Earlier knowledge of the same project (already reviewed Blocks), newest
+// first. The reviewer uses it to detect temporal relations/conflicts; newer
+// knowledge always wins when facts disagree.
+function earlierKnowledge(projectId, blockId) {
+  if (!projectId) return [];
+  try {
+    const { getDb } = require('../db/connection');
+    return getDb().prepare(`SELECT block_id, title, summary, facts, keywords, knowledge_time, updated_at
+        FROM work_index
+        WHERE project_id = ? AND block_id != ? AND reviewed = 1 AND TRIM(COALESCE(summary, '')) != ''
+        ORDER BY knowledge_time DESC, updated_at DESC LIMIT 8`).all(String(projectId), String(blockId || ''));
+  } catch (_) { return []; }
+}
+
+function candidateLines(candidates) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (!list.length) return '（暂无更早的项目知识）';
+  const lines = [];
+  for (const row of list) {
+    const facts = (() => {
+      try { return JSON.parse(row.facts || '[]'); } catch (_) { return []; }
+    })();
+    const when = Number(row.knowledge_time) ? new Date(Number(row.knowledge_time)).toISOString() : '';
+    lines.push(`- blockId: ${row.block_id}${when ? ` · knowledgeTime: ${when}` : ''} · ${String(row.title || '').slice(0, 100)}`);
+    if (row.summary) lines.push(`  summary: ${String(row.summary).slice(0, 700)}`);
+    if (Array.isArray(facts) && facts.length) {
+      lines.push(`  facts: ${facts.slice(0, 14).map(fact => String(fact).slice(0, 260)).join(' | ')}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function buildSummaryInput(block, candidates = []) {
   const title = String(block?.inputMeta?.title || block?.input || '').split(/\r?\n/)[0].slice(0, 120);
   const transcript = clipTranscriptForSummary(localTranscriptText(block));
   return [
@@ -72,6 +104,9 @@ function buildSummaryInput(block) {
     '',
     '## Block 本地工作内容',
     transcript || '（无工作过程记录）',
+    '',
+    '## 同项目已有知识（按时间从旧到新；如与本 Block 事实冲突，以本 Block 为准）',
+    candidateLines(candidates),
   ].join('\n');
 }
 
@@ -111,7 +146,26 @@ function parseStructuredSummary(raw) {
       .map(item => item.replace(/^#+/, '').trim().toLowerCase())
       .filter(Boolean)
   ).slice(0, 30);
-  return { summary, facts, keywords };
+  const relations = (Array.isArray(parsed.relations) ? parsed.relations : [])
+    .filter(item => item && typeof item === 'object')
+    .map(item => ({
+      olderBlockId: String(item.olderBlockId ?? item.older_block_id ?? item.blockId ?? '').trim(),
+      relation: String(item.relation ?? '').trim().toLowerCase(),
+      topic: String(item.topic ?? '').trim(),
+      reason: String(item.reason ?? '').trim(),
+    }))
+    .filter(item => item.olderBlockId && item.relation)
+    .slice(0, 20);
+  const agentMemory = (Array.isArray(parsed.agentMemory) ? parsed.agentMemory : (Array.isArray(parsed.agent_memory) ? parsed.agent_memory : []))
+    .filter(item => item && typeof item === 'object')
+    .map(item => ({
+      kind: String(item.kind ?? '').trim().toLowerCase(),
+      title: String(item.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 160),
+      content: String(item.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 1200),
+    }))
+    .filter(item => item.title && item.content)
+    .slice(0, 8);
+  return { summary, facts, keywords, relations, agentMemory };
 }
 
 async function runSummary(blockId, generation) {
@@ -130,7 +184,8 @@ async function runSummary(blockId, generation) {
     try {
       if (!skill) throw new Error('no work-summary Skill found for this Agent');
       const system = (Array.isArray(skill.content) ? skill.content.join('\n') : String(skill.content || '')).trim();
-      const input = buildSummaryInput(block);
+      const candidates = earlierKnowledge(projectId, blockId);
+      const input = buildSummaryInput(block, candidates);
       const result = await model.streamModel({
         messages: [
           { role: 'system', content: system },
@@ -146,7 +201,7 @@ async function runSummary(blockId, generation) {
       if (!fresh || fresh.kind !== 'task' || !TERMINAL.has(fresh.status)) return;
       if (generations.get(blockId) !== generation) return;
       const rawOutput = String(result?.content || '').trim();
-      const { summary, facts, keywords } = parseStructuredSummary(rawOutput);
+      const { summary, facts, keywords, relations, agentMemory } = parseStructuredSummary(rawOutput);
       const outputTokens = Number(result?.usage?.outputTokens) || 0;
       const tokens = outputTokens > 0 ? outputTokens : estimateTokens(rawOutput);
       const estimated = outputTokens <= 0;
@@ -168,6 +223,30 @@ async function runSummary(blockId, generation) {
         summaryError: null,
       });
       if (updated) {
+        // Temporal knowledge relations (newer Block -> earlier knowledge) and
+        // RSI Agent memories belong to the same successful review pass.
+        try {
+          if (relations.length) store.saveBlockRelations(updated.id, projectId, relations);
+        } catch (error) {
+          console.error('knowledge relations save failed:', error?.message || error);
+        }
+        try {
+          const memoryAgentId = projectId ? agentScope.projectAgentKey(projectId, agentId) : agentId;
+          for (const item of agentMemory) {
+            store.saveAgentMemory({
+              agentId: memoryAgentId,
+              projectId,
+              kind: item.kind,
+              title: item.title,
+              content: item.content,
+              keywords,
+              sourceBlockId: updated.id,
+              sourceConversationId: updated.conversationId || '',
+            });
+          }
+        } catch (error) {
+          console.error('agent memory save failed:', error?.message || error);
+        }
         events.publish({ type: 'block', block: updated });
         try {
           workIndex.indexBlock(updated);

@@ -8,6 +8,11 @@ const groupManager = require('../group-manager');
 function init() {
   groupManager.init();
   lifecycle.init();
+  setImmediate(() => {
+    try { require('../goal-loop').resumeOpenLoops(); } catch (error) {
+      console.error('goal loop resume failed:', error?.message || error);
+    }
+  });
 }
 
 module.exports = {

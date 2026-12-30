@@ -1063,6 +1063,31 @@
       return `<div class="lm-keywords">${keywords.map(keyword => `<button type="button" class="lm-kw" data-lm-action="search-keyword" data-lm-keyword="${esc(keyword)}" title="在当前项目内搜索：${esc(keyword)}">${esc(keyword)}</button>`).join('')}</div>`;
     }
 
+    function relationsHtml(info) {
+      const rel = info?.relations;
+      if (!rel || typeof rel !== 'object') return '';
+      const groups = [
+        ['supersedes', '取代'],
+        ['conflicts', '冲突'],
+        ['extends', '扩展'],
+        ['depends', '依赖'],
+        ['duplicates', '重复'],
+        ['supersededBy', '被取代'],
+        ['conflictedBy', '被冲突'],
+        ['extendedBy', '被扩展'],
+        ['dependedOnBy', '被依赖'],
+        ['duplicatedBy', '被重复'],
+      ];
+      const rows = [];
+      for (const [key, label] of groups) {
+        for (const item of Array.isArray(rel[key]) ? rel[key] : []) {
+          rows.push(`<div class="lm-rel"><span class="lm-rel-kind ${esc(key)}">${label}</span><code>${esc(item.blockId || '')}</code>${item.topic ? `<span class="lm-rel-topic">${esc(item.topic)}</span>` : ''}${item.reason ? `<span class="lm-rel-reason">${esc(item.reason)}</span>` : ''}</div>`);
+        }
+      }
+      if (!rows.length) return '';
+      return `<section class="lm-section"><div class="lm-section-title">知识关系 <em>${rows.length}</em></div><div class="lm-relations">${rows.join('')}</div></section>`;
+    }
+
     function renderDetailBody(item) {
       if (detailMode === 'ask') return renderAskHtml(item);
       if (detailMode === 'facts') return renderFactsHtml(item);
@@ -1082,8 +1107,9 @@
       if (detailError) return `<div class="lm-error">${esc(detailError)}</div>`;
       if (!detail || detail.mode !== detailMode) return '<div class="lm-empty">—</div>';
       const content = String(detail.content || '').trim();
-      if (!content) return '<div class="lm-empty">—</div>';
-      return `<div class="lm-rich">${dom.rich(content)}</div>`;
+      const relHtml = (detailMode === 'summary' || detailMode === 'result') ? relationsHtml(detail.info || item) : '';
+      if (!content) return relHtml || '<div class="lm-empty">—</div>';
+      return `<div class="lm-rich">${dom.rich(content)}</div>${relHtml}`;
     }
 
     function detailHtml(item) {
@@ -1096,7 +1122,7 @@
       meta.push(`<span class="lm-review${reviewClass(item)}">${esc(reviewLabel(item))}</span>`);
       if (Number(item.summaryTokens) > 0) meta.push(`<span>${fmtNumber(item.summaryTokens)}${item.summaryTokensEstimated ? '≈' : ''} tokens</span>`);
       meta.push(`<span>${Number(item.refCount) || 0} 次引用</span>`);
-      meta.push(`<span>${esc(fmtFull(itemTime(item)))}</span>`);
+      meta.push(`<span title="知识时间（用于新旧知识排序）">知识 ${esc(fmtFull(item.knowledgeTime || itemTime(item)))}</span>`);
       const reviewing = item.summaryStatus === 'pending';
       const reviewText = reviewing ? '审查中…' : (item.reviewed ? '重新审查' : '审查');
       return `<div class="lm-detail-head">

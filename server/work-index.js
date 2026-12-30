@@ -126,6 +126,7 @@ function indexBlock(input) {
   const keywords = (Array.isArray(block.keywords) ? block.keywords : []).map(item => String(item ?? '').trim()).filter(Boolean);
   const reviewed = block.reviewed ? 1 : 0;
   const reviewCount = Math.max(0, Number(block.reviewCount) || 0);
+  const knowledgeTime = Number(block.endedAt) || Number(block.updatedAt) || Number(block.createdAt) || now();
   const embedText = [title, summary, keywords.join(' '), facts.join('\n'), excerpt].filter(Boolean).join('\n');
   const vec = embed(embedText);
   const timestamp = now();
@@ -146,6 +147,7 @@ function indexBlock(input) {
     keywords: JSON.stringify(keywords),
     reviewed,
     review_count: reviewCount,
+    knowledge_time: knowledgeTime,
     embedding: vec.blob,
     embedding_model: vec.model,
     embedding_dim: vec.dim,
@@ -164,13 +166,13 @@ function indexBlock(input) {
   };
   getDb().prepare(`INSERT INTO work_index (
       block_id, project_id, conversation_id, parent_block_id, agent_id, title, summary,
-      summary_tokens, facts, keywords, reviewed, review_count,
+      summary_tokens, facts, keywords, reviewed, review_count, knowledge_time,
       embedding, embedding_model, embedding_dim, result_excerpt,
       worktree_id, branch, block_status, archived_at, created_at, updated_at,
       ref_count_total, ref_count_recent, last_referenced_at, payload_bytes, storage_tier
     ) VALUES (
       :block_id, :project_id, :conversation_id, :parent_block_id, :agent_id, :title, :summary,
-      :summary_tokens, :facts, :keywords, :reviewed, :review_count,
+      :summary_tokens, :facts, :keywords, :reviewed, :review_count, :knowledge_time,
       :embedding, :embedding_model, :embedding_dim, :result_excerpt,
       :worktree_id, :branch, :block_status, :archived_at, :created_at, :updated_at,
       :ref_count_total, :ref_count_recent, :last_referenced_at, :payload_bytes, :storage_tier
@@ -181,6 +183,7 @@ function indexBlock(input) {
       title=excluded.title, summary=excluded.summary, summary_tokens=excluded.summary_tokens,
       facts=excluded.facts, keywords=excluded.keywords,
       reviewed=excluded.reviewed, review_count=excluded.review_count,
+      knowledge_time=excluded.knowledge_time,
       embedding=excluded.embedding, embedding_model=excluded.embedding_model,
       embedding_dim=excluded.embedding_dim, result_excerpt=excluded.result_excerpt,
       worktree_id=excluded.worktree_id, branch=excluded.branch, block_status=excluded.block_status,
@@ -258,6 +261,7 @@ function workFromRow(row, extra = {}) {
     keywords: parseArray(row.keywords, []).map(String).filter(Boolean),
     reviewed: !!row.reviewed,
     reviewCount: Number(row.review_count) || 0,
+    knowledgeTime: Number(row.knowledge_time) || Number(row.updated_at) || 0,
     summaryTokens: Number(row.summary_tokens) || 0,
     summaryStatus: extra.summaryStatus || '',
     summaryTokensEstimated: !!extra.summaryTokensEstimated,
@@ -341,6 +345,17 @@ function search(query, options = {}) {
   const qVec = text ? embed(text).vector : null;
   const qWords = keywordsOf(text);
   const timestamp = now();
+  // Newer knowledge wins: an older Block that a newer Block supersedes or
+  // conflicts with is penalized and annotated in the results.
+  const supersededByMap = new Map();
+  try {
+    const relRows = db.prepare("SELECT newer_block_id, older_block_id, relation FROM knowledge_relations WHERE project_id = ? AND relation IN ('supersedes','conflicts')")
+      .all(projectId || '');
+    for (const rel of relRows) {
+      if (!supersededByMap.has(rel.older_block_id)) supersededByMap.set(rel.older_block_id, []);
+      supersededByMap.get(rel.older_block_id).push({ blockId: rel.newer_block_id, relation: rel.relation });
+    }
+  } catch (_) {}
   const scored = [];
   for (const row of rows) {
     if (!includeArchived && row.archived_at) continue;
@@ -366,15 +381,18 @@ function search(query, options = {}) {
       keywordScore = hits / qWords.size;
     }
     const sameProject = projectId && row.project_id === projectId ? 0.08 : 0;
-    const ageDays = Math.max(0, (timestamp - (row.updated_at || timestamp)) / 86400000);
-    const recency = 0.04 * Math.exp(-ageDays / 14);
+    const knowledgeAt = Number(row.knowledge_time) || Number(row.updated_at) || timestamp;
+    const ageDays = Math.max(0, (timestamp - knowledgeAt) / 86400000);
+    const recency = 0.07 * Math.exp(-ageDays / 14);
     const refBoost = Math.min(0.05, (Number(row.ref_count_total) || 0) * 0.01);
     const archivePenalty = row.archived_at ? 0.03 : 0;
+    const supersededBy = supersededByMap.get(row.block_id) || [];
+    const knowledgePenalty = supersededBy.length ? 0.14 : 0;
     const score = text
-      ? (vectorScore * 0.55) + (keywordScore * 0.30) + sameProject + recency + refBoost - archivePenalty
-      : sameProject + recency + refBoost - archivePenalty;
+      ? (vectorScore * 0.55) + (keywordScore * 0.30) + sameProject + recency + refBoost - archivePenalty - knowledgePenalty
+      : sameProject + recency + refBoost - archivePenalty - knowledgePenalty;
     if (text && keywordScore === 0 && vectorScore < 0.08) continue;
-    scored.push({ row, score, vectorScore, keywordScore });
+    scored.push({ row, score, vectorScore, keywordScore, supersededBy });
   }
   scored.sort((a, b) => b.score - a.score || (b.row.updated_at || 0) - (a.row.updated_at || 0));
   const top = scored.slice(0, limit);
@@ -390,6 +408,7 @@ function search(query, options = {}) {
       score: Number(item.score.toFixed(4)),
       vectorScore: Number(item.vectorScore.toFixed(4)),
       keywordScore: Number(item.keywordScore.toFixed(4)),
+      ...(item.supersededBy?.length ? { supersededBy: item.supersededBy } : {}),
     });
   });
 }
@@ -451,6 +470,8 @@ function getWork(blockId, options = {}) {
     keywords,
     reviewed: !!block.reviewed,
     reviewCount: Number(block.reviewCount) || 0,
+    knowledgeTime: Number(row?.knowledge_time) || Number(block.endedAt) || Number(block.updatedAt) || Number(block.createdAt) || 0,
+    relations: store.relationsForBlock(id),
     summaryTokens: Number(block.summaryTokens) || 0,
     summaryTokensEstimated: !!block.summaryTokensEstimated,
     summaryStatus: block.summaryStatus || '',
@@ -581,7 +602,8 @@ function backfill() {
         AND (w.block_id IS NULL
           OR (b.summary_status = 'ready' AND (w.summary <> b.summary OR w.summary_tokens <> b.summary_tokens))
           OR w.facts <> b.summary_facts OR w.keywords <> b.summary_keywords
-          OR w.reviewed <> b.reviewed OR w.review_count <> b.review_count)
+          OR w.reviewed <> b.reviewed OR w.review_count <> b.review_count
+          OR w.knowledge_time = 0)
       ORDER BY b.updated_at DESC LIMIT 500`).all();
   } catch (_) { return 0; }
   let count = 0;

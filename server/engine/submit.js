@@ -228,6 +228,56 @@ function submitBlock(input = {}) {
   }
   const blockAgent = agents.getAgent(config.agentKey) || null;
   const extraMeta = input.inputMeta && typeof input.inputMeta === 'object' ? input.inputMeta : {};
+  // Every user requirement is first stored in the raw-requirement layer. While
+  // a goal loop is already active in this conversation it is only added to the
+  // raw requirement list (plus a done marker Block for the canvas/requirement
+  // rail); the running Orchestrator loop will pick it up on its next round.
+  let rawRequirement = null;
+  if (extraMeta.requirement === true && projectId) {
+    rawRequirement = store.createRawRequirement({
+      projectId,
+      conversationId,
+      input: inputText,
+      sourceBlockId: '',
+    });
+    const activeLoop = store.listBlocks(conversationId, { compact: true })
+      .some(block => (block.kind === 'task' || block.kind === 'group') && !['done', 'error', 'cancelled'].includes(block.status));
+    if (activeLoop) {
+      const title = String(extraMeta.title || extraMeta.question || inputText).split(/\r?\n/)[0].trim().slice(0, 80) || '原始需求';
+      const ts = Date.now();
+      const marker = store.createBlock({
+        conversationId,
+        parentBlockId,
+        kind: 'task',
+        input: inputText,
+        skills: [],
+        tools: config.tools,
+        sender: input.sender || { kind: 'user', name: '用户' },
+        status: 'done',
+        startedAt: ts,
+        endedAt: ts,
+        inputMeta: {
+          agentId: config.agentId,
+          agentKey: config.agentKey || blockAgent?.id || '',
+          agentName: blockAgent?.name || config.agentName || config.agentId,
+          ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
+          worktreeId: parentBlock?.inputMeta?.worktreeId || '',
+          worktreeBranch: parentBlock?.inputMeta?.worktreeBranch || '',
+          ...extraMeta,
+          requirement: true,
+          rawRequirementOnly: true,
+          rawRequirementId: rawRequirement.id,
+          title,
+        },
+      });
+      const done = store.updateBlock(marker.id, { status: 'done', startedAt: ts, endedAt: ts, result: '' });
+      store.updateRawRequirement(rawRequirement.id, { sourceBlockId: done.id });
+      events.publish({ type: 'block', block: done });
+      events.publish({ type: 'goals', projectId, conversationId });
+      events.publish({ type: 'projects', projects: store.listProjects() });
+      return done;
+    }
+  }
   let queueAfterRequirementId = '';
   if (extraMeta.requirement === true && parentBlock) {
     // Find the requirement root this submission belongs to, then append to
@@ -271,6 +321,7 @@ function submitBlock(input = {}) {
     ...worktrees.mergeTargetMeta(parentBlock?.inputMeta),
     ...extraMeta,
     ...(queueAfterRequirementId ? { queueAfterRequirementId } : {}),
+    ...(rawRequirement ? { rawRequirementId: rawRequirement.id } : {}),
     ...worktreeMeta,
     ...(input.forkWorktree ? { forkWorktree: true } : {}),
   };
@@ -286,7 +337,11 @@ function submitBlock(input = {}) {
     sender: input.sender || { kind: 'user', name: '用户' },
     inputMeta: taskMeta,
   });
+  if (rawRequirement) {
+    try { store.updateRawRequirement(rawRequirement.id, { sourceBlockId: block.id }); } catch (_) {}
+  }
   events.publish({ type: 'block', block });
+  if (rawRequirement) events.publish({ type: 'goals', projectId, conversationId });
   events.publish({ type: 'projects', projects: store.listProjects() });
   lifecycle.startIfReady(block.id);
   return block;
