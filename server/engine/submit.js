@@ -8,7 +8,6 @@
 const store = require('../store');
 const agents = require('../agents');
 const agentScope = require('../agent-scope');
-const memory = require('../memory');
 const worktrees = require('../worktrees');
 const events = require('./events');
 const lifecycle = require('./lifecycle');
@@ -308,7 +307,6 @@ function createRequirement(projectId, conversationId, input, options = {}) {
   store.updateConversationRequirement(convId, text);
   store.updateConversationStatus(convId, 'doing');
   events.publish({ type: 'projects', projects: store.listProjects() });
-  memory.refreshProject(project.id);
   const extraMeta = options?.inputMeta && typeof options.inputMeta === 'object' ? options.inputMeta : {};
   const sender = options?.sender && typeof options.sender === 'object' ? options.sender : { kind: 'user', name: '用户' };
   const block = submitBlock({
@@ -385,7 +383,6 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
     '【新任务】',
   ].join('\n');
   const fullInput = `${header}\n${text}`;
-  memory.refreshProject(project.id);
   const block = submitBlock({
     conversationId: conv.id,
     parentBlockId: agentBlock.id,

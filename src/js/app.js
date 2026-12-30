@@ -428,16 +428,6 @@
     window.open(`/window.html?window=report&blockId=${encodeURIComponent(blockId)}`, '_blank', 'popup=yes,width=860,height=720');
   }
 
-  function openMemoryWindow(projectId) {
-    const pid = projectId || S.conversation?.projectId || currentProjectId();
-    if (!pid) return;
-    if (window.yah?.openMemoryWindow) {
-      window.yah.openMemoryWindow({ projectId: pid }).catch(() => {});
-      return;
-    }
-    window.open(`/window.html?window=memory&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=860,height=620');
-  }
-
   function openWorkMemoryWindow(projectId) {
     const pid = projectId || currentProjectId();
     if (!pid) return;
@@ -893,7 +883,6 @@
     onNewProject: () => YAH.modals.openNewProject(),
     onNewTask: projectId => createTask(projectId),
     onEnv: projectId => openEnvWindow(projectId),
-    onTaskMemory: projectId => openMemoryWindow(projectId),
     onWorkMemory: projectId => openWorkMemoryWindow(projectId),
     onConversationContextMenu: (conversationId, x, y) => {
       YAH.contextmenu.open([

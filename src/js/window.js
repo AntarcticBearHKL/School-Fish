@@ -12,12 +12,6 @@
   const subrail = document.getElementById('subrail');
   const subcontent = document.getElementById('subcontent');
 
-  const CHECK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
-  const FOLDER_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/></svg>';
-  const FILE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/></svg>';
-  const CARET_SVG = '<svg class="tree-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 2.5L7.7 6 4.2 9.5"/></svg>';
-  const REFRESH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>';
-
   // Wait for every Alibaba PuHuiTi weight used by the UI before painting or
   // revealing a freshly opened child window, so text never swaps from a
   // fallback font after the window appears.
@@ -36,13 +30,6 @@
       if (YAH.perf?.contentReady) { YAH.perf.contentReady(extra); return; }
       window.yah?.contentReady?.({ page: mode || 'window', extra });
     } catch (_) {}
-  }
-
-  function iconSvg(section) {
-    if (section === 'done') return `<span class="ico done">${CHECK_SVG}</span>`;
-    if (section === 'doing') return '<span class="ico doing"></span>';
-    if (section === 'blocked') return '<span class="ico blocked">!</span>';
-    return '<span class="ico todo"></span>';
   }
 
   /* ---------------- shared window chrome ---------------- */
@@ -755,199 +742,6 @@
     load();
   }
 
-  /* ================= Memory window ================= */
-  function initMemoryWindow() {
-    const projectId = params.get('projectId') || '';
-    let memory = null;
-    let project = null;
-    let activeTab = 'goal';
-    let scanning = false;
-    const expanded = new Set();
-
-    function tabDefs() {
-      const items = Array.isArray(memory?.items) ? memory.items : [];
-      const count = section => items.filter(item => item.section === section).length;
-      return [
-        { key: 'goal', label: '目标' },
-        { key: 'doing', label: '进行中', count: count('doing'), dot: 'doing' },
-        { key: 'blocked', label: '阻塞', count: count('blocked'), dot: 'blocked' },
-        { key: 'todo', label: '待办', count: count('todo') },
-        { key: 'done', label: '已完成', count: count('done'), dot: 'done' },
-        { key: 'decisions', label: '决策', count: Array.isArray(memory?.decisions) ? memory.decisions.length : 0 },
-        { key: 'structure', label: '项目结构', count: Number(memory?.structure?.topCount) || 0 },
-      ];
-    }
-
-    function itemRows(section) {
-      const items = (memory?.items || []).filter(item => item.section === section);
-      if (!items.length) return '<div class="pane-empty">—</div>';
-      const rows = items.map(item => {
-        const tone = item.tagTone === 'warn' ? 'warn' : item.tagTone === 'decision' ? 'decision' : '';
-        const cls = `mrow ${section}${item.blockId ? ' clickable' : ''}`;
-        const attrs = item.blockId ? ` data-open-block="${esc(item.blockId)}" data-open-conversation="${esc(item.conversationId || '')}"` : '';
-        return `<div class="${cls}"${attrs}>
-          ${iconSvg(section)}
-          <span class="mtext">${esc(item.text)}</span>
-          ${item.tag ? `<span class="mtag ${tone}">${esc(item.tag)}</span>` : ''}
-        </div>`;
-      }).join('');
-      return `<div class="mlist">${rows}</div>`;
-    }
-
-    function decisionRows() {
-      const decisions = Array.isArray(memory?.decisions) ? memory.decisions : [];
-      if (!decisions.length) return '<div class="pane-empty">—</div>';
-      return `<div class="mlist">${decisions.map(item => {
-        const cls = `mrow${item.blockId ? ' clickable' : ''}`;
-        const attrs = item.blockId ? ` data-open-block="${esc(item.blockId)}" data-open-conversation="${esc(item.conversationId || '')}"` : '';
-        return `<div class="${cls}"${attrs}>
-          <span class="mdot"></span>
-          <span class="mtext">${esc(item.text)}</span>
-          ${item.tag ? `<span class="mtag decision">${esc(item.tag)}</span>` : ''}
-        </div>`;
-      }).join('')}</div>`;
-    }
-
-    function treeRows(nodes, prefix = '') {
-      return (nodes || []).map((node, index) => {
-        const key = `${prefix}${index}`;
-        const isDir = node.type === 'dir';
-        const children = Array.isArray(node.children) ? node.children : [];
-        const hasChildren = isDir && children.length > 0;
-        const open = hasChildren && expanded.has(key);
-        const name = `${node.name}${isDir ? '/' : ''}`;
-        const note = isDir && node.count != null ? `${node.count} 文件` : '';
-        const rowClass = `tree-row ${hasChildren ? 'folder' : 'leaf'} ${isDir ? '' : 'file'}${open ? ' open' : ''}`;
-        const row = `<div class="${rowClass}"${hasChildren ? ` data-tree-key="${key}"` : ''}>
-          ${CARET_SVG}
-          <span class="tree-ico">${isDir ? FOLDER_SVG : FILE_SVG}</span>
-          <span class="tree-name">${esc(name)}</span>
-          <span class="tree-note">${esc(note)}</span>
-        </div>`;
-        if (!hasChildren) return row;
-        return `${row}<div class="tree-children">${treeRows(children, `${key}.`)}</div>`;
-      }).join('');
-    }
-
-    function structurePane() {
-      const structure = memory?.structure || { root: project?.name || '', path: '', topCount: 0, nodes: [] };
-      const keyInfo = Array.isArray(memory?.keyInfo) ? memory.keyInfo : [];
-      const nodes = Array.isArray(structure.nodes) ? structure.nodes : [];
-      const rootName = structure.root || project?.name || '';
-      const tree = `<div class="tree">
-        <div class="tree-row root leaf"><span class="tree-caret"></span><span class="tree-ico">${FOLDER_SVG}</span><span class="tree-name">${esc(rootName)}/</span><span class="tree-note">${esc(String(structure.topCount || nodes.length || 0))} 项</span></div>
-        ${treeRows(nodes)}
-      </div>`;
-      return `<div class="pane">
-        <div class="struct-bar"><button class="subbtn" id="scanBtn" type="button"${scanning ? ' disabled' : ''}>${REFRESH_SVG}<span>${scanning ? '扫描中' : '重新扫描'}</span></button></div>
-        ${tree}
-        ${keyInfo.length ? `<div class="struct-foot"><span class="struct-foot-label">关键信息</span>${keyInfo.map(value => `<span class="code" title="${esc(value)}">${esc(value)}</span>`).join('')}</div>` : ''}
-      </div>`;
-    }
-
-    function contentFor(tabKey) {
-      if (tabKey === 'goal') {
-        if (!memory?.goal) return '<div class="pane pane-empty">—</div>';
-        return `<div class="pane goal-pane">${memory.goalSource ? `<div><span class="goal-source">${esc(memory.goalSource)}</span></div>` : ''}<div class="goal-text">${esc(memory.goal)}</div></div>`;
-      }
-      if (tabKey === 'decisions') return `<div class="pane">${decisionRows()}</div>`;
-      if (tabKey === 'structure') return structurePane();
-      return `<div class="pane">${itemRows(tabKey)}</div>`;
-    }
-
-    function renderRail() {
-      const railScrollTop = subrail.scrollTop;
-      const title = `<div class="subrail-title"><span class="subrail-dot"></span><span>短期记忆</span><span class="subrail-ver">v${esc(String(memory?.version || 0))}</span></div>`;
-      const tabs = tabDefs().map(tab => `<button class="subtab${tab.key === activeTab ? ' active' : ''}" type="button" data-key="${esc(tab.key)}" title="${esc(tab.label)}">${tab.dot ? `<span class="subtab-dot ${tab.dot}"></span>` : ''}<span class="subtab-label">${esc(tab.label)}</span>${tab.count !== undefined ? `<span class="subtab-count">${esc(String(tab.count))}</span>` : ''}</button>`).join('');
-      subrail.innerHTML = `${title}<div class="subrail-tabs">${tabs}</div>`;
-      subrail.querySelectorAll('.subtab').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (activeTab === btn.dataset.key) return;
-          activeTab = btn.dataset.key;
-          renderRail();
-          renderContent(true);
-        });
-      });
-      subrail.scrollTop = railScrollTop;
-    }
-
-    function bindTree() {
-      subcontent.querySelectorAll('.tree-row.folder[data-tree-key]').forEach(row => {
-        row.addEventListener('click', () => {
-          const key = row.dataset.treeKey;
-          if (expanded.has(key)) expanded.delete(key); else expanded.add(key);
-          renderContent(false);
-        });
-      });
-    }
-
-    function bindScan() {
-      const btn = subcontent.querySelector('#scanBtn');
-      if (!btn) return;
-      btn.addEventListener('click', async () => {
-        if (scanning) return;
-        scanning = true;
-        renderContent(false);
-        try {
-          const res = await api.rescanMemory(projectId);
-          memory = res.memory || memory;
-        } catch (_) { /* keep current view */ }
-        scanning = false;
-        renderRail();
-        renderContent(false);
-      });
-    }
-
-    function bindRows() {
-      subcontent.querySelectorAll('[data-open-block]').forEach(row => {
-        row.addEventListener('click', () => {
-          openBlockWindow(row.dataset.openBlock, row.dataset.openConversation || '', projectId);
-        });
-      });
-    }
-
-    function renderContent(resetScroll = false) {
-      const scrollTop = subcontent.scrollTop;
-      subcontent.innerHTML = contentFor(activeTab);
-      bindTree();
-      bindScan();
-      bindRows();
-      subcontent.scrollTop = resetScroll ? 0 : scrollTop;
-    }
-
-    function render(resetScroll = false) {
-      const defs = tabDefs();
-      if (!defs.some(tab => tab.key === activeTab)) activeTab = 'goal';
-      renderRail();
-      renderContent(resetScroll);
-    }
-
-    async function load() {
-      try {
-        const [memRes, projRes] = await Promise.all([api.getMemory(projectId), api.listProjects()]);
-        memory = memRes.memory || null;
-        project = (projRes.projects || []).find(item => item.id === projectId) || null;
-        render(true);
-        signalWindowReady();
-      } catch (_) {
-        renderEmpty('—');
-        signalWindowReady();
-      }
-    }
-
-    api.subscribeEvents(event => {
-      if (event.type === 'memory' && event.projectId === projectId) {
-        memory = event.memory || null;
-        render(false);
-      } else if (event.type === 'projects' && projectId) {
-        const matched = (event.projects || []).find(item => item.id === projectId);
-        if (matched) { project = matched; if (activeTab === 'structure') render(false); }
-      }
-    });
-
-    load();
-  }
-
   /* ================= Work memory / Block retrieval window ================= */
   // Replaces the old project long-term memory window. Lists work_index rows,
   // offers a manual query box that simulates the LLM work_search tool, and
@@ -1404,7 +1198,6 @@
     loadList(false);
   }
 
-  /* ================= Agent memory window ================= */
   /* ================= Final report window ================= */
   function initReportWindow() {
     const blockId = String(params.get('blockId') || '').trim();
@@ -2157,7 +1950,6 @@
   YAH.perf?.mark?.('skeleton-rendered');
   YAH.perf?.paint?.('first-paint');
   if (mode === 'block') initBlockWindow();
-  else if (mode === 'memory') initMemoryWindow();
   else if (mode === 'work-memory') initWorkMemoryWindow();
   else if (mode === 'agent-config') {
     document.title = 'Agent';

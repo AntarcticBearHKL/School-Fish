@@ -265,7 +265,6 @@
             <span class="root-title">${esc(title)}</span>
             ${branch ? `<span class="root-branch" title="画布分支 ${esc(branch)}">${esc(branch)}</span>` : ''}
           </button>
-          <button class="root-memory-btn" type="button" data-task-memory="${esc(project.id)}" data-tip="短期记忆" aria-label="短期记忆">${ICONS.memory}</button>
         </div>`;
       }).join('');
       return `<section class="project-group${collapsed ? ' collapsed' : ''}" data-project="${esc(project.id)}">
@@ -359,12 +358,6 @@
     if (workMemory) {
       ev.stopPropagation();
       callbacks.onWorkMemory?.(workMemory.dataset.workMemory);
-      return;
-    }
-    const taskMemory = ev.target.closest('[data-task-memory]');
-    if (taskMemory) {
-      ev.stopPropagation();
-      callbacks.onTaskMemory?.(taskMemory.dataset.taskMemory);
       return;
     }
     const row = ev.target.closest('[data-conversation]');

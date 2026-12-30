@@ -62,15 +62,11 @@ function syncProjects() {
   const normalIds = new Set(normal.map(item => item.id));
   const paired = store.listConversations(project.id)
     .filter(conv => conv.rhsiMeta?.source === 'paired');
+  // Existing paired tasks (if any) are kept in sync by title only; missing
+  // ones are never auto-created. RHSI is empty by default.
   for (const item of normal) {
     const existing = paired.find(conv => conv.rhsiScope === item.id);
-    if (!existing) {
-      store.createConversation(project.id, item.name, {
-        status: 'done',
-        rhsiScope: item.id,
-        rhsiMeta: { source: 'paired', projectId: item.id },
-      });
-    } else if (existing.title !== item.name) {
+    if (existing && existing.title !== item.name) {
       store.updateConversationTitle(existing.id, item.name);
     }
   }
@@ -84,10 +80,10 @@ function syncProjects() {
 }
 
 function ensure() {
-  const project = ensureRhsiProject();
-  ensureGlobalAudit(project);
-  syncProjects();
-  return project;
+  // RHSI starts empty: do not auto-create a global audit task or paired
+  // per-project tasks. Tasks are only created when the user explicitly adds
+  // one to the RHSI project.
+  return ensureRhsiProject();
 }
 
 module.exports = {

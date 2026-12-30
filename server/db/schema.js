@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 42;
+const SCHEMA_VERSION = 43;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -154,13 +154,6 @@ CREATE TABLE IF NOT EXISTS skill_versions (
   PRIMARY KEY (skill_id, version)
 );
 
-CREATE TABLE IF NOT EXISTS project_memory (
-  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-  version INTEGER NOT NULL DEFAULT 1,
-  data TEXT NOT NULL DEFAULT '{}',
-  updated_at INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS work_index (
   block_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL DEFAULT '',
@@ -300,7 +293,7 @@ function ensureSchema() {
         }
       }
       if (version < 5) {
-        // v5: requirement lifecycle columns + project-level short-term memory.
+        // v5: requirement lifecycle columns.
         const convCols = db.prepare('PRAGMA table_info(conversations)').all().map(col => col.name);
         if (!convCols.includes('status')) db.exec("ALTER TABLE conversations ADD COLUMN status TEXT NOT NULL DEFAULT 'done'");
         if (!convCols.includes('requirement_input')) db.exec("ALTER TABLE conversations ADD COLUMN requirement_input TEXT NOT NULL DEFAULT ''");
@@ -320,17 +313,11 @@ function ensureSchema() {
         if (!projectCols.includes('env')) db.exec("ALTER TABLE projects ADD COLUMN env TEXT NOT NULL DEFAULT '[]'");
         const projectRows = db.prepare('SELECT id, name, directories, env FROM projects').all();
         for (const row of projectRows) {
-          let memoryEnv = [];
-          try {
-            const mem = db.prepare('SELECT data FROM project_memory WHERE project_id = ?').get(row.id);
-            const data = mem?.data ? JSON.parse(mem.data) : null;
-            memoryEnv = normalizeEnv(data?.env);
-          } catch (_) { memoryEnv = []; }
           let currentEnv = [];
           try { currentEnv = normalizeEnv(JSON.parse(row.env || '[]')); } catch (_) { currentEnv = []; }
           let directories = [];
           try { directories = JSON.parse(row.directories || '[]'); } catch (_) { directories = []; }
-          const merged = mergeDefaultEnv(normalizeEnv([...memoryEnv, ...currentEnv]), { name: row.name, directories });
+          const merged = mergeDefaultEnv(normalizeEnv(currentEnv), { name: row.name, directories });
           db.prepare('UPDATE projects SET env = ? WHERE id = ?').run(JSON.stringify(merged), row.id);
         }
       }
@@ -532,7 +519,7 @@ function ensureSchema() {
         // v16: skills are split into system skills (owner_agent_id NULL) and
         // per-agent skills (owner_agent_id = agent id). Remove every legacy
         // agent role skill except the worker skill, and rename 工作者 -> worker
-        // in the worker skill content and stored short-term memory tags.
+        // in the worker skill content.
         const { parseSkillContent, hashSkillItems } = require('./skills');
         const skillCols = db.prepare('PRAGMA table_info(skills)').all().map(col => col.name);
         if (!skillCols.includes('owner_agent_id')) db.exec('ALTER TABLE skills ADD COLUMN owner_agent_id TEXT');
@@ -551,24 +538,10 @@ function ensureSchema() {
             updateVersion.run(name, row.description || '', content, hashSkillItems(parseSkillContent(content)), row.skill_id, row.version);
           }
         }
-        const memoryRows = db.prepare('SELECT project_id, data FROM project_memory').all();
-        const updateMemory = db.prepare('UPDATE project_memory SET data = ?, updated_at = ? WHERE project_id = ?');
-        for (const row of memoryRows) {
-          let data;
-          try { data = JSON.parse(row.data || '{}'); } catch (_) { continue; }
-          if (!data || typeof data !== 'object') continue;
-          let changed = false;
-          const renameTag = item => {
-            if (item && item.tag === '工作者') { item.tag = 'worker'; changed = true; }
-          };
-          if (Array.isArray(data.items)) data.items.forEach(renameTag);
-          if (Array.isArray(data.decisions)) data.decisions.forEach(renameTag);
-          if (changed) updateMemory.run(JSON.stringify(data), now(), row.project_id);
-        }
       }
       if (version > 0 && version < 17) {
         // v17: the worker display name is capitalized to Worker in the agent
-        // skill (name + prompt text) and stored short-term memory tags.
+        // skill (name + prompt text).
         const { parseSkillContent, hashSkillItems } = require('./skills');
         const workerVersions = db.prepare("SELECT skill_id, version, name, description, content FROM skill_versions WHERE skill_id = 'agent.worker'").all();
         const updateVersion = db.prepare('UPDATE skill_versions SET name = ?, description = ?, content = ?, content_hash = ? WHERE skill_id = ? AND version = ?');
@@ -578,20 +551,6 @@ function ensureSchema() {
           if (name !== row.name || content !== row.content) {
             updateVersion.run(name, row.description || '', content, hashSkillItems(parseSkillContent(content)), row.skill_id, row.version);
           }
-        }
-        const memoryRows = db.prepare('SELECT project_id, data FROM project_memory').all();
-        const updateMemory = db.prepare('UPDATE project_memory SET data = ?, updated_at = ? WHERE project_id = ?');
-        for (const row of memoryRows) {
-          let data;
-          try { data = JSON.parse(row.data || '{}'); } catch (_) { continue; }
-          if (!data || typeof data !== 'object') continue;
-          let changed = false;
-          const renameTag = item => {
-            if (item && item.tag === 'worker') { item.tag = 'Worker'; changed = true; }
-          };
-          if (Array.isArray(data.items)) data.items.forEach(renameTag);
-          if (Array.isArray(data.decisions)) data.decisions.forEach(renameTag);
-          if (changed) updateMemory.run(JSON.stringify(data), now(), row.project_id);
         }
       }
       if (version > 0 && version < 18) {
@@ -1403,6 +1362,11 @@ function ensureSchema() {
             db.prepare('UPDATE blocks SET tools = ? WHERE id = ?').run(JSON.stringify(nextTools), row.id);
           }
         }
+      }
+      if (version > 0 && version < 43) {
+        // v43: the short-term project memory feature was removed; drop its
+        // storage table. Long-term memory lives in work_index.
+        db.exec('DROP TABLE IF EXISTS project_memory');
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

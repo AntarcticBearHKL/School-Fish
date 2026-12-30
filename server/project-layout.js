@@ -1,7 +1,6 @@
 'use strict';
 
 // Storage layout under <dataDir>:
-//   memory/<project>/             short-term project memory (work index lives in SQLite)
 //   agent/_system/<role>/         System Agent template (default prompts/tools for new projects)
 //   agent/<project>/<role>/       per-project Agent memory + custom tools (orch / worker)
 // Project code itself lives in the project's own directories. When a project
@@ -12,7 +11,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const connection = require('./db/connection');
 
-const MEMORY_DIR = 'memory';
 const AGENT_DIR = 'agent';
 const SYSTEM_AGENT_DIR = '_system';
 
@@ -24,7 +22,6 @@ function basePaths() {
   const root = dataDir();
   return {
     root,
-    memoryRoot: path.join(root, MEMORY_DIR),
     agentRoot: path.join(root, AGENT_DIR),
   };
 }
@@ -81,7 +78,6 @@ function pathsForProject(project, projects = []) {
   const name = folderNameFor(project, projects);
   return {
     name,
-    memoryDir: path.join(base.memoryRoot, name),
     projectAgentDir: path.join(base.agentRoot, name),
     workspaceDir: workspaceDirFor(project),
     gitDir: gitDirFor(project),
@@ -90,7 +86,6 @@ function pathsForProject(project, projects = []) {
 
 function ensureBaseLayout() {
   const base = basePaths();
-  fs.mkdirSync(base.memoryRoot, { recursive: true });
   fs.mkdirSync(base.agentRoot, { recursive: true });
   return base;
 }
@@ -113,7 +108,6 @@ function ensureProjectGit(project) {
 function ensureProjectLayout(project, projects = []) {
   ensureBaseLayout();
   const paths = pathsForProject(project, projects);
-  fs.mkdirSync(paths.memoryDir, { recursive: true });
   fs.mkdirSync(paths.projectAgentDir, { recursive: true });
   const git = ensureProjectGit(project);
   let mainBranch = '';
@@ -144,7 +138,6 @@ function syncProjectLayout(previous, current, projectsBefore = [], projectsAfter
   if (previous && current) {
     const oldPaths = pathsForProject(previous, projectsBefore);
     const newPaths = pathsForProject(current, projectsAfter);
-    renameDirIfNeeded(oldPaths.memoryDir, newPaths.memoryDir);
     renameDirIfNeeded(oldPaths.projectAgentDir, newPaths.projectAgentDir);
     if (previous.name !== current.name) {
       try { require('./worktrees').renameProjectWorktrees(previous, current, projectsBefore, projectsAfter); }
@@ -159,13 +152,11 @@ function removeProjectLayout(project, projects = []) {
   const paths = pathsForProject(project, projects);
   try { require('./worktrees').removeProjectWorktrees(project, projects); }
   catch (error) { console.error('project worktree cleanup failed:', error?.message || error); }
-  fs.rmSync(paths.memoryDir, { recursive: true, force: true });
   fs.rmSync(paths.projectAgentDir, { recursive: true, force: true });
   return true;
 }
 
 module.exports = {
-  MEMORY_DIR,
   AGENT_DIR,
   SYSTEM_AGENT_DIR,
   dataDir,

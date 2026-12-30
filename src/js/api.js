@@ -51,8 +51,6 @@
     publishConversation: (conversationId, targetBranch) => request('POST', `/api/conversations/${encodeURIComponent(conversationId)}/publish`, { targetBranch }),
     createTask: (projectId, payload = {}) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/conversations`, payload),
     createRequirement: (projectId, conversationId, input) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/requirements`, { conversationId, input }),
-    getMemory: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/memory`),
-    rescanMemory: (projectId) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/memory/rescan`, {}),
     getAgentMemory: (agentId) => request('GET', `/api/agents/${encodeURIComponent(agentId)}/memory`),
     getAgentMemoryFile: (agentId, filePath) => request('GET', `/api/agents/${encodeURIComponent(agentId)}/memory/file?path=${encodeURIComponent(filePath)}`),
     getWorkIndex: (projectId, includeArchived = true) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/work-index${includeArchived ? '' : '?includeArchived=false'}`),

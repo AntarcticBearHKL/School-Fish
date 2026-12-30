@@ -10,7 +10,6 @@ const agents = require('./agents');
 const agentTools = require('./agent-tools');
 const providerStore = require('./provider-store');
 const providerRuntimeService = require('./provider-runtime-service');
-const memory = require('./memory');
 const workIndex = require('./work-index');
 const workAsk = require('./work-ask');
 const publish = require('./publish');
@@ -417,21 +416,6 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'requirements' && !segments[4] && method === 'POST') {
     const result = engine.createRequirement(segments[2], body.conversationId, body.input);
     return json(res, 201, result);
-  }
-  if (segments[1] === 'projects' && segments[2] && segments[3] === 'memory' && !segments[4] && method === 'GET') {
-    const project = store.getProject(segments[2]);
-    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-    // Serve the cached memory immediately; only compute on demand for a fresh
-    // project that has never been materialized yet.
-    let mem = memory.getMemory(segments[2]);
-    if (!mem || !mem.version) mem = memory.computeProjectMemory(segments[2]) || mem;
-    return json(res, 200, { memory: mem });
-  }
-  if (segments[1] === 'projects' && segments[2] && segments[3] === 'memory' && segments[4] === 'rescan' && method === 'POST') {
-    const project = store.getProject(segments[2]);
-    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-    const mem = memory.rescanProject(segments[2]) || memory.getMemory(segments[2]);
-    return json(res, 200, { memory: mem });
   }
   if (pathname === '/api/work/ask-default' && method === 'GET') {
     return json(res, 200, { prompt: workAsk.WORK_ASK_PROMPT });

@@ -224,8 +224,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .project-icon-btn { position: relative; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--dim); transition: background 120ms ease, color 120ms ease; }
 .project-icon-btn:hover, .project-icon-btn:focus-visible { background: #eef1f4; color: var(--text); outline: none; }
 .project-icon-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.project-icon-btn::after, .root-memory-btn::after { content: attr(data-tip); position: absolute; top: calc(100% + 7px); right: 0; z-index: 45; padding: 4px 8px; border-radius: 6px; background: #2f343b; color: #fff; font-size: 11px; font-weight: 400; line-height: 1.35; white-space: nowrap; opacity: 0; pointer-events: none; transform: translateY(-2px); transition: opacity 110ms ease, transform 110ms ease; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18); }
-.project-icon-btn:hover::after, .project-icon-btn:focus-visible::after, .root-memory-btn:hover::after, .root-memory-btn:focus-visible::after { opacity: 1; transform: translateY(0); }
+.project-icon-btn::after { content: attr(data-tip); position: absolute; top: calc(100% + 7px); right: 0; z-index: 45; padding: 4px 8px; border-radius: 6px; background: #2f343b; color: #fff; font-size: 11px; font-weight: 400; line-height: 1.35; white-space: nowrap; opacity: 0; pointer-events: none; transform: translateY(-2px); transition: opacity 110ms ease, transform 110ms ease; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18); }
+.project-icon-btn:hover::after, .project-icon-btn:focus-visible::after { opacity: 1; transform: translateY(0); }
 
 /* level 2: tasks inside a project (one level shallower: 22px left padding) */
 .project-roots { display: flex; flex-direction: column; gap: 1px; padding: 1px 0 5px; }
@@ -238,10 +238,6 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .root-item:hover .root-branch, .root-item.active .root-branch { opacity: 1; }
 .root-row:hover, .root-item:hover .root-row { color: var(--dim); }
 .root-item.active .root-row { color: var(--dim); font-weight: 400; }
-.root-memory-btn { position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; border-radius: 6px; color: var(--faint); opacity: 1; transition: background 120ms ease, color 120ms ease; }
-.root-memory-btn:hover, .root-memory-btn:focus-visible { background: #eef1f4; color: var(--text); outline: none; }
-.root-memory-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-
 /* Skeleton loading (detached windows open immediately, content fills async). */
 @keyframes skShimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
 .sk-line { display: block; height: 10px; border-radius: 999px; background: linear-gradient(90deg, #eef1f4 25%, #f7f9fb 40%, #eef1f4 60%); background-size: 400% 100%; animation: skShimmer 1.35s ease infinite; }

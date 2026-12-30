@@ -532,12 +532,6 @@ if (gotLock) {
       const query = `blockId=${encodeURIComponent(blockId)}&conversationId=${encodeURIComponent(conversationId)}&projectId=${encodeURIComponent(projectId)}&shell=electron`;
       return openChildWindow(`compact:${blockId}`, query, { title: '压缩节点', page: 'compact.html', width: 1080, height: 720, minWidth: 760, minHeight: 520 });
     });
-    ipcMain.handle('window:open-memory', (_event, payload = {}) => {
-      const projectId = String(payload?.projectId || '').trim();
-      if (!projectId) return { ok: false };
-      const query = `window=memory&projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`memory:${projectId}`, query, { title: '短期记忆', width: 860, height: 620, minWidth: 600, minHeight: 420 });
-    });
     ipcMain.handle('window:open-work-memory', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();
       if (!projectId) return { ok: false };

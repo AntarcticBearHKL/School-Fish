@@ -10,7 +10,6 @@ const blocks = require('./db/blocks');
 const calls = require('./db/calls');
 const notifications = require('./db/notifications');
 const skills = require('./db/skills');
-const memory = require('./db/memory');
 const automations = require('./db/automations');
 const sandbox = require('./db/sandbox');
 
@@ -38,7 +37,6 @@ const api = {
   ...calls,
   ...notifications,
   ...skills,
-  ...memory,
   ...automations,
   ...sandbox,
 };

@@ -1,13 +1,11 @@
 'use strict';
 
 const lifecycle = require('./lifecycle');
-const memory = require('../memory');
 const submit = require('./submit');
 const events = require('./events');
 const groupManager = require('../group-manager');
 
 function init() {
-  memory.init();
   groupManager.init();
   lifecycle.init();
 }
