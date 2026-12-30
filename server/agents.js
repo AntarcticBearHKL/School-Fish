@@ -23,7 +23,8 @@ const agentScope = require('./agent-scope');
 const projectLayout = require('./project-layout');
 const {
   AGENTS,
-  GLOBAL_TOOLS,
+  WORKER_TOOLS,
+  ORCH_TOOLS,
   WORKER_REQUIRED_SKILLS,
   ORCH_REQUIRED_SKILLS,
   SUMMARY_CONTENT,
@@ -95,7 +96,9 @@ function toolsForAgent(agentId) {
     seen.add(value);
     names.push(value);
   };
-  for (const name of GLOBAL_TOOLS) push(name);
+  const parsed = agentScope.parseAgentKey(agentId);
+  const role = parsed?.role || agentScope.normalizeRole(agentId, 'worker');
+  for (const name of (role === 'orch' ? ORCH_TOOLS : WORKER_TOOLS)) push(name);
   for (const name of agentTools.customToolNames(agentId)) push(name);
   return names;
 }

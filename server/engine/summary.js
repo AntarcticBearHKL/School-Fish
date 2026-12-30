@@ -114,6 +114,37 @@ function tryJson(text) {
   try { return JSON.parse(text); } catch (_) { return null; }
 }
 
+// LLMs occasionally emit raw newlines/tabs inside JSON strings or trailing
+// commas. Repair those local issues before giving up on the structured review.
+function repairJsonText(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (const ch of String(text || '')) {
+    if (inString) {
+      if (escaped) { out += ch; escaped = false; continue; }
+      if (ch === '\\') { out += ch; escaped = true; continue; }
+      if (ch === '"') { out += ch; inString = false; continue; }
+      if (ch === '\n') { out += '\\n'; continue; }
+      if (ch === '\r') { out += '\\r'; continue; }
+      if (ch === '\t') { out += '\\t'; continue; }
+      out += ch;
+      continue;
+    }
+    if (ch === '"') { out += ch; inString = true; continue; }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
+
+function parseJsonLoose(text) {
+  const direct = tryJson(text);
+  if (direct && typeof direct === 'object' && !Array.isArray(direct)) return direct;
+  const repaired = tryJson(repairJsonText(text));
+  if (repaired && typeof repaired === 'object' && !Array.isArray(repaired)) return repaired;
+  return null;
+}
+
 // The Work Summary Skill asks for strict JSON { summary, facts, keywords }.
 // Be tolerant of code fences and stray prose around the object, but a plain
 // non-JSON answer is rejected so the review is retried instead of storing junk.
@@ -122,13 +153,13 @@ function parseStructuredSummary(raw) {
   if (!trimmed) throw new Error('summary model returned empty text');
   const fenced = trimmed.match(/^```[a-zA-Z0-9_-]*\s*([\s\S]*?)\s*```$/);
   const body = fenced ? fenced[1].trim() : trimmed;
-  let parsed = tryJson(body);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  let parsed = parseJsonLoose(body);
+  if (!parsed) {
     const start = body.indexOf('{');
     const end = body.lastIndexOf('}');
-    parsed = start >= 0 && end > start ? tryJson(body.slice(start, end + 1)) : null;
+    parsed = start >= 0 && end > start ? parseJsonLoose(body.slice(start, end + 1)) : null;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  if (!parsed) {
     throw new Error('summary model did not return a valid JSON object');
   }
   const summary = String(parsed.summary ?? '').replace(/\s+/g, ' ').trim();
@@ -185,7 +216,10 @@ async function runSummary(blockId, generation) {
       if (!skill) throw new Error('no work-summary Skill found for this Agent');
       const system = (Array.isArray(skill.content) ? skill.content.join('\n') : String(skill.content || '')).trim();
       const candidates = earlierKnowledge(projectId, blockId);
-      const input = buildSummaryInput(block, candidates);
+      const baseInput = buildSummaryInput(block, candidates);
+      const input = attempt === 0
+        ? baseInput
+        : `${baseInput}\n\n## 重试要求\n上一次输出不是合法 JSON。请只输出一个紧凑、合法、完整的 JSON 对象，键为 summary、facts、keywords、relations、agentMemory；不要输出任何其他文字，facts 条目保持简洁但完整，避免输出被截断。`;
       const result = await model.streamModel({
         messages: [
           { role: 'system', content: system },
@@ -194,7 +228,9 @@ async function runSummary(blockId, generation) {
         tools: [],
         reasoningEffort: 'low',
         task: 'chat',
-        maxTokens: 4000,
+        // Structured reviews (all facts + relations + agentMemory) can be
+        // long; 4000 tokens occasionally truncated the JSON mid-object.
+        maxTokens: 8000,
         sessionId: blockId,
       });
       const fresh = store.getBlock(blockId);

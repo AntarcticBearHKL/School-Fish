@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 46;
+const SCHEMA_VERSION = 48;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -1629,6 +1629,56 @@ function ensureSchema() {
           const ts = now();
           db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
             row.id, version, latest?.name || 'Orchestrator', latest?.description || '', serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'goal loop workflow v2: progress + requirement report'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
+      }
+      if (version > 0 && version < 47) {
+        // v47: goal-loop prompt now requires every unfinished goal to be
+        // covered by at least one dispatched task (matching dispatch_tasks
+        // coverage enforcement).
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.orch' OR id LIKE 'agent.%.orch'`).all();
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const nextItems = [];
+          let skipping = false;
+          for (const line of current) {
+            const text = String(line);
+            if (text.trim() === '## 目标循环') { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text.trim())) skipping = false;
+            if (!skipping) nextItems.push(line);
+          }
+          nextItems.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          if (latest && JSON.stringify(current) === JSON.stringify(nextItems)) continue;
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Orchestrator', latest?.description || '', serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'goal loop: require full goal coverage'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
+      }
+      if (version > 0 && version < 48) {
+        // v48: Worker prompts explicitly state that goal_board and send_report
+        // belong only to Orchestrator (Worker tasks must never touch the board).
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const marker = '目标板（goal_board）和完成报告（send_report）只属于 Orchestrator';
+        const workerLine = '- 目标板（goal_board）和完成报告（send_report）只属于 Orchestrator；Worker 只执行分配到的任务，不要操作目标板或发送报告。';
+        const workerRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.worker' OR id LIKE 'agent.%.worker'`).all();
+        for (const row of workerRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          if (current.some(line => String(line).includes(marker))) continue;
+          const nextItems = [...current, workerLine];
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Worker', latest?.description || '', serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'worker: goal_board/send_report belong to Orchestrator'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
         }

@@ -72,7 +72,8 @@ function saveBlockRelations(newerBlockId, projectId, relations) {
   const newerId = String(newerBlockId || '').trim();
   const pid = String(projectId || '').trim();
   if (!newerId) return [];
-  const newer = db.prepare('SELECT id, project_id, created_at FROM blocks WHERE id = ?').get(newerId);
+  const newer = db.prepare(`SELECT b.id, b.created_at, c.project_id
+    FROM blocks b JOIN conversations c ON c.id = b.conversation_id WHERE b.id = ?`).get(newerId);
   if (!newer) return [];
   const project = pid || newer.project_id || '';
   const seen = new Set();
@@ -84,7 +85,8 @@ function saveBlockRelations(newerBlockId, projectId, relations) {
     if (!olderId || olderId === newerId || !RELATIONS.has(relation)) continue;
     const key = `${olderId}|${relation}`;
     if (seen.has(key)) continue;
-    const older = db.prepare('SELECT id, project_id, created_at FROM blocks WHERE id = ?').get(olderId);
+    const older = db.prepare(`SELECT b.id, b.created_at, c.project_id
+      FROM blocks b JOIN conversations c ON c.id = b.conversation_id WHERE b.id = ?`).get(olderId);
     if (!older) continue;
     if (project && older.project_id && older.project_id !== project) continue;
     if (Number(older.created_at) > Number(newer.created_at)) continue;

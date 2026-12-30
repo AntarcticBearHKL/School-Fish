@@ -12,13 +12,14 @@ const GLOBAL_TOOLS = [
   'background_start', 'background_list', 'background_stop', 'background_adopt',
   'knowledge_get', 'knowledge_update', 'knowledge_delete',
   'work_search', 'work_get',
-  'goal_board',
-  'send_report',
   'dispatch_tasks',
   'tool_register', 'tool_list', 'tool_delete',
 ];
+// Goal-board inspection/updating and user completion reports belong only to
+// the Orchestrator; Worker subtasks execute tasks and never touch the board.
+const ORCH_ONLY_TOOLS = ['goal_board', 'send_report'];
 const WORKER_TOOLS = GLOBAL_TOOLS;
-const ORCH_TOOLS = GLOBAL_TOOLS;
+const ORCH_TOOLS = [...GLOBAL_TOOLS, ...ORCH_ONLY_TOOLS];
 
 // Per-Agent fixed summary Skill. It is seeded as a required Skill owned by the
 // Agent and cannot be deleted; the async Block summary round uses the Skill of
@@ -85,7 +86,7 @@ const GOAL_LOOP_PROMPT_LINES = [
   '## 目标循环',
   '- 每一轮开始时先调用 `goal_board` 查看目标板：读取原始需求（rawRequirements）和现有目标（goals，含 progress 进度与 progressNote 分析结论）。',
   '- 如果目标板上有待处理的原始需求，先把每条原始需求分解成一组相互解耦的目标，用 `goal_board` 的 add_goals 一次性写入目标板（带上 rawRequirementId；目标之间有先后依赖用 dependsOn 标明）。',
-  '- 然后查看目标板上的全部未完成目标，一口气把所有目标拆分成可并行的任务，用一次 `dispatch_tasks` 分派出去；每个任务用 goalIds 关联它推进的目标，有先后顺序的任务用 dependsOn 标明（任务序号或标题）。',
+  '- 然后查看目标板上的全部未完成目标，一口气把所有目标拆分成可并行的任务，用一次 `dispatch_tasks` 分派出去；每个任务用 goalIds 关联它推进的目标，有先后顺序的任务用 dependsOn 标明（任务序号或标题）。每个未完成目标都必须至少关联一个任务（包括验证/集成类目标也要安排对应任务），不能遗漏。',
   '- 并行任务执行完后，你首先合并所有子分支、解决冲突并完成验证；然后逐个分析哪些任务完成、哪些未完成或失败、各自产出了什么。',
   '- 接着调用 `goal_board` 的 update_goals 批量更新所有目标的实现进度：progress（0-100）、progressNote（基于任务结果的分析结论）、status（open/doing/done/blocked）；未完成的目标要继续拆分任务或补充新目标。',
   '- 如果某条原始需求的所有目标都已完成，再分析这条原始需求本身是否真正完成：没有完成就用 add_goals 为它补充新的目标并回到目标分解流程；确认完成就调用 `send_report` 向用户发放完成报告（带上 requirementId，会自动把该原始需求标记 done）。',
@@ -96,6 +97,7 @@ const WORKER_AGENT_PROMPT_APPEND = [
   '## 执行约定',
   '- 每个新节点创建时已自动分配独立的 worktree 与分支；不要重复检查、创建或修复 worktree。',
   '- 并行子任务只在分配的分支上完成并提交自己的工作，不要自行合并其他分支；合并由后续 Orchestrator 负责。',
+  '- 目标板（goal_board）和完成报告（send_report）只属于 Orchestrator；Worker 只执行分配到的任务，不要操作目标板或发送报告。',
   ...KNOWLEDGE_MEMORY_PROMPT_LINES,
   ...PARALLEL_TOOL_PROMPT,
   ...FILE_TOOL_PROMPT,
@@ -204,6 +206,7 @@ module.exports = {
   SYSTEM_SKILL_CONTENT,
   SUMMARY_CONTENT,
   GLOBAL_TOOLS,
+  ORCH_ONLY_TOOLS,
   WORKER_TOOLS,
   ORCH_TOOLS,
   WORKER_REQUIRED_SKILLS,

@@ -6,6 +6,13 @@
 // and stay open until the Orchestrator assesses requirement completion.
 const store = require('../store');
 const events = require('../engine/events');
+const agentScope = require('../agent-scope');
+
+function requireOrchestrator(ctx, toolName) {
+  const parsed = agentScope.parseAgentKey(ctx?.agentId);
+  const role = parsed?.role || agentScope.normalizeRole(ctx?.agentId, 'worker');
+  if (role !== 'orch') throw new Error(`${toolName} is only available to Orchestrator`);
+}
 
 function cleanStatus(value) {
   return String(value || '').trim().toLowerCase();
@@ -19,6 +26,7 @@ function goalBoardTool() {
     requiresApproval: false,
     timeoutMs: 30000,
     async execute(args, ctx) {
+      requireOrchestrator(ctx, 'goal_board');
       const conversationId = String(ctx?.conversationId || '').trim();
       if (!conversationId) throw new Error('goal_board requires a conversation context');
       const conv = store.getConversationRow(conversationId);

@@ -6,6 +6,7 @@
 // confirmed), which lets the goal loop stop once no other work remains.
 const store = require('../store');
 const events = require('../engine/events');
+const agentScope = require('../agent-scope');
 
 function sendReportTool() {
   return {
@@ -15,6 +16,9 @@ function sendReportTool() {
     requiresApproval: false,
     timeoutMs: 30000,
     async execute(args, ctx) {
+      const parsedAgent = agentScope.parseAgentKey(ctx?.agentId);
+      const role = parsedAgent?.role || agentScope.normalizeRole(ctx?.agentId, 'worker');
+      if (role !== 'orch') throw new Error('send_report is only available to Orchestrator');
       const conversationId = String(ctx?.conversationId || '').trim();
       if (!conversationId) throw new Error('send_report requires a conversation context');
       const conv = store.getConversationRow(conversationId);

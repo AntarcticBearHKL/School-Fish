@@ -394,7 +394,12 @@ function agentKeyForBlock(block) {
 // older blocks / future dedicated tool sets.
 function effectiveToolNamesForBlock(block) {
   const registry = require('./tools/registry');
+  const { WORKER_TOOLS, ORCH_TOOLS, ORCH_ONLY_TOOLS } = require('./agent-defaults');
   const agentId = agentKeyForBlock(block);
+  const parsed = agentScope.parseAgentKey(agentId);
+  const role = parsed?.role || agentScope.normalizeRole(block?.inputMeta?.agentId, 'worker');
+  const baseTools = role === 'orch' ? ORCH_TOOLS : WORKER_TOOLS;
+  const customNames = customToolNames(agentId);
   const names = [];
   const seen = new Set();
   const push = name => {
@@ -403,9 +408,14 @@ function effectiveToolNamesForBlock(block) {
     seen.add(value);
     names.push(value);
   };
-  for (const name of registry.names()) push(name);
-  for (const name of customToolNames(agentId)) push(name);
-  for (const name of Array.isArray(block?.tools) ? block.tools : []) push(name);
+  for (const name of baseTools) push(name);
+  for (const name of customNames) push(name);
+  // Additive snapshot for older blocks; Orchestrator-only tools are never
+  // exposed to Worker subtasks even if frozen in an older block snapshot.
+  for (const name of Array.isArray(block?.tools) ? block.tools : []) {
+    if (role !== 'orch' && ORCH_ONLY_TOOLS.includes(name)) continue;
+    if (registry.isBuiltin(name) || customNames.includes(name)) push(name);
+  }
   return names;
 }
 

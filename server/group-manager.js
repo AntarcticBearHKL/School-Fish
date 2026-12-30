@@ -278,6 +278,28 @@ function dispatchTasks(parentBlockId, args = {}) {
   const pipeline = require('./worktree-pipeline');
   const ctx = pipeline.contextForTask(parent);
   if (!ctx?.project) throw Object.assign(new Error('project not found for current node'), { status: 400 });
+  // Goal-loop conformance: every unfinished goal on the board must be covered
+  // by at least one dispatched task, and goalIds must reference real goals in
+  // this conversation.
+  const openGoals = store.listGoals({
+    projectId: ctx.project.id,
+    conversationId: parent.conversationId,
+    statuses: ['open', 'doing'],
+  });
+  const goalById = new Map(store.listGoals({ projectId: ctx.project.id, conversationId: parent.conversationId, limit: 500 }).map(goal => [goal.id, goal]));
+  for (let i = 0; i < items.length; i += 1) {
+    for (const goalId of items[i].goalIds) {
+      const goal = goalById.get(goalId);
+      if (!goal || (goal.conversationId && goal.conversationId !== parent.conversationId)) {
+        throw Object.assign(new Error(`tasks[${i}].goalIds 引用了不存在或不属于当前任务的目标：${goalId}`), { status: 400 });
+      }
+    }
+  }
+  const coveredGoalIds = new Set(items.flatMap(item => item.goalIds));
+  const uncoveredGoals = openGoals.filter(goal => !coveredGoalIds.has(goal.id));
+  if (uncoveredGoals.length) {
+    throw Object.assign(new Error(`以下未完成目标还没有对应的并行任务：${uncoveredGoals.map(goal => `${goal.id}（${goal.title}）`).join('、')}。请为每个未完成目标至少安排一个任务，并在 tasks[].goalIds 中关联后再调用 dispatch_tasks。`), { status: 400 });
+  }
   if (!ctx.path || !ctx.worktreeId) throw Object.assign(new Error('current node has no worktree to fork subtasks from'), { status: 400 });
   // A fusion Orchestrator must merge every branch of its previous parallel
   // round itself before it is allowed to dispatch the next round.
