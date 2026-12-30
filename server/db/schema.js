@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 40;
+const SCHEMA_VERSION = 41;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -245,6 +245,30 @@ CREATE TABLE IF NOT EXISTS automation_runs (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_automation_runs_created ON automation_runs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS sandbox_chains (
+  chain_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  network_mode TEXT NOT NULL DEFAULT 'internet',
+  readonly_paths TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sandbox_events (
+  id TEXT PRIMARY KEY,
+  ts INTEGER NOT NULL,
+  chain_id TEXT NOT NULL DEFAULT '',
+  conversation_id TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '',
+  block_id TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info',
+  source TEXT NOT NULL DEFAULT 'host',
+  data TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_sandbox_events_chain ON sandbox_events(chain_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_sandbox_events_ts ON sandbox_events(ts DESC);
 `;
 
 function ensureSchema() {
@@ -1326,6 +1350,33 @@ function ensureSchema() {
           created_at INTEGER NOT NULL
         )`);
         db.exec('CREATE INDEX IF NOT EXISTS idx_automation_runs_created ON automation_runs(created_at DESC)');
+      }
+      if (version > 0 && version < 41) {
+        // v41: per-chain sandbox policy (network mode + extra read-only paths)
+        // and background sandbox audit events.
+        db.exec(`CREATE TABLE IF NOT EXISTS sandbox_chains (
+          chain_id TEXT PRIMARY KEY,
+          conversation_id TEXT NOT NULL DEFAULT '',
+          project_id TEXT NOT NULL DEFAULT '',
+          network_mode TEXT NOT NULL DEFAULT 'internet',
+          readonly_paths TEXT NOT NULL DEFAULT '[]',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )`);
+        db.exec(`CREATE TABLE IF NOT EXISTS sandbox_events (
+          id TEXT PRIMARY KEY,
+          ts INTEGER NOT NULL,
+          chain_id TEXT NOT NULL DEFAULT '',
+          conversation_id TEXT NOT NULL DEFAULT '',
+          project_id TEXT NOT NULL DEFAULT '',
+          block_id TEXT NOT NULL DEFAULT '',
+          type TEXT NOT NULL,
+          severity TEXT NOT NULL DEFAULT 'info',
+          source TEXT NOT NULL DEFAULT 'host',
+          data TEXT NOT NULL DEFAULT '{}'
+        )`);
+        db.exec('CREATE INDEX IF NOT EXISTS idx_sandbox_events_chain ON sandbox_events(chain_id, ts DESC)');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_sandbox_events_ts ON sandbox_events(ts DESC)');
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

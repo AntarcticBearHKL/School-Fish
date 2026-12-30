@@ -15,6 +15,8 @@
   const chainBranchEl = document.getElementById('chain-branch');
   const chainRunDotEl = document.getElementById('chain-run-dot');
   const chainContextEl = document.getElementById('chain-context');
+  const chainContextFillEl = document.getElementById('chain-context-fill');
+  const chainContextValEl = document.getElementById('chain-context-val');
   const chainPopoverEl = document.getElementById('chain-popover');
   const chainPopoverListEl = document.getElementById('chain-popover-list');
   const reqPopoverEl = document.getElementById('req-popover');
@@ -84,6 +86,7 @@
   let activeChain = null;
   let railScrub = null;
   let lastChainNotifyKey = '';
+  let lastSandboxChainKey = '';
   let lastListScope = '';
   let chainEntryEls = new Map();
   let chainEntrySigs = new Map();
@@ -289,7 +292,27 @@
     const tokens = total >= 1000000 ? `${(total / 1000000).toFixed(total >= 10000000 ? 0 : 1)}M`
       : total >= 1000 ? `${(total / 1000).toFixed(total >= 100000 ? 0 : 1)}k`
         : String(Math.round(total));
-    return { label, title: `上下文 ${tokens} / 1M（${pct.toFixed(1)}%）` };
+    return { label, pct, title: `上下文 ${tokens} / 1M（${pct.toFixed(1)}%）` };
+  }
+
+  function setContextRing(info) {
+    const circumference = 2 * Math.PI * 6.5;
+    if (!info) {
+      if (chainContextValEl) chainContextValEl.textContent = '—';
+      if (chainContextFillEl) {
+        chainContextFillEl.style.strokeDashoffset = String(circumference);
+        chainContextFillEl.style.stroke = '';
+      }
+      if (chainContextEl) chainContextEl.title = '';
+      return;
+    }
+    if (chainContextValEl) chainContextValEl.textContent = info.label;
+    if (chainContextFillEl) {
+      const clamped = Math.max(0, Math.min(100, Number(info.pct) || 0));
+      chainContextFillEl.style.strokeDashoffset = String(circumference * (1 - clamped / 100));
+      chainContextFillEl.style.stroke = clamped >= 85 ? '#c4534a' : clamped >= 70 ? '#c98a52' : '';
+    }
+    if (chainContextEl) chainContextEl.title = info.title;
   }
 
   function setHeader(conv, allBlocks, currentChain) {
@@ -301,8 +324,7 @@
     if (chainRunDotEl) chainRunDotEl.hidden = !(currentChain && currentChain.status === 'running');
     if (chainContextEl) {
       if (!conv) {
-        chainContextEl.textContent = '—';
-        chainContextEl.title = '';
+        setContextRing(null);
       } else {
         let total = 0;
         const chainBlocks = currentChain?.blocks || [];
@@ -317,9 +339,7 @@
             if (value > 0) { total = value; break; }
           }
         }
-        const info = formatContextLabel(total);
-        chainContextEl.textContent = info.label;
-        chainContextEl.title = info.title;
+        setContextRing(formatContextLabel(total));
       }
     }
     if (!conv) {
@@ -341,7 +361,7 @@
     }
   }
 
-  function closePopovers() {
+  function closeChainMenus() {
     chainPopoverOpen = false;
     reqPopoverOpen = false;
     if (chainPopoverEl) chainPopoverEl.hidden = true;
@@ -353,9 +373,15 @@
     }
   }
 
+  function closePopovers() {
+    closeChainMenus();
+    try { YAH.sandbox?.close?.(); } catch (_) {}
+  }
+
   function setChainPopover(open) {
     const next = !!open;
     if (next) {
+      try { YAH.sandbox?.close?.(); } catch (_) {}
       reqPopoverOpen = false;
       if (reqPopoverEl) reqPopoverEl.hidden = true;
       if (reqFilterBtn) reqFilterBtn.classList.remove('on');
@@ -372,6 +398,7 @@
   function setReqPopover(open) {
     const next = !!open;
     if (next) {
+      try { YAH.sandbox?.close?.(); } catch (_) {}
       chainPopoverOpen = false;
       if (chainPopoverEl) chainPopoverEl.hidden = true;
       if (chainHeadBtn) {
@@ -657,6 +684,13 @@
     if (chainNotifyKey !== lastChainNotifyKey) {
       lastChainNotifyKey = chainNotifyKey;
       callbacks.onChainChanged?.(currentChain);
+    }
+    const sandboxChainKey = `${convId}|${chainId}`;
+    if (sandboxChainKey !== lastSandboxChainKey) {
+      lastSandboxChainKey = sandboxChainKey;
+      document.dispatchEvent(new CustomEvent('yah:chain-changed', {
+        detail: { chain: currentChain, conversation: conv },
+      }));
     }
     currentTaskTitle = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未命名任务';
     if (chainPopoverOpen) renderChainPopover(chains, allBlocks, chainId, currentTaskTitle);
@@ -1009,7 +1043,17 @@
     if (card) card.classList.remove('dragging');
   });
   chainHeadBtn?.addEventListener('click', ev => {
+    if (ev.target.closest?.('#sb-trigger, #sb-pop')) return;
     ev.stopPropagation();
+    try { YAH.sandbox?.close?.(); } catch (_) {}
+    setChainPopover(!chainPopoverOpen);
+  });
+  chainHeadBtn?.addEventListener('keydown', ev => {
+    if (ev.target !== chainHeadBtn) return;
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    try { YAH.sandbox?.close?.(); } catch (_) {}
     setChainPopover(!chainPopoverOpen);
   });
   reqFilterBtn?.addEventListener('click', ev => {
@@ -1254,6 +1298,7 @@
     openReport: openReportFor,
     openFork,
     selectChain,
+    closeChainMenus,
     getActiveChainRootId: () => activeChain?.id || '',
     getActiveChainBranch: () => activeChain?.branch || '',
     getActiveChainTailId: () => {

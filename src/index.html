@@ -74,14 +74,41 @@
               <button class="auto-foot-btn" id="auto-foot-check" type="button">立即检查</button>
             </div>
           </div>
-          <button class="chain-head" id="chain-head" type="button" title="点击切换链" aria-expanded="false">
+          <div class="chain-head" id="chain-head" role="button" tabindex="0" title="点击切换链" aria-expanded="false">
             <span class="chain-task-title" id="chain-task-title">—</span>
             <span class="chain-sub">
               <span class="chain-branch" id="chain-branch">—</span>
               <i class="chain-run-dot" id="chain-run-dot" hidden></i>
-              <span class="chain-context" id="chain-context">0%</span>
+              <button class="sb-trigger" id="sb-trigger" type="button" data-mode="internet" aria-expanded="false" aria-haspopup="dialog" title="沙箱设置" hidden>
+                <svg class="sb-shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 5 6.5v5.2c0 4.2 2.8 7.6 7 8.8 4.2-1.2 7-4.6 7-8.8V6.5Z"/><path d="M9 12.2l2.1 2.1 4-4.4"/></svg>
+                <span id="sb-label">沙箱 · 外网</span>
+                <i class="sb-dot"></i>
+                <svg class="sb-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <span class="chain-context" id="chain-context" title="上下文">
+                <svg class="chain-context-ring" viewBox="0 0 18 18" aria-hidden="true">
+                  <circle class="track" cx="9" cy="9" r="6.5"></circle>
+                  <circle class="fill" id="chain-context-fill" cx="9" cy="9" r="6.5"></circle>
+                </svg>
+                <span class="chain-context-val" id="chain-context-val">0%</span>
+              </span>
             </span>
-          </button>
+            <div class="sb-pop" id="sb-pop" role="dialog" aria-label="沙箱设置" hidden>
+              <div class="sb-pop-label">网络</div>
+              <div class="sb-seg" id="sb-seg" role="tablist">
+                <button type="button" data-mode="none">禁止网络</button>
+                <button type="button" data-mode="lan">允许内网</button>
+                <button type="button" data-mode="internet" class="on">允许外网</button>
+              </div>
+              <div class="sb-files">
+                <div class="sb-file-row"><b class="rw">可写</b><span id="sb-writable-text">用户目录 · 当前项目 · 当前 worktree</span></div>
+                <div class="sb-file-row"><b class="ro">只读</b><span id="sb-readonly-text">系统目录 · Windows / Program Files · 工具链</span></div>
+                <div class="sb-custom-list" id="sb-custom-list"></div>
+              </div>
+              <button class="sb-add" id="sb-add-path" type="button">+ 添加只读路径…</button>
+              <div class="sb-note" id="sb-note" hidden></div>
+            </div>
+          </div>
           <div class="chain-popover" id="chain-popover" hidden>
             <div class="chain-popover-list" id="chain-popover-list"></div>
           </div>
@@ -256,6 +283,7 @@
   <script src="/js/group-ui.js"></script>
   <script src="/js/task-switcher.js"></script>
   <script src="/js/chain.js"></script>
+  <script src="/js/sandbox.js"></script>
   <script src="/js/automation.js"></script>
   <script src="/js/board.js"></script>
   <script src="/js/modals.js"></script>

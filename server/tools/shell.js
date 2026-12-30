@@ -11,9 +11,12 @@ const githubAuth = require('../github-token');
 const { MAX_OUTPUT, workspace, resolvePath, assertInside, truncate } = require('./common');
 const { needsApproval } = require('./shell-approval');
 const processGuard = require('./process-guard');
+const sandbox = require('../sandbox');
 
 function writeTempScript(extension, body, bom = false) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yah-shell-'));
+  let root = '';
+  try { root = sandbox.scratchRoot(); } catch (_) { root = ''; }
+  const dir = fs.mkdtempSync(path.join(root || os.tmpdir(), 'yah-shell-'));
   const file = path.join(dir, `run.${extension}`);
   fs.writeFileSync(file, `${bom ? '\uFEFF' : ''}${body}`, 'utf8');
   return { dir, file };
@@ -72,28 +75,32 @@ function shellCommands(args = {}) {
   return [];
 }
 
-function runOneShellCommand(command, { cwd, resolved, isWin, signal, blockId }) {
+async function runOneShellCommand(command, { cwd, resolved, isWin, signal, blockId, ctx }) {
+  if (signal?.aborted) return 'command cancelled';
+  let invocation;
+  try {
+    invocation = prepareInvocation(resolved, command, isWin);
+  } catch (error) {
+    throw error;
+  }
+  let child;
+  try {
+    // Every model-issued shell command runs inside the chain sandbox; fail
+    // closed if the sandbox helper / UAC authorization is unavailable.
+    child = await sandbox.spawn(invocation.command, invocation.args, {
+      ctx,
+      blockId,
+      cwd,
+      env: commandEnvironment(),
+      windowsHide: true,
+      stdio: 'pipe',
+      kind: 'shell',
+    });
+  } catch (error) {
+    removeDir(invocation.temp?.dir);
+    throw new Error(`Failed to start shell (${resolved.label} · ${resolved.path}) in sandbox: ${error.message}`);
+  }
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) { resolve('command cancelled'); return; }
-    let invocation;
-    try {
-      invocation = prepareInvocation(resolved, command, isWin);
-    } catch (error) {
-      reject(error);
-      return;
-    }
-    let child;
-    try {
-      child = spawn(invocation.command, invocation.args, {
-        cwd,
-        env: commandEnvironment(),
-        windowsHide: true,
-      });
-    } catch (error) {
-      removeDir(invocation.temp?.dir);
-      reject(new Error(`Failed to start shell (${resolved.label} · ${resolved.path}): ${error.message}`));
-      return;
-    }
     processGuard.trackProcess(blockId, child.pid, { kind: 'shell' });
     const releaseRoot = () => {
       if (blockId && child.pid) processGuard.forgetProcess(blockId, child.pid);
@@ -225,13 +232,13 @@ const shell = {
     const isWin = process.platform === 'win32';
     const blockId = String(ctx?.blockId || '').trim();
     if (commands.length === 1) {
-      return await runOneShellCommand(commands[0], { cwd, resolved, isWin, signal, blockId });
+      return await runOneShellCommand(commands[0], { cwd, resolved, isWin, signal, blockId, ctx });
     }
     const startedAt = Date.now();
     const results = await Promise.all(commands.map(async (command, index) => {
       const commandStartedAt = Date.now();
       try {
-        const output = await runOneShellCommand(command, { cwd, resolved, isWin, signal, blockId });
+        const output = await runOneShellCommand(command, { cwd, resolved, isWin, signal, blockId, ctx });
         return { index, command, ok: true, output, durationMs: Math.max(0, Date.now() - commandStartedAt) };
       } catch (error) {
         return {
@@ -265,35 +272,41 @@ const shell = {
 
 // Run a fixed project verification command inside a worktree (used by the
 // verification pipeline, not by the model). Resolves with exit code + output.
-function runShellCommand(command, cwd, options = {}) {
+async function runShellCommand(command, cwd, options = {}) {
+  const signal = options.signal && typeof options.signal.addEventListener === 'function' ? options.signal : null;
+  if (signal?.aborted) {
+    return { ok: false, exitCode: -1, output: '', timedOut: false, aborted: true, durationMs: 0 };
+  }
+  let resolved;
+  try { resolved = shellInvocation(); } catch (error) {
+    return { ok: false, exitCode: -1, output: String(error?.message || error), timedOut: false };
+  }
+  const timeout = Math.max(1000, Math.min(600000, Number(options.timeoutMs) || 120000));
+  const isWin = process.platform === 'win32';
+  let invocation;
+  try { invocation = prepareInvocation(resolved, String(command ?? ''), isWin); }
+  catch (error) {
+    return { ok: false, exitCode: -1, output: String(error?.message || error), timedOut: false };
+  }
+  const startedAt = Date.now();
+  let child;
+  try {
+    child = options.ctx
+      ? await sandbox.spawn(invocation.command, invocation.args, {
+          ctx: options.ctx,
+          blockId: options.ctx?.blockId || '',
+          cwd,
+          env: commandEnvironment(),
+          windowsHide: true,
+          stdio: 'pipe',
+          kind: 'verify',
+        })
+      : spawn(invocation.command, invocation.args, { cwd, env: commandEnvironment(), windowsHide: true });
+  } catch (error) {
+    removeDir(invocation.temp?.dir);
+    return { ok: false, exitCode: -1, output: String(error?.message || error), timedOut: false, durationMs: Date.now() - startedAt };
+  }
   return new Promise(resolve => {
-    const signal = options.signal && typeof options.signal.addEventListener === 'function' ? options.signal : null;
-    if (signal?.aborted) {
-      resolve({ ok: false, exitCode: -1, output: '', timedOut: false, aborted: true, durationMs: 0 });
-      return;
-    }
-    let resolved;
-    try { resolved = shellInvocation(); } catch (error) {
-      resolve({ ok: false, exitCode: -1, output: String(error?.message || error), timedOut: false });
-      return;
-    }
-    const timeout = Math.max(1000, Math.min(600000, Number(options.timeoutMs) || 120000));
-    const isWin = process.platform === 'win32';
-    let invocation;
-    try { invocation = prepareInvocation(resolved, String(command ?? ''), isWin); }
-    catch (error) {
-      resolve({ ok: false, exitCode: -1, output: String(error?.message || error), timedOut: false });
-      return;
-    }
-    const startedAt = Date.now();
-    let child;
-    try {
-      child = spawn(invocation.command, invocation.args, { cwd, env: commandEnvironment(), windowsHide: true });
-    } catch (error) {
-      removeDir(invocation.temp?.dir);
-      resolve({ ok: false, exitCode: -1, output: String(error?.message || error), timedOut: false });
-      return;
-    }
     let output = '';
     let settled = false;
     let timer = null;

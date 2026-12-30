@@ -23,6 +23,8 @@ const shellConfig = require('./shell-config');
 const githubAuth = require('./github-token');
 const rhsi = require('./rhsi');
 const automation = require('./automation');
+const sandbox = require('./sandbox');
+const sandboxApi = require('./sandbox-api');
 
 const ROOT = path.resolve(__dirname, '..');
 const STATIC_DIR = path.join(ROOT, 'src');
@@ -193,6 +195,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
 
   if (method === 'GET' && pathname === '/api/health') {
     return json(res, 200, { ok: true, name: 'yah', version: '0.4.0', runtime: process.versions.electron ? 'electron' : 'node' });
+  }
+
+  if (pathname === '/api/sandbox' || pathname.startsWith('/api/sandbox/')) {
+    return await sandboxApi.handle({ req, res, method, pathname, url, body });
   }
 
   // Page/window open performance samples appended by the Electron main process
@@ -473,6 +479,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
           try { await engine.cancelBlock(block.id); } catch (_) {}
         }
       }
+      try { await sandbox.cleanupProject(segments[2]); } catch (_) {}
       projectLayout.removeProjectLayout(project, projectsBefore);
       try { board.clearProject(segments[2]); } catch (_) {}
       store.deleteProject(segments[2]);
@@ -504,6 +511,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       if (['done', 'error', 'cancelled'].includes(block.status)) continue;
       try { await engine.cancelBlock(block.id); } catch (_) {}
     }
+    try { await sandbox.cleanupConversation(segments[2]); } catch (_) {}
     const project = store.getProject(conv.projectId);
     if (project) {
       try { worktrees.removeConversationWorktrees(segments[2], project, store.listProjects()); } catch (error) {

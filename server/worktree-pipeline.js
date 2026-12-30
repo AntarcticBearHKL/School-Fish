@@ -194,7 +194,7 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
   // 4. verification command in the canvas worktree itself.
   const command = String(ctx.project.verifyCommand || '').trim();
   if (command && !isChildWorktree) {
-    const result = await runShellCommand(command, ctx.path, { timeoutMs: VERIFY_TIMEOUT_MS, signal });
+    const result = await runShellCommand(command, ctx.path, { timeoutMs: VERIFY_TIMEOUT_MS, signal, ctx: { blockId: taskBlockId } });
     if (signal?.aborted) return { action: 'cancelled' };
     const output = tailOutput(result.output);
     if (!result.ok) {

@@ -16,6 +16,8 @@ const { spawn } = require('node:child_process');
 const store = require('./store');
 const connection = require('./db/connection');
 const agentMemory = require('./agent-memory');
+const sandbox = require('./sandbox');
+const processGuard = require('./tools/process-guard');
 
 const TOOL_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
 const REGISTER_NAME_RE = /^[a-z][a-z0-9_]{0,47}$/;
@@ -236,25 +238,32 @@ function pythonCandidates() {
   return list;
 }
 
-function runPython(candidates, index, scriptPath, cwd, env, input, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(new Error('Operation aborted')); return; }
-    const candidate = candidates[index];
-    if (!candidate) { reject(new Error('Python executable not found')); return; }
-    let child;
-    try {
-      child = spawn(candidate.cmd, [...candidate.args, scriptPath], {
-        cwd,
-        env,
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-    } catch (error) {
-      reject(error);
-      return;
+async function runPython(candidates, index, scriptPath, cwd, env, input, signal, ctx = null, blockId = '') {
+  if (signal?.aborted) throw new Error('Operation aborted');
+  const candidate = candidates[index];
+  if (!candidate) throw new Error('Python executable not found');
+  let child;
+  try {
+    // Custom Python tools execute inside the same chain sandbox as shell
+    // commands; a missing helper/service fails closed with a clear error.
+    child = await sandbox.spawn(candidate.cmd, [...candidate.args, scriptPath], {
+      ctx,
+      blockId,
+      cwd,
+      env,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      kind: 'custom_tool',
+    });
+  } catch (error) {
+    if (error?.code === 'ENOENT' && index + 1 < candidates.length) {
+      return runPython(candidates, index + 1, scriptPath, cwd, env, input, signal, ctx, blockId);
     }
+    throw new Error(`failed to start Python in sandbox: ${error?.message || error}`);
+  }
+  processGuard.trackProcess(blockId, child.pid, { kind: 'custom-tool' });
+  return new Promise((resolve, reject) => {
     let settled = false;
-    let started = false;
     const outChunks = [];
     const errChunks = [];
     let outBytes = 0;
@@ -272,16 +281,8 @@ function runPython(candidates, index, scriptPath, cwd, env, input, signal) {
     };
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
     child.on('error', error => {
-      if (!started && error?.code === 'ENOENT' && index + 1 < candidates.length) {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        runPython(candidates, index + 1, scriptPath, cwd, env, input, signal).then(resolve, reject);
-        return;
-      }
-      finish(reject, new Error(`failed to start Python: ${error?.message || error}`));
+      finish(reject, new Error(`failed to start Python in sandbox: ${error?.message || error}`));
     });
-    child.on('spawn', () => { started = true; });
     child.stdout.on('data', chunk => {
       if (outBytes >= MAX_STDOUT_BYTES) return;
       const remaining = MAX_STDOUT_BYTES - outBytes;
@@ -324,7 +325,7 @@ function executeCustomTool(agentId, tool, args, ctx) {
     YAH_PROJECT_ID: String(ctx?.projectId || ''),
   };
   const input = JSON.stringify(args && typeof args === 'object' ? args : {});
-  return runPython(pythonCandidates(), 0, tool.path, cwd, env, input, ctx?.signal);
+  return runPython(pythonCandidates(), 0, tool.path, cwd, env, input, ctx?.signal, ctx, String(ctx?.blockId || ''));
 }
 
 function toolDefinition(tool) {

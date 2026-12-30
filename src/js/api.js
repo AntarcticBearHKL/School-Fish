@@ -106,6 +106,27 @@
     checkAutomations: () => request('POST', '/api/automations/check', {}),
     getAutomationStats: () => request('GET', '/api/automation-stats'),
     getAutomationRuns: (limit = 30) => request('GET', `/api/automation-runs?limit=${Number(limit) || 30}`),
+    getSandboxStatus: (options = {}) => {
+      const params = new URLSearchParams();
+      if (options.chainId) params.set('chainId', options.chainId);
+      if (options.blockId) params.set('blockId', options.blockId);
+      if (options.conversationId) params.set('conversationId', options.conversationId);
+      if (options.projectId) params.set('projectId', options.projectId);
+      const query = params.toString();
+      return request('GET', `/api/sandbox/status${query ? `?${query}` : ''}`);
+    },
+    setSandboxNetworkMode: (payload) => request('POST', '/api/sandbox/network', payload),
+    addSandboxReadonlyPath: (payload) => request('POST', '/api/sandbox/readonly', payload),
+    removeSandboxReadonlyPath: (payload) => request('POST', '/api/sandbox/readonly/remove', payload),
+    getSandboxEvents: (options = {}) => {
+      const params = new URLSearchParams();
+      if (options.chainId) params.set('chainId', options.chainId);
+      if (options.blockId) params.set('blockId', options.blockId);
+      if (options.type) params.set('type', options.type);
+      if (options.limit) params.set('limit', String(options.limit));
+      const query = params.toString();
+      return request('GET', `/api/sandbox/events${query ? `?${query}` : ''}`);
+    },
     subscribeEvents(handlers) {
       const source = new EventSource('/api/events');
       source.onmessage = event => {

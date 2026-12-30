@@ -5,6 +5,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { guardPath } = require('./guard');
 const processGuard = require('../process-guard');
+const sandbox = require('../../sandbox');
 
 const MAX_OUTPUT = 200_000;
 const MAX_BACKGROUND_JOBS = 8;
@@ -222,7 +223,7 @@ function settleJob(job, status, exitCode = null) {
   }
 }
 
-function startJob(command, options = {}) {
+async function startJob(command, options = {}) {
   const id = `bg-${Date.now().toString(36)}-${(sequence += 1).toString(36)}`;
   const cwd = options.cwd || process.cwd();
   const contained =
@@ -262,7 +263,33 @@ function startJob(command, options = {}) {
     spawnOptions.detached = true;
     spawnOptions.stdio = ['ignore', logDescriptor, logDescriptor];
   }
-  const child = spawn(shell.file, shell.args, spawnOptions);
+  let child;
+  if (options.sandboxCtx) {
+    // Background services run inside the same chain sandbox as foreground
+    // shell commands. The helper keeps the Job Object open for the service's
+    // lifetime; killing the helper (background_stop / chain cleanup / network
+    // mode change) kills the complete service process tree.
+    const legacyShell = shellCommand(command);
+    try {
+      child = await sandbox.spawn(legacyShell.file, legacyShell.args, {
+        ctx: options.sandboxCtx,
+        blockId: options.sandboxCtx?.blockId || '',
+        cwd,
+        env: process.env,
+        windowsHide: true,
+        detached: spawnOptions.detached === true,
+        stdio: spawnOptions.stdio || 'pipe',
+        kind: options.capture ? 'shell' : 'background',
+      });
+    } catch (error) {
+      if (logDescriptor !== null) {
+        try { fs.closeSync(logDescriptor); } catch (_) {}
+      }
+      throw error;
+    }
+  } else {
+    child = spawn(shell.file, shell.args, spawnOptions);
+  }
   if (logDescriptor !== null) {
     try {
       fs.closeSync(logDescriptor);
@@ -456,6 +483,7 @@ function startBackgroundJob(command, options = {}, context = null) {
     projectId: backgroundProjectId(context),
     creatorSessionId: context?.sessionId,
     creatorTitle: context?.sessionTitle,
+    sandboxCtx: context,
     capture: false,
     timeout: 0,
   });
@@ -478,7 +506,7 @@ async function backgroundStart(args, context = null) {
   if (args.workdir) {
     await guardPath(cwd, context, { tool: 'background_start' });
   }
-  const job = startBackgroundJob(
+  const job = await startBackgroundJob(
     command,
     { cwd, note },
     context
@@ -608,11 +636,12 @@ async function shellTool(args, context = null) {
   if (args.background === true) {
     return 'tool error: shell is for finite commands; use background_start for long-running services';
   }
-  const job = startJob(command, {
+  const job = await startJob(command, {
     cwd,
     timeout: args.timeout,
     capture: true,
     contained: true,
+    sandboxCtx: context,
   });
   await new Promise((resolve) => {
     if (job.status !== 'running') {
