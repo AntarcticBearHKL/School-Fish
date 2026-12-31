@@ -20,19 +20,18 @@ const projectLayout = require('./project-layout');
 const store = require('./store');
 const gitOps = require('./git-ops');
 
-const INSTALL_ROOT = path.resolve(__dirname, '..');
-const DEFAULT_REPO_DIR = path.join(INSTALL_ROOT, 'repo');
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const ID_LENGTH = 6;
 const BRANCH_PREFIX = 'yah/';
+const WORKSPACE_BRANCH_PREFIX = projectLayout.WORKSPACE_BRANCH_PREFIX;
 const MAX_ID_ATTEMPTS = 256;
 
 function repoRoot() {
-  return process.env.YAH_REPO_DIR ? path.resolve(process.env.YAH_REPO_DIR) : DEFAULT_REPO_DIR;
+  return projectLayout.repoRoot();
 }
 
 function projectRepoDir(project, projects = []) {
-  return path.join(repoRoot(), projectLayout.folderNameFor(project, projects));
+  return projectLayout.projectRepoDir(project, projects);
 }
 
 function worktreePath(project, projects, worktreeId) {
@@ -50,6 +49,184 @@ function mergeTargetMeta(meta) {
 
 function branchNameFor(worktreeId) {
   return `${BRANCH_PREFIX}${worktreeId}`;
+}
+
+function workspaceBranchFor(conversation) {
+  return projectLayout.conversationWorkspaceBranch(conversation);
+}
+
+// Remove a directory tree without ever traversing directory junctions /
+// symlinks (workspace directories link ignored resources such as node_modules
+// from the full project checkout).
+function safeRemovePath(target) {
+  if (!target) return;
+  let stat = null;
+  try { stat = fs.lstatSync(target); } catch (_) { return; }
+  if (stat.isSymbolicLink()) {
+    try { fs.rmdirSync(target); return; } catch (_) {}
+    try { fs.unlinkSync(target); return; } catch (_) {}
+    try { fs.rmSync(target, { force: true }); } catch (_) {}
+    return;
+  }
+  if (stat.isDirectory()) {
+    let entries = [];
+    try { entries = fs.readdirSync(target); } catch (_) { entries = []; }
+    for (const name of entries) safeRemovePath(path.join(target, name));
+    try { fs.rmdirSync(target); } catch (_) {
+      try { fs.rmSync(target, { recursive: true, force: true }); } catch (_) {}
+    }
+    return;
+  }
+  try { fs.unlinkSync(target); } catch (_) {
+    try { fs.rmSync(target, { force: true }); } catch (_) {}
+  }
+}
+
+function gitNullList(cwd, args) {
+  if (!cwd || !fs.existsSync(cwd)) return [];
+  const res = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 60000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (res.error || res.status !== 0) return [];
+  return String(res.stdout || '').split('\0').map(item => item.trim()).filter(Boolean);
+}
+
+function copyPathOver(src, dest) {
+  try {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.cpSync(src, dest, { recursive: true, force: true });
+  } catch (error) {
+    console.error(`workspace resource copy failed: ${src} -> ${dest}:`, error?.message || error);
+  }
+}
+
+function linkIgnoredDir(src, dest) {
+  try {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    try { fs.rmSync(dest, { recursive: true, force: true }); } catch (_) {}
+    fs.symlinkSync(src, dest, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (_) {
+    copyPathOver(src, dest);
+  }
+}
+
+// Give a workspace working copy every resource of the full project checkout:
+// modified tracked files, untracked source files and ignored resources
+// (dependencies, build outputs, local env files). Ignored directories are
+// linked so large dependency trees stay available without copying them.
+function syncWorkspaceResources(projectRoot, workspaceDir) {
+  const sourceRoot = String(projectRoot || '').trim();
+  const targetRoot = String(workspaceDir || '').trim();
+  if (!sourceRoot || !targetRoot) return;
+  if (path.resolve(sourceRoot) === path.resolve(targetRoot)) return;
+  if (!fs.existsSync(sourceRoot) || !fs.existsSync(targetRoot)) return;
+
+  // 1. Tracked files that differ from HEAD (staged/unstaged modifications).
+  const changed = gitNullList(sourceRoot, ['diff', '--name-only', '-z', 'HEAD']);
+  for (const rel of changed) {
+    const src = path.join(sourceRoot, rel);
+    const dest = path.join(targetRoot, rel);
+    if (fs.existsSync(src)) copyPathOver(src, dest);
+    else { try { fs.rmSync(dest, { force: true }); } catch (_) {} }
+  }
+
+  // 2. Untracked, non-ignored source files (copy into the workspace).
+  const untracked = gitNullList(sourceRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
+  for (const rel of untracked) {
+    const src = path.join(sourceRoot, rel);
+    if (!fs.existsSync(src)) continue;
+    copyPathOver(src, path.join(targetRoot, rel));
+  }
+
+  // 3. Ignored resources: directories are linked (node_modules, build caches),
+  // individual files are copied (local.properties, .env, ...).
+  const ignored = gitNullList(sourceRoot, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']);
+  for (const raw of ignored) {
+    const isDir = raw.endsWith('/');
+    const rel = raw.replace(/\/+$/, '');
+    if (!rel) continue;
+    const src = path.join(sourceRoot, rel);
+    if (!fs.existsSync(src)) continue;
+    const dest = path.join(targetRoot, rel);
+    if (isDir) linkIgnoredDir(src, dest);
+    else copyPathOver(src, dest);
+  }
+}
+
+// A workspace is a full-repository working copy: it has a checkout on its own
+// branch plus every ignored/untracked resource of the project so it can build
+// and run. Chains created under the workspace fork plain git worktrees from
+// this workspace branch and therefore only contain repository-tracked files.
+function ensureWorkspaceReady(project, conversation, projects = store.listProjects()) {
+  if (!project || !conversation || project.kind === 'rhsi') return null;
+  const repo = ensureRepoReady(project);
+  const projectRoot = repo.workspaceDir;
+  const branch = workspaceBranchFor(conversation);
+  const dir = projectLayout.conversationWorkspaceDir(project, conversation, projects);
+  if (!branch || !dir) return null;
+  const validGit = isValidRepo(projectRoot);
+  let created = false;
+  if (!fs.existsSync(dir)) {
+    const mainBranch = ensureProjectMainBranch(project);
+    const mainRef = mainBranch && branchExists(projectRoot, mainBranch) ? mainBranch : 'HEAD';
+    try {
+      gitArgs(projectRoot, ['worktree', 'prune'], { allowFail: true });
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      if (branchExists(projectRoot, branch)) {
+        gitArgs(projectRoot, ['worktree', 'add', dir, branch]);
+      } else {
+        gitArgs(projectRoot, ['worktree', 'add', '-b', branch, dir, mainRef]);
+      }
+      created = true;
+    } catch (error) {
+      console.error(`workspace worktree creation failed for ${conversation.id}:`, error?.message || error);
+      return { path: '', branch, workspaceDir: projectRoot, created: false, error: error?.message || String(error) };
+    }
+  }
+  if (created && validGit) {
+    syncWorkspaceResources(projectRoot, dir);
+    // Freeze the full current source state onto the workspace branch so every
+    // chain forked from this workspace starts from the same tracked files.
+    try { commitWorktreeSnapshot(dir, `YAH: workspace ${conversation.title || conversation.id} snapshot`); } catch (error) {
+      console.error(`workspace snapshot commit failed for ${conversation.id}:`, error?.message || error);
+    }
+  }
+  return { path: dir, branch, workspaceDir: projectRoot, created };
+}
+
+function workspaceInfoForConversation(conversationId) {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return null;
+  const convRow = store.getConversationRow(cid);
+  if (!convRow) return null;
+  const project = store.getProject(convRow.project_id);
+  if (!project || project.kind === 'rhsi') return null;
+  const conversation = { id: convRow.id, title: convRow.title || '', projectId: convRow.project_id };
+  const projects = store.listProjects();
+  const info = ensureWorkspaceReady(project, conversation, projects);
+  if (!info?.path) return null;
+  return { conversationId: cid, branch: info.branch, path: info.path, workspaceDir: info.workspaceDir || projectLayout.workspaceDirFor(project) || '' };
+}
+
+// Remove one workspace's full working copy and its internal branch. Safe for
+// ignored-resource links (they are removed without touching project files).
+function removeConversationWorkspace(conversation, project, projects = store.listProjects()) {
+  if (!conversation || !project || project.kind === 'rhsi') return false;
+  const dir = projectLayout.conversationWorkspaceDir(project, conversation, projects);
+  const branch = workspaceBranchFor(conversation);
+  const workspace = projectLayout.workspaceDirFor(project);
+  if (dir && fs.existsSync(dir)) safeRemovePath(dir);
+  if (workspace && isValidRepo(workspace)) {
+    try { gitArgs(workspace, ['worktree', 'prune'], { allowFail: true }); } catch (_) {}
+    if (branch && branch.startsWith(WORKSPACE_BRANCH_PREFIX) && branchExists(workspace, branch)) {
+      try { gitArgs(workspace, ['branch', '-D', branch], { allowFail: true }); } catch (_) {}
+    }
+  }
+  return true;
 }
 
 function gitArgs(cwd, args, options = {}) {
@@ -266,10 +443,22 @@ function mainBranchFor(project) {
   return ensureProjectMainBranch(project) || 'HEAD';
 }
 
-function createAgentWorktree(project, projects = []) {
+// Each chain (root Agent node) gets a plain git worktree with only tracked
+// files. It forks from its workspace's branch when the conversation is a
+// normal project workspace, and from the project main branch otherwise.
+function createAgentWorktree(project, projects = [], options = {}) {
   const repo = ensureRepoReady(project);
   const mainBranch = ensureProjectMainBranch(project);
-  const baseRef = mainBranch && branchExists(repo.workspaceDir, mainBranch) ? mainBranch : 'HEAD';
+  let baseRef = mainBranch && branchExists(repo.workspaceDir, mainBranch) ? mainBranch : 'HEAD';
+  const conversationId = String(options.conversationId || '').trim();
+  if (conversationId && project.kind !== 'rhsi') {
+    const convRow = store.getConversationRow(conversationId);
+    if (convRow && convRow.project_id === project.id) {
+      const conversation = { id: convRow.id, title: convRow.title || '', projectId: convRow.project_id };
+      const info = ensureWorkspaceReady(project, conversation, projects);
+      if (info?.branch && branchExists(repo.workspaceDir, info.branch)) baseRef = info.branch;
+    }
+  }
   return metaFrom(registerWorktree(project, projects, repo.workspaceDir, { baseRef }));
 }
 
@@ -286,7 +475,21 @@ function resolveChildWorktree(project, projects = [], options = {}) {
   }
   const repo = ensureRepoReady(project);
   if (!parentId) {
-    return metaFrom(registerWorktree(project, projects, repo.workspaceDir, { baseRef: 'HEAD' }));
+    let baseRef = 'HEAD';
+    const conversationId = String(options.conversationId || '').trim();
+    if (conversationId && project.kind !== 'rhsi') {
+      const convRow = store.getConversationRow(conversationId);
+      if (convRow && convRow.project_id === project.id) {
+        const conversation = { id: convRow.id, title: convRow.title || '', projectId: convRow.project_id };
+        const info = ensureWorkspaceReady(project, conversation, projects);
+        if (info?.branch && branchExists(repo.workspaceDir, info.branch)) baseRef = info.branch;
+      }
+    }
+    if (baseRef === 'HEAD') {
+      const mainBranch = ensureProjectMainBranch(project);
+      if (mainBranch && branchExists(repo.workspaceDir, mainBranch)) baseRef = mainBranch;
+    }
+    return metaFrom(registerWorktree(project, projects, repo.workspaceDir, { baseRef }));
   }
   const parentDir = ensureWorktreeExists(project, projects, { worktreeId: parentId, worktreeBranch: parentBranch });
   if (parentDir) {
@@ -323,6 +526,11 @@ function ensureProjectWorktrees(project, projects = []) {
   let changed = 0;
   const conversations = store.listConversations(project.id);
   for (const conv of conversations) {
+    if (project.kind !== 'rhsi') {
+      try { ensureWorkspaceReady(project, conv, projects); } catch (error) {
+        console.error(`workspace backfill failed for ${project?.id}/${conv.id}:`, error?.message || error);
+      }
+    }
     const blocks = store.listBlocks(conv.id, { includeCompacted: true, compact: true });
     if (!blocks.length) continue;
     const childrenByParent = new Map();
@@ -354,12 +562,12 @@ function ensureProjectWorktrees(project, projects = []) {
         if (nextMeta.worktreeId) {
           const dir = ensureWorktreeExists(project, projects, nextMeta);
           if (!dir) {
-            try { nextMeta = createAgentWorktree(project, projects); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
+            try { nextMeta = createAgentWorktree(project, projects, { conversationId: conv.id }); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
           } else if (!nextMeta.worktreeBranch) {
             nextMeta.worktreeBranch = branchNameFor(nextMeta.worktreeId);
           }
         } else {
-          try { nextMeta = createAgentWorktree(project, projects); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
+          try { nextMeta = createAgentWorktree(project, projects, { conversationId: conv.id }); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
         }
       } else if (block.kind === 'task') {
         if (nextMeta.worktreeId) {
@@ -372,6 +580,7 @@ function ensureProjectWorktrees(project, projects = []) {
             const resolved = resolveChildWorktree(project, projects, {
               parentMeta,
               fork: !parentMeta,
+              conversationId: conv.id,
             });
             nextMeta = { worktreeId: resolved.worktreeId, worktreeBranch: resolved.worktreeBranch };
           } catch (error) {
@@ -544,26 +753,69 @@ function removeConversationWorktrees(conversationId, project, projects = store.l
   return { removed: removed.map(entry => entry.worktreeId) };
 }
 
+function moveWorktreeDir(workspace, validGit, from, to) {
+  let moved = false;
+  if (validGit) {
+    const result = spawnSync('git', ['worktree', 'move', from, to], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    moved = result.status === 0;
+  }
+  if (!moved) {
+    // Fallback for locked/cross-device folders: move the directory, then
+    // re-link git's administrative files to the new path so the folder stays
+    // a valid worktree.
+    try {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.renameSync(from, to);
+      moved = true;
+      if (validGit) spawnSync('git', ['worktree', 'repair', to], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    } catch (_) { moved = false; }
+  }
+  return moved;
+}
+
 function removeProjectWorktrees(project, projects = []) {
   if (!project) return false;
   const folder = projectRepoDir(project, projects);
   if (!fs.existsSync(folder)) return false;
   const workspace = projectLayout.workspaceDirFor(project);
-  if (isValidRepo(workspace)) {
-    let names = [];
-    try { names = fs.readdirSync(folder, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch (_) { names = []; }
-    for (const name of names) {
-      const dir = path.join(folder, name);
-      spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
-      // Remove the YAH-owned branch that belonged to this worktree once it is
-      // no longer checked out anywhere (non-YAH branches are never touched).
-      if (/^[a-z0-9]{6}$/.test(name) && branchExists(workspace, branchNameFor(name))) {
-        spawnSync('git', ['branch', '-D', branchNameFor(name)], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  const validGit = isValidRepo(workspace);
+  // Remove full workspace copies first using junction-safe deletion.
+  const workspacesFolder = path.join(folder, 'workspaces');
+  if (fs.existsSync(workspacesFolder)) {
+    let wsNames = [];
+    try { wsNames = fs.readdirSync(workspacesFolder, { withFileTypes: true }).filter(e => e.isDirectory() || e.isSymbolicLink()).map(e => e.name); } catch (_) { wsNames = []; }
+    for (const name of wsNames) safeRemovePath(path.join(workspacesFolder, name));
+    safeRemovePath(workspacesFolder);
+  }
+  if (validGit) {
+    if (fs.existsSync(folder)) {
+      let names = [];
+      try { names = fs.readdirSync(folder, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch (_) { names = []; }
+      for (const name of names) {
+        if (name === 'workspaces') continue;
+        const dir = path.join(folder, name);
+        spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+        // Remove the YAH-owned branch that belonged to this worktree once it is
+        // no longer checked out anywhere (non-YAH branches are never touched).
+        if (/^[a-z0-9]{6}$/.test(name) && branchExists(workspace, branchNameFor(name))) {
+          spawnSync('git', ['branch', '-D', branchNameFor(name)], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+        }
       }
     }
     spawnSync('git', ['worktree', 'prune'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    // Drop the internal workspace branches of this project's conversations
+    // only (several YAH projects may point at the same git repository).
+    let conversations = [];
+    try { conversations = store.listConversations(project.id); } catch (_) { conversations = []; }
+    for (const conv of conversations) {
+      const branch = workspaceBranchFor(conv);
+      if (!branch) continue;
+      if (branchExists(workspace, branch)) {
+        spawnSync('git', ['branch', '-D', branch], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      }
+    }
   }
-  try { fs.rmSync(folder, { recursive: true, force: true }); } catch (_) {}
+  safeRemovePath(folder);
   return true;
 }
 
@@ -576,7 +828,7 @@ function renameProjectWorktrees(previous, current, projectsBefore = [], projects
   let entries = [];
   try { entries = fs.readdirSync(oldFolder, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch (_) { entries = []; }
   if (!entries.length) {
-    try { fs.rmSync(oldFolder, { recursive: true, force: true }); } catch (_) {}
+    safeRemovePath(oldFolder);
     return true;
   }
   fs.mkdirSync(newFolder, { recursive: true });
@@ -584,27 +836,22 @@ function renameProjectWorktrees(previous, current, projectsBefore = [], projects
   for (const name of entries) {
     const from = path.join(oldFolder, name);
     const to = path.join(newFolder, name);
-    let moved = false;
-    if (validGit) {
-      const result = spawnSync('git', ['worktree', 'move', from, to], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
-      moved = result.status === 0;
-      if (!moved) {
-        // Fallback for locked/cross-device folders: move the directory, then
-        // re-link git's administrative files to the new path so the folder
-        // stays a valid worktree.
-        try {
-          fs.renameSync(from, to);
-          moved = true;
-          spawnSync('git', ['worktree', 'repair', to], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
-        } catch (_) { moved = false; }
+    if (name === 'workspaces') {
+      let wsNames = [];
+      try { wsNames = fs.readdirSync(from, { withFileTypes: true }).filter(e => e.isDirectory() || e.isSymbolicLink()).map(e => e.name); } catch (_) { wsNames = []; }
+      fs.mkdirSync(to, { recursive: true });
+      for (const wsName of wsNames) {
+        const wsFrom = path.join(from, wsName);
+        const wsTo = path.join(to, wsName);
+        if (!moveWorktreeDir(workspace, validGit, wsFrom, wsTo)) console.error(`workspace rename failed: ${wsFrom} -> ${wsTo}`);
       }
-    } else {
-      try { fs.renameSync(from, to); moved = true; } catch (_) { moved = false; }
+      safeRemovePath(from);
+      continue;
     }
-    if (!moved) console.error(`worktree rename failed: ${from} -> ${to}`);
+    if (!moveWorktreeDir(workspace, validGit, from, to)) console.error(`worktree rename failed: ${from} -> ${to}`);
   }
   if (validGit) spawnSync('git', ['worktree', 'prune'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
-  try { fs.rmSync(oldFolder, { recursive: true, force: true }); } catch (_) {}
+  safeRemovePath(oldFolder);
   return true;
 }
 
@@ -613,11 +860,17 @@ module.exports = {
   projectRepoDir,
   worktreePath,
   branchNameFor,
+  workspaceBranchFor,
   mergeTargetMeta,
   initProjectRepository,
   ensureRepoReady,
   ensureProjectMainBranch,
   mainBranchFor,
+  ensureWorkspaceReady,
+  workspaceInfoForConversation,
+  removeConversationWorkspace,
+  syncWorkspaceResources,
+  safeRemovePath,
   canvasWorktreeForBlock,
   createAgentWorktree,
   resolveChildWorktree,

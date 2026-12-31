@@ -91,7 +91,7 @@
   let lastListScope = '';
   let chainEntryEls = new Map();
   let chainEntrySigs = new Map();
-  let currentTaskTitle = '未命名任务';
+  let currentTaskTitle = '未命名工作区';
   let popoverSandboxCache = new Map();
   let popoverSandboxSeq = 0;
   let auxSelectedId = '';
@@ -336,7 +336,7 @@
   }
 
   function setHeader(conv, allBlocks, currentChain) {
-    if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未选择任务';
+    if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名工作区') : '未选择工作区';
     if (chainBranchEl) {
       chainBranchEl.textContent = currentChain ? (currentChain.branch || '—') : '—';
       chainBranchEl.style.color = currentChain?.branchColor || '';
@@ -353,8 +353,8 @@
       const ff = forked.inputMeta.forkedFrom;
       forkOrigin = ff;
       forkOriginBtn.hidden = false;
-      forkOriginBtn.innerHTML = `<span class="fork-origin-text">↳ 分叉自 <b>${YAH.dom.esc(ff.taskTitle || '任务')}</b><span class="fork-origin-block"> · ${YAH.dom.esc(ff.blockTitle || ff.blockId || 'Block')}</span></span>`;
-      forkOriginBtn.title = '回到来源任务并定位来源 Block';
+      forkOriginBtn.innerHTML = `<span class="fork-origin-text">↳ 分叉自 <b>${YAH.dom.esc(ff.taskTitle || '工作区')}</b><span class="fork-origin-block"> · ${YAH.dom.esc(ff.blockTitle || ff.blockId || 'Block')}</span></span>`;
+      forkOriginBtn.title = '回到来源工作区并定位来源 Block';
     } else if (forkOriginBtn) {
       forkOrigin = null;
       forkOriginBtn.hidden = true;
@@ -459,7 +459,7 @@
       return;
     }
     const { esc } = YAH.dom;
-    const title = taskTitle || '未命名任务';
+    const title = taskTitle || '未命名工作区';
     const ringSize = 2 * Math.PI * 6.5;
     chainPopoverListEl.innerHTML = chains.map(chain => {
       const active = chain.id === chainId;
@@ -753,7 +753,7 @@
         detail: { chain: currentChain, conversation: conv },
       }));
     }
-    currentTaskTitle = conv ? (conv.title || conv.requirementInput || '未命名任务') : '未命名任务';
+    currentTaskTitle = conv ? (conv.title || conv.requirementInput || '未命名工作区') : '未命名工作区';
     if (chainPopoverOpen) renderChainPopover(chains, allBlocks, chainId, currentTaskTitle);
     renderReqRail(reqs, reqId);
     if (reqPopoverOpen) renderReqPopover(reqs, reqId, reqSearchInput?.value || '');
@@ -767,7 +767,7 @@
         if (block.kind === 'group') entries.push({ key: `children:${block.id}`, html: renderGroupChildren(block, allBlocks) });
       }
     } else {
-      entries.push({ key: 'empty', html: `<div class="chain-empty">${conv ? '这个任务还没有 Block' : '从左栏选择一个任务'}</div>` });
+      entries.push({ key: 'empty', html: `<div class="chain-empty">${conv ? '这个工作区还没有 Block' : '从左栏选择一个工作区'}</div>` });
     }
 
     const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
@@ -1047,7 +1047,7 @@
       closeFork();
       callbacks.onTaskForked?.(res);
     } catch (error) {
-      callbacks.onToast?.(error.message || '分叉任务创建失败', 'error');
+      callbacks.onToast?.(error.message || '分叉工作区创建失败', 'error');
     } finally {
       forkCreateBtn.disabled = false;
     }

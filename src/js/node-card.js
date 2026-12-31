@@ -165,8 +165,8 @@
       if (String(block.status || 'running') !== 'running') return '';
       return `<div class="node-toolbar"><button class="node-toolbar-btn node-toolbar-stop" type="button" data-stop-background="${esc(block.id || '')}" title="中止后台任务" aria-label="中止后台任务">${STOP_ICON}<span>中止</span></button></div>`;
     }
-    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="新建任务链" aria-label="新建任务链">${NEW_CHAIN_ICON}<span>新链</span></button>`;
-    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从此 Block 分叉新任务" aria-label="从此 Block 分叉新任务">${FORK_ICON}<span>分叉</span></button>`;
+    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="在当前工作区新建链" aria-label="新建链">${NEW_CHAIN_ICON}<span>新链</span></button>`;
+    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从此 Block 分叉新工作区" aria-label="从此 Block 分叉新工作区">${FORK_ICON}<span>分叉</span></button>`;
     const lead = `${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>`;
     let primary = '';
     if (block?.kind === 'group') {
@@ -196,8 +196,8 @@
   function idleToolbar() {
     const { esc } = YAH.dom;
     const staticBtn = (icon, label) => `<span class="node-toolbar-btn is-static">${icon}<span>${label}</span></span>`;
-    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="新建任务链" aria-label="新建任务链">${NEW_CHAIN_ICON}<span>新链</span></button>`;
-    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从当前链尾 Block 分叉新任务" aria-label="从当前链尾 Block 分叉新任务">${FORK_ICON}<span>分叉</span></button>`;
+    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="在当前工作区新建链" aria-label="新建链">${NEW_CHAIN_ICON}<span>新链</span></button>`;
+    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从当前链尾 Block 分叉新工作区" aria-label="从当前链尾 Block 分叉新工作区">${FORK_ICON}<span>分叉</span></button>`;
     return `<div class="node-toolbar node-toolbar-idle" aria-label="工具栏">${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>${staticBtn(FOLDER_ICON, '文件夹')}${staticBtn(OPEN_ICON, '详情')}${staticBtn(REPORT_ICON, '报告')}</div>`;
   }
 

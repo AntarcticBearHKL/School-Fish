@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 48;
+const SCHEMA_VERSION = 49;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -1681,6 +1681,18 @@ function ensureSchema() {
             row.id, version, latest?.name || 'Worker', latest?.description || '', serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'worker: goal_board/send_report belong to Orchestrator'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
+      }
+      if (version > 0 && version < 49) {
+        // v49: project conversations are workspaces, auto-named workspace 1..n
+        // in creation order for every normal project (RHSI keeps its own
+        // system-managed conversation titles).
+        const projectRows = db.prepare("SELECT id FROM projects WHERE kind != 'rhsi'").all();
+        for (const projectRow of projectRows) {
+          const conversations = db.prepare('SELECT id FROM conversations WHERE project_id = ? ORDER BY created_at ASC, rowid ASC').all(projectRow.id);
+          for (let i = 0; i < conversations.length; i += 1) {
+            db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(`workspace ${i + 1}`, conversations[i].id);
+          }
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

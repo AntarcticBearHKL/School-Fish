@@ -36,7 +36,7 @@ function createAgentBlock(conversationId, agentId) {
   const project = convRow ? store.getProject(convRow.project_id) : null;
   if (project) {
     try {
-      worktreeMeta = worktrees.createAgentWorktree(project, store.listProjects());
+      worktreeMeta = worktrees.createAgentWorktree(project, store.listProjects(), { conversationId: convRow.id });
     } catch (error) {
       console.error(`agent worktree creation failed for ${agent.id}:`, error?.message || error);
     }
@@ -92,7 +92,15 @@ function createTask(projectId, options = {}) {
   const project = store.getProject(String(projectId || '').trim());
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const requestedAgentId = typeof options === 'string' ? options : (options?.agentId || '');
-  const conv = store.createConversation(project.id, '');
+  const title = project.kind === 'rhsi' ? '' : store.nextWorkspaceTitle(project.id);
+  const conv = store.createConversation(project.id, title);
+  if (project.kind !== 'rhsi') {
+    try {
+      worktrees.ensureWorkspaceReady(project, conv, store.listProjects());
+    } catch (error) {
+      console.error(`workspace creation failed for ${project.id}/${conv.id}:`, error?.message || error);
+    }
+  }
   let agentBlock = null;
   if (requestedAgentId) {
     const agent = resolveAgentForProject(project.id, requestedAgentId, 'worker');
@@ -220,6 +228,7 @@ function submitBlock(input = {}) {
         worktreeMeta = worktrees.resolveChildWorktree(project, store.listProjects(), {
           parentMeta,
           fork,
+          conversationId,
         });
       } catch (error) {
         console.error('worktree creation for branch failed:', error?.message || error);
@@ -472,8 +481,15 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
     throw Object.assign(new Error(`分叉 worktree 创建失败：${error?.message || error}`), { status: 500 });
   }
 
-  const title = text.split(/\r?\n/)[0].trim().slice(0, 80) || '分叉任务';
+  const title = project.kind === 'rhsi'
+    ? (text.split(/\r?\n/)[0].trim().slice(0, 80) || '分叉任务')
+    : store.nextWorkspaceTitle(project.id);
   const conv = store.createConversation(project.id, title, { status: 'doing', requirementInput: text });
+  if (project.kind !== 'rhsi') {
+    try { worktrees.ensureWorkspaceReady(project, conv, store.listProjects()); } catch (error) {
+      console.error(`workspace creation for fork failed:`, error?.message || error);
+    }
+  }
   const agent = resolveAgentForProject(project.id, 'orch', 'orch');
   const config = agents.resolveAgent(agent.id);
   const ts = Date.now();

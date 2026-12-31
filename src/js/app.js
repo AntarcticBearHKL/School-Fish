@@ -324,7 +324,7 @@
       });
     } catch (error) {
       if (seq !== conversationSelectSeq) return;
-      toast(error.message || '加载对话失败');
+      toast(error.message || '加载工作区失败');
     }
   }
 
@@ -434,15 +434,39 @@
     if (!blockId) return;
     if (window.yah?.openWorktreeFolder) {
       const res = await window.yah.openWorktreeFolder({ blockId }).catch(error => ({ ok: false, error: error?.message || String(error) }));
-      if (res && res.ok === false) toast(res.error || '打开 worktree 文件夹失败');
+      if (res && res.ok === false) toast(res.error || '打开链 worktree 文件夹失败');
       return;
     }
     try {
       const res = await api.getBlockWorktree(blockId);
       if (res?.path) toast(res.path, 'success');
     } catch (error) {
-      toast(error.message || '打开 worktree 文件夹失败');
+      toast(error.message || '打开链 worktree 文件夹失败');
     }
+  }
+
+  async function openWorkspaceFolder(conversationId) {
+    if (!conversationId) return;
+    const matched = findRootInProjects(conversationId);
+    if (!matched) { toast('找不到工作区'); return; }
+    if (matched.project?.kind === 'rhsi') { toast('RHSI 项目没有工作区目录'); return; }
+    let path = String(matched.root?.workspaceDir || '');
+    if (!path) {
+      try {
+        const res = await api.getConversationWorkspace(conversationId);
+        path = String(res?.path || '');
+      } catch (error) {
+        toast(error.message || '读取工作区目录失败');
+        return;
+      }
+    }
+    if (!path) { toast('读取工作区目录失败'); return; }
+    if (window.yah?.openWorktreePath) {
+      const res = await window.yah.openWorktreePath({ path }).catch(error => ({ ok: false, error: error?.message || String(error) }));
+      if (res && res.ok === false) toast(res.error || '打开工作区文件夹失败');
+      return;
+    }
+    toast(path, 'success');
   }
 
   function openReportWindow(blockId) {
@@ -516,7 +540,7 @@
     window.open(`/window.html?window=${kind}`, '_blank', `popup=yes,${size}`);
   }
 
-  /* ---------- manual tasks + Space dock: chain task after selected node ---------- */
+  /* ---------- workspaces + chains + Space dock ---------- */
   async function createTask(projectId, agentId = '', agentName = '') {
     const pid = projectId || currentProjectId();
     if (!pid) { toast('请先创建或选择一个项目'); return; }
@@ -535,9 +559,43 @@
       YAH.canvas.resetView();
       YAH.canvas.render();
       YAH.questionDrawer.render();
-      if (agentName) toast(`${agentName} 已创建新会话`, 'success');
+      syncGoalView();
+      if (agentName) toast(`${agentName} 已创建新链`, 'success');
+      else toast(`已创建 ${res.conversation.title || '工作区'}`, 'success');
     } catch (error) {
-      toast(error.message || '创建任务失败');
+      toast(error.message || '创建工作区失败');
+    }
+  }
+
+  // New chain inside the current workspace: every chain is a root Agent node
+  // with its own tracked-only git worktree branch. When no workspace exists
+  // yet, create a workspace together with its first Orchestrator chain.
+  async function createChain() {
+    const pid = currentProjectId();
+    if (!pid) { toast('请先创建或选择一个项目'); return; }
+    const conv = S.conversation;
+    if (!conv) {
+      await createTask(pid, 'orch');
+      return;
+    }
+    const seq = ++conversationSelectSeq;
+    closeAutomationView();
+    try {
+      const res = await api.createAgentNode(conv.id, { agentId: 'orch' });
+      if (seq !== conversationSelectSeq) return;
+      S.projects = res.projects || S.projects;
+      S.activeProjectId = conv.projectId || currentProjectId();
+      S.activeConversationId = conv.id;
+      YAH.state.setConversation(res.conversation);
+      if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
+      saveActive();
+      YAH.sidebar.render();
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+      if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true }));
+      toast('已创建新链', 'success');
+    } catch (error) {
+      toast(error.message || '创建链失败');
     }
   }
 
@@ -860,12 +918,12 @@
     onConversationRenamed: async conversation => {
       if (S.conversation && S.conversation.id === conversation.id) S.conversation.title = conversation.title;
       await refreshProjects();
-      toast('对话已重命名', 'success');
+      toast('已重命名', 'success');
     },
     onConversationPublished: async res => {
       await refreshProjects();
       const target = res?.targetBranch || '';
-      toast(res?.changed ? `画布已发布到 ${target}` : `目标分支 ${target} 已是最新`, 'success');
+      toast(res?.changed ? `工作区已发布到 ${target}` : `目标分支 ${target} 已是最新`, 'success');
     },
     onConversationDeleted: async conversationId => {
       const wasActive = S.activeConversationId === conversationId;
@@ -885,7 +943,7 @@
           YAH.canvas.render();
         }
       }
-      toast('对话已删除', 'success');
+      toast('工作区已删除', 'success');
     },
     onProjectRenamed: async project => {
       await refreshProjects();
@@ -921,16 +979,24 @@
     onSelectConversation: id => selectConversation(id),
     onOpenAutomation: () => openAutomation(),
     onNewProject: () => YAH.modals.openNewProject(),
+    onNewWorkspace: projectId => createTask(projectId),
     onNewTask: projectId => createTask(projectId),
     onEnv: projectId => openEnvWindow(projectId),
     onWorkMemory: projectId => openWorkMemoryWindow(projectId),
     onGoalBoard: projectId => openGoalBoardWindow(projectId),
     onConversationContextMenu: (conversationId, x, y) => {
-      YAH.contextmenu.open([
+      const matched = findRootInProjects(conversationId);
+      const isRhsi = matched?.project?.kind === 'rhsi';
+      const items = [
         { label: '发布分支…', icon: dom.ICONS.publish, action: () => YAH.modals.openPublishConversation(conversationId) },
-        { label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameConversation(conversationId) },
-        { label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteConversation(conversationId) },
-      ], x, y);
+      ];
+      if (!isRhsi) {
+        items.push({ label: '打开工作区目录', icon: dom.ICONS.folder, action: () => openWorkspaceFolder(conversationId) });
+      } else {
+        items.push({ label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameConversation(conversationId) });
+      }
+      items.push({ label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteConversation(conversationId) });
+      YAH.contextmenu.open(items, x, y);
     },
     onProjectContextMenu: (projectId, x, y) => {
       YAH.contextmenu.open([
@@ -959,7 +1025,7 @@
     onOpenTaskSwitcher: () => YAH.taskSwitcher?.open?.(),
     onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
     onTaskForked: res => handleTaskForked(res),
-    onNewChain: () => createTask(currentProjectId()),
+    onNewChain: () => createChain(),
     onNewQuestion: () => openSpace(),
     onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
   });

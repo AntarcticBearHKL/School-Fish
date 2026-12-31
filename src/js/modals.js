@@ -107,17 +107,17 @@
     const projects = YAH.state?.state?.projects || [];
     for (const project of projects) {
       const root = (project.roots || []).find(item => item.id === conversationId);
-      if (root) return { projectId: project.id, title: root.title || '未命名对话', branch: root.branch || '' };
+      if (root) return { projectId: project.id, title: root.title || '未命名工作区', branch: root.branch || '' };
     }
-    return { projectId: '', title: '未命名对话', branch: '' };
+    return { projectId: '', title: '未命名工作区', branch: '' };
   }
 
   function openPublishConversation(conversationId) {
     const info = findConversationInfo(conversationId);
     open({
-      title: '发布画布分支',
+      title: '发布工作区分支',
       bodyHtml: `
-        <div class="field-hint">画布「${esc(info.title)}」当前分支：<code>${esc(info.branch || '—')}</code>。发布只会把这个分支合并到你选择的目标分支，不会自动推送远端。</div>
+        <div class="field-hint">工作区「${esc(info.title)}」当前分支：<code>${esc(info.branch || '—')}</code>。发布只会把这个分支合并到你选择的目标分支，不会自动推送远端。</div>
         <label class="field"><span class="field-label">发布到分支</span>
           <select class="text-input" id="modal-publish-target" disabled><option value="">加载中…</option></select>
         </label>
@@ -178,13 +178,13 @@
       const root = (project.roots || []).find(item => item.id === conversationId);
       if (root?.title) return root.title;
     }
-    return '未命名对话';
+    return '未命名工作区';
   }
 
   function openRenameConversation(conversationId) {
     const currentTitle = findConversationTitle(conversationId);
     open({
-      title: '重命名对话',
+      title: '重命名',
       bodyHtml: `
         <div class="modal-error" data-modal-error></div>
         <input class="text-input" id="modal-rename-input" type="text" maxlength="200" value="${esc(currentTitle)}" autocomplete="off">
@@ -198,7 +198,7 @@
         input.select();
         const submit = async () => {
           const title = input.value.trim();
-          if (!title) { errorEl.textContent = '请输入对话标题。'; input.focus(); return; }
+          if (!title) { errorEl.textContent = '请输入标题。'; input.focus(); return; }
           saveBtn.disabled = true;
           errorEl.textContent = '';
           try {
@@ -220,10 +220,10 @@
   function openDeleteConversation(conversationId) {
     const title = findConversationTitle(conversationId);
     open({
-      title: '删除对话',
+      title: '删除工作区',
       bodyHtml: `
-        <div class="confirm-text">确定删除对话「${esc(title)}」？</div>
-        <div class="field-hint">对话中的所有 Block 与调用记录将一并删除，无法恢复。</div>
+        <div class="confirm-text">确定删除工作区「${esc(title)}」？</div>
+        <div class="field-hint">工作区中的所有链、Block、工作区目录与调用记录将一并删除，无法恢复。</div>
         <div class="modal-error" data-modal-error></div>
       `,
       footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn danger-solid" type="button" id="modal-delete-confirm">删除</button>`,
@@ -295,7 +295,7 @@
       title: '删除项目',
       bodyHtml: `
         <div class="confirm-text">确定删除项目「${esc(name)}」？</div>
-        <div class="field-hint">项目中的所有对话、Block 与调用记录将一并删除，无法恢复。</div>
+        <div class="field-hint">项目中的所有工作区、链、Block 与调用记录将一并删除，无法恢复。</div>
         <div class="modal-error" data-modal-error></div>
       `,
       footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn danger-solid" type="button" id="modal-project-delete-confirm">删除</button>`,

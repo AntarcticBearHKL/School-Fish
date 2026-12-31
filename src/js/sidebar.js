@@ -259,11 +259,11 @@
         const active = !state.automationActive && root.id === state.activeConversationId;
         const title = root.title || '未命名';
         const branch = String(root.branch || '').trim();
-        const tip = branch ? `${title}\n分支：${branch}` : title;
+        const tip = branch ? `${title}\n链分支：${branch}` : title;
         return `<div class="root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
           <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(tip)}">
             <span class="root-title">${esc(title)}</span>
-            ${branch ? `<span class="root-branch" title="画布分支 ${esc(branch)}">${esc(branch)}</span>` : ''}
+            ${branch ? `<span class="root-branch" title="链分支 ${esc(branch)}">${esc(branch)}</span>` : ''}
           </button>
         </div>`;
       }).join('');
@@ -272,7 +272,7 @@
           <span class="project-name">${esc(project.name)}</span>
           <div class="project-icons">
             <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
-            <button class="project-icon-btn" type="button" data-new-task="${esc(project.id)}" aria-label="新建任务" data-tip="新建任务">${ICONS.plus}</button>
+            <button class="project-icon-btn" type="button" data-new-workspace="${esc(project.id)}" aria-label="新建工作区" data-tip="新建工作区">${ICONS.plus}</button>
             <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="环境变量" data-tip="环境变量">${ICONS.env}</button>
             <button class="project-icon-btn" type="button" data-goal-board="${esc(project.id)}" aria-label="目标板" data-tip="目标板">${ICONS.goal}</button>
             <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="长期记忆" data-tip="长期记忆">${ICONS.memory}</button>
@@ -341,12 +341,12 @@
       callbacks.onOpenProjectAgent?.(agentBtn.dataset.projectAgent);
       return;
     }
-    const newTask = ev.target.closest('[data-new-task]');
-    if (newTask) {
+    const newWorkspace = ev.target.closest('[data-new-workspace]');
+    if (newWorkspace) {
       ev.stopPropagation();
-      const projectId = newTask.dataset.newTask;
+      const projectId = newWorkspace.dataset.newWorkspace;
       if (collapsedProjects.has(projectId)) setProjectCollapsed(projectId, false);
-      callbacks.onNewTask?.(projectId);
+      (callbacks.onNewWorkspace || callbacks.onNewTask)?.(projectId);
       return;
     }
     const env = ev.target.closest('[data-env]');

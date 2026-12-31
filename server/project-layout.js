@@ -13,9 +13,14 @@ const connection = require('./db/connection');
 
 const AGENT_DIR = 'agent';
 const SYSTEM_AGENT_DIR = '_system';
+const WORKSPACE_BRANCH_PREFIX = 'yah-ws/';
 
 function dataDir() {
   return path.resolve(connection.dataPath(''));
+}
+
+function repoRoot() {
+  return process.env.YAH_REPO_DIR ? path.resolve(process.env.YAH_REPO_DIR) : path.join(path.resolve(__dirname, '..'), 'repo');
 }
 
 function basePaths() {
@@ -66,6 +71,36 @@ function workspaceDirFor(project) {
     } catch (_) { /* skip missing directories */ }
   }
   return null;
+}
+
+// Each project's git worktrees live under <repoRoot>/<project-folder>. A
+// workspace (conversation) owns a full working copy under
+// <project-folder>/workspaces/<workspace-folder>; chains under that workspace
+// get plain git worktrees that only contain repository-tracked files.
+function projectRepoDir(project, projects = []) {
+  return path.join(repoRoot(), folderNameFor(project, projects));
+}
+
+function workspaceFolderName(conversation) {
+  const title = String(conversation?.title || '').trim();
+  const match = title.match(/^workspace\s+(\d+)$/i);
+  if (match) return `workspace-${match[1]}`;
+  return safeFolderName(title || conversation?.id, conversation?.id || 'workspace');
+}
+
+function conversationWorkspaceDir(project, conversation, projects = []) {
+  if (!project || !conversation) return '';
+  return path.join(projectRepoDir(project, projects), 'workspaces', workspaceFolderName(conversation));
+}
+
+function conversationWorkspaceBranch(conversation) {
+  const id = String(conversation?.id || '').trim();
+  return id ? `${WORKSPACE_BRANCH_PREFIX}${id}` : '';
+}
+
+function isInternalBranch(branch) {
+  const name = String(branch || '');
+  return name.startsWith('yah/') || name.startsWith(WORKSPACE_BRANCH_PREFIX);
 }
 
 function gitDirFor(project) {
@@ -159,7 +194,14 @@ function removeProjectLayout(project, projects = []) {
 module.exports = {
   AGENT_DIR,
   SYSTEM_AGENT_DIR,
+  WORKSPACE_BRANCH_PREFIX,
   dataDir,
+  repoRoot,
+  projectRepoDir,
+  workspaceFolderName,
+  conversationWorkspaceDir,
+  conversationWorkspaceBranch,
+  isInternalBranch,
   basePaths,
   safeFolderName,
   folderNameFor,

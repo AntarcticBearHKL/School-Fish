@@ -2,6 +2,7 @@
 
 const { getDb, now, newId, clip, parseArray, parseObject } = require('./connection');
 const { normalizeEnv, validateEnv, defaultEnvForProject, mergeDefaultEnv } = require('../env');
+const projectLayout = require('../project-layout');
 
 function projectFromRow(row) {
   if (!row) return null;
@@ -23,16 +24,16 @@ function projectFromRow(row) {
 function listProjects() {
   const db = getDb();
   const rows = db.prepare('SELECT * FROM projects ORDER BY sort_order ASC, created_at ASC').all();
-  return rows.map(row => {
-    const project = projectFromRow(row);
+  const allProjects = rows.map(projectFromRow);
+  return allProjects.map(project => {
     const roots = db.prepare(`
       SELECT c.id AS conversation_id, c.title, c.status AS requirement_status, c.requirement_input,
              c.rhsi_scope, c.rhsi_meta,
              c.created_at AS conversation_created_at, c.updated_at AS conversation_updated_at
       FROM conversations c
       WHERE c.project_id = ?
-      ORDER BY c.created_at ASC
-    `).all(row.id);
+      ORDER BY c.created_at ASC, c.rowid ASC
+    `).all(project.id);
     project.roots = roots.map(r => {
       let branch = '';
       try {
@@ -40,11 +41,19 @@ function listProjects() {
         const meta = agentRow ? JSON.parse(agentRow.input_meta || '{}') : {};
         branch = String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : ''));
       } catch (_) {}
+      const isWorkspace = project.kind !== 'rhsi';
+      const workspaceInfo = isWorkspace
+        ? {
+            workspaceDir: projectLayout.conversationWorkspaceDir(project, { id: r.conversation_id, title: r.title || '' }, allProjects),
+            workspaceBranch: projectLayout.conversationWorkspaceBranch({ id: r.conversation_id }),
+          }
+        : {};
       return {
         id: r.conversation_id,
         conversationId: r.conversation_id,
         title: r.title || '未命名',
         branch,
+        ...workspaceInfo,
         status: r.requirement_status || 'done',
         requirementStatus: r.requirement_status || 'done',
         requirementInput: r.requirement_input || '',

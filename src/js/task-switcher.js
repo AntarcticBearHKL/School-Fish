@@ -21,7 +21,7 @@
       for (const root of project.roots || []) {
         out.push({
           id: root.id,
-          title: root.title || root.requirementInput || '未命名任务',
+          title: root.title || root.requirementInput || '未命名工作区',
           branch: String(root.branch || ''),
           projectId: project.id,
           projectName: project.name || '',
@@ -58,7 +58,7 @@
     const list = filtered();
     if (selection >= list.length) selection = Math.max(0, list.length - 1);
     if (!list.length) {
-      listEl.innerHTML = '<div class="task-switcher-empty">没有匹配的任务</div>';
+      listEl.innerHTML = '<div class="task-switcher-empty">没有匹配的工作区</div>';
       return;
     }
     let lastProject = '';

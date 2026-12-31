@@ -12,7 +12,7 @@ const gitOps = require('./git-ops');
 const projectLayout = require('./project-layout');
 
 function internalBranchesFilter(branch) {
-  return !String(branch || '').startsWith('yah/');
+  return !projectLayout.isInternalBranch(branch);
 }
 
 function parseWorktreeList(text) {
@@ -60,7 +60,7 @@ function canvasInfoForConversation(conversationId) {
   if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
   const agent = (conv.blocks || []).find(block => block && block.kind === 'agent' && !block.parentBlockId && block.inputMeta?.worktreeId)
     || (conv.blocks || []).find(block => block && block.kind === 'agent' && block.inputMeta?.worktreeId);
-  if (!agent) throw Object.assign(new Error('该画布还没有可发布的 worktree 分支'), { status: 400 });
+  if (!agent) throw Object.assign(new Error('该工作区还没有可发布的分支'), { status: 400 });
   const worktreeId = String(agent.inputMeta.worktreeId || '');
   const branch = String(agent.inputMeta.worktreeBranch || worktrees.branchNameFor(worktreeId));
   return { conv, agent, worktreeId, branch };
@@ -99,7 +99,7 @@ function publishConversation(conversationId, targetBranchInput) {
     }
     const beforeOid = gitOps.revParse(checkoutPath, 'HEAD');
     const merged = gitOps.mergeInto(checkoutPath, canvasBranch, {
-      message: `YAH: 发布画布 ${conv.title || conv.id} (${canvasBranch}) 到 ${targetBranch}`,
+      message: `YAH: 发布工作区 ${conv.title || conv.id} (${canvasBranch}) 到 ${targetBranch}`,
     });
     if (merged.conflict) {
       try { gitOps.abortMerge(checkoutPath); } catch (_) {}

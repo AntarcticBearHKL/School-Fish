@@ -45,6 +45,7 @@
     updateProject: (id, payload) => request('PATCH', `/api/projects/${encodeURIComponent(id)}`, payload),
     deleteProject: (id) => request('DELETE', `/api/projects/${encodeURIComponent(id)}`),
     getConversation: (id) => request('GET', `/api/conversations/${encodeURIComponent(id)}`),
+    getConversationWorkspace: (id) => request('GET', `/api/conversations/${encodeURIComponent(id)}/workspace`),
     renameConversation: (id, title) => request('PATCH', `/api/conversations/${encodeURIComponent(id)}`, { title }),
     deleteConversation: (id) => request('DELETE', `/api/conversations/${encodeURIComponent(id)}`),
     getProjectBranches: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/branches`),

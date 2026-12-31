@@ -72,6 +72,18 @@ function updateConversationTitle(id, title) {
   return conversationFromRow(getConversationRow(id));
 }
 
+// Workspaces in a normal project are auto-named workspace 1, workspace 2, ...
+// in creation order and can never be renamed by the user.
+function nextWorkspaceTitle(projectId) {
+  const rows = getDb().prepare('SELECT title FROM conversations WHERE project_id = ?').all(String(projectId || ''));
+  let max = 0;
+  for (const row of rows) {
+    const match = String(row?.title || '').trim().match(/^workspace\s+(\d+)$/i);
+    if (match) max = Math.max(max, Number(match[1]) || 0);
+  }
+  return `workspace ${Math.max(max, rows.length) + 1}`;
+}
+
 function updateConversationStatus(id, status) {
   getDb().prepare('UPDATE conversations SET status = ?, updated_at = ? WHERE id = ?').run(cleanStatus(status), now(), id);
   return conversationFromRow(getConversationRow(id));
@@ -106,7 +118,7 @@ function deleteConversation(id) {
 
 module.exports = {
   STATUSES, cleanStatus,
-  getConversationRow, getConversation, createConversation, updateConversationTitle,
+  getConversationRow, getConversation, createConversation, updateConversationTitle, nextWorkspaceTitle,
   updateConversationStatus, updateConversationRequirement,
   listConversationRows, listConversations, deleteConversation,
 };

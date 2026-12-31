@@ -283,7 +283,7 @@
       <div class="board-card-head">
         <span class="board-card-kind">报告</span>
         ${running ? '<span class="board-card-running">运行中</span>' : ''}
-        <button class="board-card-task" type="button" data-board-task="${esc(snap.conversationId || item.conversationId || '')}" data-board-block="${esc(snap.blockId || item.blockId || '')}" title="切换到该任务并定位 Block">${esc(snap.taskTitle || data.taskTitle || '未命名任务')}</button>
+        <button class="board-card-task" type="button" data-board-task="${esc(snap.conversationId || item.conversationId || '')}" data-board-block="${esc(snap.blockId || item.blockId || '')}" title="切换到该工作区并定位 Block">${esc(snap.taskTitle || data.taskTitle || '未命名工作区')}</button>
         <button class="board-card-delete" type="button" data-board-delete title="从画布移除卡片（Block 保留）" aria-label="移除卡片">×</button>
       </div>
       <div class="board-card-title">${esc(snap.title || snap.blockId || 'Block')}</div>
@@ -306,7 +306,7 @@
       <div class="board-note-text${hasText ? '' : ' empty'}" contenteditable="${sent ? 'false' : 'true'}" spellcheck="false" data-placeholder="写下你的想法…" data-note-id="${esc(item.id)}">${esc(text)}</div>
       <div class="board-note-foot">
         ${sent ? '<span class="board-note-sent">已发给 Agent</span>' : `<button class="board-send-btn" type="button" data-board-send${hasText ? '' : ' disabled'}>发给 Agent</button>`}
-        <span class="board-note-tag">${esc(data.taskTitle || (item.conversationId ? '任务' : ''))}</span>
+        <span class="board-note-tag">${esc(data.taskTitle || (item.conversationId ? '工作区' : ''))}</span>
       </div>
     </div>`;
   }

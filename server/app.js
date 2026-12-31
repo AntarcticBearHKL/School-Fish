@@ -625,10 +625,20 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     return json(res, 200, { conversation });
   }
   if (segments[1] === 'conversations' && segments[2] && !segments[3] && method === 'PATCH') {
+    const existing = store.getConversationRow(segments[2]);
+    if (!existing) throw Object.assign(new Error('conversation not found'), { status: 404 });
+    const ownerProject = store.getProject(existing.project_id);
+    if (ownerProject && ownerProject.kind !== 'rhsi') {
+      throw Object.assign(new Error('工作区不能重命名'), { status: 403 });
+    }
     const conversation = store.updateConversationTitle(segments[2], body.title || '');
-    if (!conversation) throw Object.assign(new Error('conversation not found'), { status: 404 });
     engine.publish({ type: 'projects', projects: store.listProjects() });
     return json(res, 200, { conversation });
+  }
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && !segments[4] && method === 'GET') {
+    const info = worktrees.workspaceInfoForConversation(segments[2]);
+    if (!info?.path) throw Object.assign(new Error('workspace not found'), { status: 404 });
+    return json(res, 200, info);
   }
   if (segments[1] === 'conversations' && segments[2] && !segments[3] && method === 'DELETE') {
     const conv = store.getConversation(segments[2]);
@@ -642,6 +652,9 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (project) {
       try { worktrees.removeConversationWorktrees(segments[2], project, store.listProjects()); } catch (error) {
         console.error(`remove conversation worktrees failed for ${segments[2]}:`, error?.message || error);
+      }
+      try { worktrees.removeConversationWorkspace(conv, project, store.listProjects()); } catch (error) {
+        console.error(`remove conversation workspace failed for ${segments[2]}:`, error?.message || error);
       }
     }
     try { board.clearConversation(segments[2]); } catch (_) {}
