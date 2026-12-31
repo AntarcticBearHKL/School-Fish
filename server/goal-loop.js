@@ -106,12 +106,19 @@ function chainBusy(chain, blockCache) {
   }
   // Do not wake work chains while the workspace Main Chain is running an
   // init / merge / publish task in the same workspace clone.
-  return blocks.some(block => (
+  if (blocks.some(block => (
     block
     && block.kind === 'task'
     && String(block.inputMeta?.mainChainJob || '').trim()
     && ['queued', 'running', 'waiting'].includes(block.status)
-  ));
+  ))) return true;
+  // A chain that just finished a goal branch waits for its goal branch to be
+  // merged into the requirement/test-bundle branch before claiming next work.
+  try {
+    const pending = store.listOpenRequests(chain.conversationId, 'merge_chain');
+    if (pending.some(request => String(request.payload?.chainId || '') === String(chain.chainId || ''))) return true;
+  } catch (_) {}
+  return false;
 }
 
 function wakeChain(project, chain, options = {}) {

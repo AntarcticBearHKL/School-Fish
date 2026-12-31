@@ -1472,7 +1472,8 @@ body.electron .background-view .bgv-head { padding-right: 34px; }
 }
 .goal-view .merge-row:last-child { border-bottom: 0; }
 .goal-view .merge-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--gv-amber); }
-.goal-view .merge-row.dispatched .merge-dot { background: var(--gv-accent); box-shadow: 0 0 0 3px rgba(185, 111, 61, 0.12); }
+.goal-view .merge-row.dispatched .merge-dot,
+.goal-view .merge-row.in_progress .merge-dot { background: var(--gv-accent); box-shadow: 0 0 0 3px rgba(185, 111, 61, 0.12); }
 .goal-view .merge-row.done .merge-dot { background: var(--gv-green); }
 .goal-view .merge-row.error .merge-dot { background: #b45549; }
 .goal-view .merge-row.skipped .merge-dot,
@@ -1501,7 +1502,8 @@ body.electron .background-view .bgv-head { padding-right: 34px; }
   line-height: 1.5;
   white-space: nowrap;
 }
-.goal-view .merge-status.dispatched { color: var(--gv-accent); }
+.goal-view .merge-status.dispatched,
+.goal-view .merge-status.in_progress { color: var(--gv-accent); }
 .goal-view .merge-status.done { color: var(--gv-green); }
 .goal-view .merge-status.error { color: #b45549; }
 .goal-view .merge-row.completed .merge-dot { background: #c4c9d1; }
@@ -1525,4 +1527,50 @@ body.electron .background-view .bgv-head { padding-right: 34px; }
 .goal-view .merge-time { flex: none; }
 .goal-view .merge-detail { flex: 1 1 auto; min-width: 0; }
 .goal-view .merge-row.error .merge-detail { color: #b45549; }
+.goal-view .merge-workspaces { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 5px; }
+.goal-view .merge-ws-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--gv-line-soft);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--gv-muted);
+  font-size: 9.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.goal-view .merge-ws-chip.pending { color: var(--gv-amber); }
+.goal-view .merge-ws-chip.claimed,
+.goal-view .merge-ws-chip.running { color: var(--gv-accent); }
+.goal-view .merge-ws-chip.done { color: var(--gv-green); }
+.goal-view .merge-ws-chip.error { color: #b45549; }
+.goal-view .merge-ws-chip.skipped { color: var(--gv-faint); }
+.goal-view .merge-row.completed .merge-ws-chip { color: var(--gv-muted); }
+.goal-view .req-merge-state {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--gv-line-soft);
+  border-radius: 999px;
+  color: var(--gv-muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.goal-view .req-merge-state.in_progress { color: var(--gv-accent); }
+.goal-view .req-merge-state.done { color: var(--gv-green); }
+.goal-view .req-merge-state.error { color: #b45549; }
+.goal-view .req.completed .req-merge-state { color: var(--gv-muted); }
+.goal-view .req-merge-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 8px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--gv-line-soft);
+}
+.goal-view .req-merge-heading { color: var(--gv-muted); font-size: 10px; white-space: nowrap; }
+.goal-view .req-merge-ws-list { display: flex; flex-wrap: wrap; gap: 4px 6px; }
 

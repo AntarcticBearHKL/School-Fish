@@ -68,6 +68,7 @@
       reports: [],
       conversations: {},
       mergeRequests: [],
+      requirementMerges: [],
     };
   }
 
@@ -102,6 +103,7 @@
       reports: Array.isArray(res?.reports) ? res.reports : (base.reports || []),
       conversations: { ...(base.conversations || {}), ...(res?.conversations || {}) },
       mergeRequests: Array.isArray(res?.mergeRequests) ? res.mergeRequests : (base.mergeRequests || []),
+      requirementMerges: Array.isArray(res?.requirementMerges) ? res.requirementMerges : (base.requirementMerges || []),
     };
   }
   function updateStats() {

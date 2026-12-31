@@ -338,36 +338,6 @@ const OMO = [
 
 const KNOWLEDGE_TOOLS = [
   fn(
-    'knowledge_get',
-    'Read shared project knowledge from YAH\'s project database. Every entry has a one-line summary, full content, optional category, tags and format. Knowledge is shared across all workspaces, chains and agents of the project and is never stored in repository files. Omit key to read every entry, or pass a key to read one entry.',
-    { key: str('Knowledge key; omit to return all entries') }
-  ),
-  fn(
-    'knowledge_update',
-    'Create or update one shared project knowledge entry in YAH\'s project database. Write a concise one-line summary and the complete knowledge content; optionally set category, tags and format. Use a stable descriptive key. Shared knowledge is visible to every workspace, chain and agent of the project; this never writes repository or product files.',
-    {
-      key: str('Knowledge key, such as architecture, commands or current-status'),
-      summary: str('One-line plain-text introduction shown in the knowledge list'),
-      content: str('Full knowledge content; Markdown by default, or plain text / JSON'),
-      category: str('Optional category, such as architecture, commands, conventions or status'),
-      tags: arr('Optional search tags', { type: 'string' }),
-      format: {
-        type: 'string',
-        enum: ['markdown', 'text', 'json'],
-        description: 'How the full content should be rendered; default markdown',
-      },
-      value: str('Legacy plain text or JSON string; use summary/content for new entries'),
-      data: obj('Legacy structured JSON value; use summary/content for new entries'),
-    },
-    ['key']
-  ),
-  fn(
-    'knowledge_delete',
-    'Delete one entry from shared project knowledge by key.',
-    { key: str('Knowledge key to delete') },
-    ['key']
-  ),
-  fn(
     'dispatch_tasks',
     'Split the current orchestration task into parallel Worker subtasks and dispatch them in one batch. After this call the current node finishes immediately; the system creates a parallel task node with at least one subtask. When every subtask is done, a result-synthesis node (an orchestrator at the top level) is created automatically to receive the packed results. Each subtask gets its own worktree/branch forked from the current branch and inherits the context of the current node\'s chain. Use goalIds to link tasks to the goal(s) your chain claimed on the project-shared goal board, and dependsOn (1-based task indexes or titles within this batch) to enforce ordering: dependent tasks wait for their prerequisites, start from the prerequisite branch, and only run after it is done. goalIds must reference real goals of this project; you only need to cover the goal(s) you claimed. Subtasks should have independent responsibilities and avoid editing the same files at the same time.',
     {

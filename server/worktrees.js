@@ -5,17 +5,17 @@
 // Layout under YAH's repo root (default <install>/repo, override YAH_REPO_DIR):
 //   repo/<project-folder>/<6-char-id>/
 //
-// Branch hierarchy (shared prefix yah/):
-//   - Workspace / Main Chain: yah/ws/<workspaceId>
-//   - Work chain root:       yah/ch/<workspaceId>/<chainWorktreeId>
-//   - Parallel worker:       yah/wk/<workspaceId>/<chainWorktreeId>/<workerWorktreeId>
+// Branch hierarchy:
+//   - Workspace clone base:       yah/ws/<workspaceId> (environment checkout only)
+//   - Requirement / test bundle:  yah/req/<requirementId>/tb/<testBundle>
+//   - Goal work branch:           yah/req/<req>/tb/<bundle>/goal/<goalId>
+//   - Parallel task branch:       yah/req/<req>/tb/<bundle>/goal/<goalId>/task/<id>
+//   - Unassigned chain canvas:    yah/pending/<worktreeId>
 // Rules:
-//   - Every ordinary chain Agent node owns a worktree + yah/ch branch.
-//   - A task Block that is the first/only child of its parent continues the
-//     parent's worktree ("left subtree" chain stays in one working directory).
-//   - Any additional sibling branch (or an explicit forkWorktree/subagent
-//     creation) forks a yah/wk branch from the parent worktree's current state
-//     and creates a new worktree for it.
+//   - A chain canvas keeps one worktree and switches to the semantic goal
+//     branch when it claims a goal (see activateChainGoal).
+//   - Tasks continue the parent branch; parallel/worker tasks fork a task
+//     branch under the same requirement / test bundle / goal.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -23,6 +23,7 @@ const { spawnSync } = require('node:child_process');
 const projectLayout = require('./project-layout');
 const store = require('./store');
 const gitOps = require('./git-ops');
+const branchNames = require('./branch-names');
 
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const ID_LENGTH = 6;
@@ -569,12 +570,96 @@ function createAgentWorktree(project, projects = [], options = {}) {
       if (info?.branch && branchExists(repoDir, info.branch)) baseRef = info.branch;
     }
   }
-  const branchPrefix = `yah/ch/${conversationId || 'global'}/`;
+  const branchPrefix = 'yah/pending/';
   const entry = registerWorktree(project, projects, repoDir, { baseRef, branchPrefix });
   return {
     ...metaFrom(entry),
     ...(workspaceId ? { workspaceId, chainRootId: entry.worktreeId } : {}),
   };
+}
+
+function ensureBranchAt(repoDir, branch, baseRef) {
+  if (!repoDir || !branch) return false;
+  if (branchExists(repoDir, branch)) return true;
+  const res = gitArgs(repoDir, ['branch', branch, baseRef || 'HEAD'], { allowFail: true });
+  return !!res && res.status === 0;
+}
+
+// Called when a chain claims a goal. Ensures the requirement/test-bundle
+// branch and goal branch exist in the workspace clone and switches the chain
+// worktree onto the goal branch so all work for that goal happens on
+// yah/req/<req>/tb/<bundle>/goal/<goal>.
+function activateChainGoal(project, chainRoot, goal) {
+  if (!project || !chainRoot || !goal) return null;
+  const block = store.getBlock(chainRoot.id) || chainRoot;
+  const meta = { ...(block.inputMeta || {}) };
+  const conversationId = String(block.conversationId || meta.workspaceId || '').trim();
+  if (!conversationId) return null;
+  const convRow = store.getConversationRow(conversationId);
+  if (!convRow) return null;
+  const conversation = { id: convRow.id, title: convRow.title || '', projectId: convRow.project_id };
+  const projects = store.listProjects();
+  const info = ensureWorkspaceReady(project, conversation, projects);
+  if (!info?.path) throw new Error('workspace clone is unavailable for goal branch setup');
+  const repoDir = info.path;
+  const mainBranch = ensureProjectMainBranch(project) || project.mainBranch || 'main';
+  try { gitArgs(repoDir, ['fetch', 'origin', mainBranch], { allowFail: true }); } catch (_) {}
+  const baseMain = gitOps.revParse(repoDir, `refs/remotes/origin/${mainBranch}`)
+    || gitOps.revParse(repoDir, `refs/heads/${mainBranch}`)
+    || gitOps.revParse(repoDir, 'HEAD')
+    || 'HEAD';
+  const requirementId = String(goal.rawRequirementId || 'none').trim() || 'none';
+  const bundleBranch = branchNames.bundleBranch(requirementId, goal.testBundle || 'general');
+  const goalBranch = branchNames.goalBranch(requirementId, goal.testBundle || 'general', goal.id || 'goal');
+  ensureBranchAt(repoDir, bundleBranch, baseMain);
+  ensureBranchAt(repoDir, goalBranch, bundleBranch);
+  let worktreeId = String(meta.worktreeId || '').trim();
+  if (!worktreeId) {
+    const created = createAgentWorktree(project, projects, { conversationId });
+    worktreeId = created.worktreeId;
+    meta.worktreeId = created.worktreeId;
+    meta.chainRootId = created.chainRootId || created.worktreeId;
+    meta.workspaceId = conversationId;
+  }
+  let wtDir = worktreePath(project, projects, worktreeId);
+  if (!wtDir || !fs.existsSync(wtDir)) {
+    wtDir = ensureWorktreeExists(project, projects, {
+      worktreeId,
+      worktreeBranch: meta.worktreeBranch || branchNames.goalBranch(requirementId, goal.testBundle || 'general', goal.id || 'goal'),
+      workspaceId: conversationId,
+    }) || '';
+  }
+  if (!wtDir) throw new Error('chain worktree is unavailable for goal branch setup');
+  const current = gitOps.currentBranch(wtDir);
+  if (current !== goalBranch) {
+    let res = gitArgs(wtDir, ['checkout', goalBranch], { allowFail: true });
+    if (!res || res.status !== 0) {
+      res = gitArgs(wtDir, ['checkout', '-f', goalBranch], { allowFail: true });
+    }
+    if (!res || res.status !== 0) throw new Error(`failed to switch chain worktree to ${goalBranch}`);
+  }
+  meta.worktreeBranch = goalBranch;
+  meta.activeGoalId = String(goal.id || '');
+  meta.activeRequirementId = requirementId;
+  meta.activeTestBundle = String(goal.testBundle || '');
+  meta.activeBundleBranch = bundleBranch;
+  meta.workspaceId = conversationId;
+  const updated = store.updateBlock(block.id, { inputMeta: meta });
+  if (updated) {
+    try { eventsPublishBlock(updated); } catch (_) {}
+  }
+  return {
+    worktreeId,
+    worktreeBranch: goalBranch,
+    bundleBranch,
+    requirementId,
+    testBundle: String(goal.testBundle || ''),
+    workspacePath: repoDir,
+  };
+}
+
+function eventsPublishBlock(block) {
+  try { require('./engine/events').publish({ type: 'block', block }); } catch (_) {}
 }
 
 // Child chain nodes inherit the parent worktree (so Orchestrators and serial
@@ -616,7 +701,7 @@ function resolveChildWorktree(project, projects = [], options = {}) {
     }
     const entry = registerWorktree(project, projects, repoDir, {
       baseRef,
-      branchPrefix: `yah/ch/${conversationId || 'global'}/`,
+      branchPrefix: 'yah/pending/',
     });
     return {
       ...metaFrom(entry),
@@ -640,7 +725,7 @@ function resolveChildWorktree(project, projects = [], options = {}) {
   if (!repoDir) repoDir = repo.workspaceDir;
   const baseRef = parentBranch && branchExists(repoDir, parentBranch) ? parentBranch : 'HEAD';
   const targetChainRoot = chainRootId || parentId;
-  const branchPrefix = `yah/wk/${workspaceId || 'global'}/${targetChainRoot}/`;
+  const branchPrefix = branchNames.taskBranchPrefix(parentBranch);
   const entry = registerWorktree(project, projects, repoDir, { baseRef, branchPrefix });
   return {
     ...metaFrom(entry),
@@ -1058,6 +1143,7 @@ module.exports = {
   safeRemovePath,
   canvasWorktreeForBlock,
   createAgentWorktree,
+  activateChainGoal,
   resolveChildWorktree,
   ensureWorktreeExists,
   worktreePathForBlock,

@@ -12,7 +12,6 @@ const { toolDisplayDescription, toolParamDescription } = require('./tool-i18n');
 const legacyProcess = require('./legacy/process');
 const legacyMouse = require('./legacy/mouse');
 const legacyChrome = require('./legacy/chrome');
-const knowledge = require('./knowledge');
 const { dispatchTasksTool } = require('./dispatch');
 const { goalBoardTool } = require('./goals');
 const { sendReportTool } = require('./report');
@@ -98,9 +97,6 @@ handlers.background_list = legacyWrap('background_list', legacyProcess.backgroun
 handlers.background_stop = legacyWrap('background_stop', legacyProcess.backgroundStop);
 handlers.background_adopt = legacyWrap('background_adopt', legacyProcess.backgroundAdopt);
 
-handlers.knowledge_get = legacyWrap('knowledge_get', knowledge.knowledgeGet);
-handlers.knowledge_update = legacyWrap('knowledge_update', knowledge.knowledgeUpdate);
-handlers.knowledge_delete = legacyWrap('knowledge_delete', knowledge.knowledgeDelete);
 handlers.dispatch_tasks = dispatchTasksTool();
 handlers.goal_board = goalBoardTool();
 handlers.send_report = sendReportTool();

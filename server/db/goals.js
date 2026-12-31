@@ -5,6 +5,7 @@
 // pending raw requirements or unfinished goals exist.
 const { getDb, now, newId, parseArray, clip } = require('./connection');
 const mainChainRequests = require('./main-chain-requests');
+const requirementMerges = require('./requirement-merges');
 
 const RAW_STATUSES = ['pending', 'planned', 'doing', 'done', 'cancelled'];
 const GOAL_STATUSES = ['open', 'doing', 'done', 'blocked', 'cancelled'];
@@ -122,10 +123,24 @@ function listRawRequirements(options = {}) {
   return db.prepare(sql).all(...params, limit).map(rawFromRow);
 }
 
-function updateRawRequirement(id, patch = {}) {
+function updateRawRequirement(id, patch = {}, options = {}) {
   const current = getRawRequirement(id);
   if (!current) return null;
-  const status = patch.status && RAW_STATUSES.includes(patch.status) ? patch.status : current.status;
+  let status = patch.status && RAW_STATUSES.includes(patch.status) ? patch.status : current.status;
+  if (status === 'done' && current.status !== 'done' && options.allowDone !== true) {
+    const goalRows = getDb().prepare('SELECT status FROM goals WHERE raw_requirement_id = ?').all(current.id);
+    const allGoalsDone = goalRows.length > 0 && goalRows.every(row => String(row.status || '') === 'done');
+    let mergeRow = null;
+    try {
+      mergeRow = getDb().prepare('SELECT status FROM requirement_merges WHERE requirement_id = ?').get(current.id) || null;
+      if (allGoalsDone && !mergeRow) {
+        const ensured = require('./requirement-merges').ensureRequirementMerge(current.id);
+        mergeRow = ensured ? { status: ensured.status } : null;
+      }
+    } catch (_) { mergeRow = mergeRow || null; }
+    const allowed = allGoalsDone && mergeRow && mergeRow.status === 'done';
+    if (!allowed) status = current.status === 'cancelled' ? 'cancelled' : 'doing';
+  }
   const ts = now();
   const processedAt = status !== 'pending'
     ? (patch.processedAt ?? current.processedAt ?? ts)
@@ -156,8 +171,9 @@ function markRawRequirementPlanned(id, sourceBlockId = '') {
   return updateRawRequirement(id, { status: 'planned', sourceBlockId: sourceBlockId || current.sourceBlockId });
 }
 
-// A requirement is done exactly when all goals belonging to it are done.
-// Adding a new goal to a done requirement reopens it until that goal is done.
+// A requirement is done only after all its goals are done AND its requirement
+// merge target has merged every assigned workspace's requirement branches into
+// main. Adding a new goal to a done requirement reopens it until done again.
 function syncRequirementStatus(rawRequirementId) {
   const raw = getRawRequirement(rawRequirementId);
   if (!raw) return null;
@@ -166,10 +182,19 @@ function syncRequirementStatus(rawRequirementId) {
   const allDone = rows.every(row => String(row.status || '') === 'done');
   if (allDone) {
     if (raw.status === 'done') return raw;
-    return updateRawRequirement(raw.id, {
-      status: 'done',
-      completionNote: raw.completionNote || `All ${rows.length} goals under this requirement are complete`,
-    });
+    let merge = null;
+    try { merge = require('./requirement-merges').ensureRequirementMerge(raw.id); } catch (error) {
+      console.error(`requirement merge target creation failed for ${raw.id}:`, error?.message || error);
+    }
+    if (merge && merge.status === 'done') {
+      return updateRawRequirement(raw.id, {
+        status: 'done',
+        completionNote: raw.completionNote || `All ${rows.length} goals under this requirement are complete`,
+      }, { allowDone: true });
+    }
+    if (raw.status === 'cancelled') return raw;
+    if (raw.status !== 'doing') return updateRawRequirement(raw.id, { status: 'doing' });
+    return raw;
   }
   if (raw.status === 'cancelled') return raw;
   if (raw.status !== 'doing') {
@@ -207,6 +232,10 @@ function createGoal(input = {}) {
     testBundle, '', ts, ts, status === 'done' ? ts : null
   );
   if (rawRequirementId) {
+    // Adding a goal to a requirement invalidates any prior main merge target;
+    // a new merge target is created only after the new goal (and all others)
+    // are complete.
+    try { getDb().prepare('DELETE FROM requirement_merges WHERE requirement_id = ?').run(rawRequirementId); } catch (_) {}
     try { syncRequirementStatus(rawRequirementId); } catch (_) {}
   }
   return getGoal(id);
@@ -744,6 +773,7 @@ function goalViewBoardForProject(projectId, options = {}) {
     reports: visibleReports,
     conversations,
     mergeRequests,
+    requirementMerges: requirementMerges.listRequirementMergesForProject(pid, { limit: 30 }),
   };
 }
 

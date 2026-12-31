@@ -106,8 +106,41 @@ function goalBoardTool() {
           blockId: sourceBlockId,
           leaseMs: store.DEFAULT_CLAIM_LEASE_MS,
         });
+        let branchInfo = null;
+        try {
+          const project = store.getProject(projectId);
+          const freshRoot = store.getBlock(chainId);
+          if (project && freshRoot) {
+            branchInfo = require('../worktrees').activateChainGoal(project, freshRoot, claimed);
+          }
+          if (branchInfo && sourceBlockId) {
+            const taskBlock = store.getBlock(sourceBlockId);
+            if (taskBlock) {
+              store.updateBlock(taskBlock.id, {
+                inputMeta: {
+                  ...(taskBlock.inputMeta || {}),
+                  worktreeBranch: branchInfo.worktreeBranch,
+                  activeGoalId: String(claimed.id || ''),
+                  activeRequirementId: branchInfo.requirementId,
+                  activeTestBundle: branchInfo.testBundle,
+                  activeBundleBranch: branchInfo.bundleBranch,
+                },
+              });
+            }
+          }
+        } catch (error) {
+          try { store.releaseGoal(claimed.id, { chainId }); } catch (_) {}
+          throw error;
+        }
         publish();
-        return { ok: true, goal: claimed, chainId, board: board() };
+        return {
+          ok: true,
+          goal: claimed,
+          chainId,
+          chainBranch: branchInfo?.worktreeBranch || '',
+          bundleBranch: branchInfo?.bundleBranch || '',
+          board: board(),
+        };
       }
 
       if (action === 'release_goal') {

@@ -2511,6 +2511,7 @@
         reports: [],
         conversations: {},
         mergeRequests: [],
+        requirementMerges: [],
       };
     }
 
@@ -2573,6 +2574,7 @@
         reports: Array.isArray(res?.reports) ? res.reports : [],
         conversations: res?.conversations && typeof res.conversations === 'object' ? res.conversations : {},
         mergeRequests: Array.isArray(res?.mergeRequests) ? res.mergeRequests : [],
+        requirementMerges: Array.isArray(res?.requirementMerges) ? res.requirementMerges : [],
       };
     }
     function renderHtml() {

@@ -116,7 +116,60 @@
     </div>`;
   }
 
-  function requirementCardHtml(board, item, expandedReqs) {
+  function requirementMergeStatusLabel(status) {
+    return ({
+      pending: 'Queued',
+      in_progress: 'Merging',
+      done: 'Merged',
+      error: 'Failed',
+    })[status] || status || 'Queued';
+  }
+  function contributionStatusLabel(status) {
+    return ({
+      pending: 'Waiting',
+      claimed: 'Claimed',
+      running: 'Merging',
+      done: 'Merged',
+      skipped: 'No changes',
+      error: 'Failed',
+    })[status] || status || 'Waiting';
+  }
+  function requirementMergeHtml(board, merge) {
+    const status = String(merge?.status || 'pending');
+    const completed = status === 'done';
+    const workspaces = Array.isArray(merge?.workspaces) ? merge.workspaces : [];
+    const doneCount = workspaces.filter(item => ['done', 'skipped'].includes(String(item.status || ''))).length;
+    const title = String(merge?.requirementTitle || merge?.requirementId || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    const when = fmtShortTime(merge?.updatedAt || merge?.completedAt || merge?.createdAt);
+    const chips = workspaces.map(item => {
+      const ws = String(item.workspaceTitle || item.workspaceId || 'Workspace');
+      const branchText = Array.isArray(item.branches) ? item.branches.join(', ') : '';
+      const tip = item.error || branchText || ws;
+      return `<span class="merge-ws-chip ${esc(item.status || 'pending')}" title="${esc(tip)}">${esc(ws)} · ${esc(contributionStatusLabel(item.status))}</span>`;
+    }).join('');
+    const activeWorkspace = workspaces.find(item => ['claimed', 'running'].includes(String(item.status || '')));
+    const detail = status === 'error'
+      ? (merge.error || 'Requirement merge failed')
+      : (activeWorkspace ? `Active: ${activeWorkspace.workspaceTitle || activeWorkspace.workspaceId}` : `${doneCount}/${workspaces.length} workspaces complete`);
+    return `<div class="merge-row requirement ${esc(status)}${completed ? ' completed' : ''}" title="${esc(detail)}">
+      <span class="merge-dot" aria-hidden="true"></span>
+      <div class="merge-main">
+        <div class="merge-line">
+          <span class="merge-ws">Requirement</span>
+          <span class="merge-title">${esc(title || merge?.requirementId || 'Requirement')}</span>
+          <span class="merge-status ${esc(status)}">${esc(requirementMergeStatusLabel(status))}</span>
+        </div>
+        <div class="merge-sub">
+          <span class="merge-route">${esc(doneCount)}/${workspaces.length} workspaces claimed & completed</span>
+          ${when ? `<span class="merge-time">${esc(when)}</span>` : ''}
+          <span class="merge-detail">${esc(detail)}</span>
+        </div>
+        <div class="merge-workspaces">${chips || '<span class="merge-ws-chip pending">No workspaces</span>'}</div>
+      </div>
+    </div>`;
+  }
+
+  function requirementCardHtml(board, item, expandedReqs, mergeByReq = null) {
     const id = String(item?.id || '');
     const linkedGoals = Array.isArray(item?.linkedGoals)
       ? item.linkedGoals
@@ -137,7 +190,20 @@
     const goalRows = linkedGoals.length
       ? linkedGoals.map(goal => goalGrowHtml(board, goal)).join('')
       : '<div class="empty">No goals</div>';
+    const merge = mergeByReq ? mergeByReq.get(id) : null;
+    const mergeWorkspaces = Array.isArray(merge?.workspaces) ? merge.workspaces : [];
+    const mergeDone = mergeWorkspaces.filter(ws => ['done', 'skipped'].includes(String(ws.status || ''))).length;
+    const mergeChip = merge
+      ? `<span class="req-merge-state ${esc(merge.status || 'pending')}">Main merge ${mergeDone}/${mergeWorkspaces.length}</span>`
+      : '';
+    const mergeDetail = merge
+      ? `<div class="req-merge-detail">
+          <span class="req-merge-heading">Main merge · ${esc(requirementMergeStatusLabel(merge.status))}</span>
+          <span class="req-merge-ws-list">${mergeWorkspaces.map(ws => `<span class="merge-ws-chip ${esc(ws.status || 'pending')}" title="${esc(ws.error || (Array.isArray(ws.branches) ? ws.branches.join(', ') : ''))}">${esc(ws.workspaceTitle || ws.workspaceId)} · ${esc(contributionStatusLabel(ws.status))}</span>`).join('') || '<span class="merge-ws-chip pending">No workspaces</span>'}</span>
+        </div>`
+      : '';
     const detailParts = [
+      mergeDetail,
       `<div class="req-goals">${goalRows}</div>`,
       item.completionNote ? `<div class="req-note">${esc(item.completionNote)}</div>` : '',
       reports.length ? reports.map(reportHtml).join('') : '',
@@ -152,6 +218,7 @@
         <span class="req-line req-line-sub">
           ${reqStateHtml(displayStatus)}
           <span class="req-count">Goals ${doneCount}/${linkedGoals.length}</span>
+          ${mergeChip}
           ${origin ? `<span class="req-origin">From ${esc(origin)}</span>` : ''}
           ${YAH.dom.requirementTimeHtml(item)}
         </span>
@@ -208,6 +275,8 @@
     ));
     const reports = Array.isArray(board?.reports) ? board.reports : [];
     const mergeRequests = Array.isArray(board?.mergeRequests) ? board.mergeRequests : [];
+    const requirementMerges = Array.isArray(board?.requirementMerges) ? board.requirementMerges : [];
+    const mergeByReq = new Map(requirementMerges.map(merge => [String(merge.requirementId || ''), merge]));
     const totalReqs = Math.max(Number(board?.requirementsTotal) || 0, requirements.length);
 
     const refs = Array.isArray(board?.requirementRefs) && board.requirementRefs.length
@@ -227,7 +296,7 @@
     });
 
     const cardsHtml = requirements.length
-      ? requirements.map(item => requirementCardHtml(board, item, expandedReqs)).join('')
+      ? requirements.map(item => requirementCardHtml(board, item, expandedReqs, mergeByReq)).join('')
       : (state.loading ? '' : '<div class="empty">No requirements</div>');
 
     const looseReports = reports.filter(report => !report.requirementId);
@@ -239,10 +308,14 @@
       ? `<div class="req-foot"><button class="load-more" type="button" data-gv-load-more${state.loadingMore ? ' disabled' : ''}>${state.loadingMore ? 'Loading…' : 'Load more'}</button></div>`
       : (totalReqs > 0 ? `<div class="archived-end">All ${totalReqs} loaded</div>` : '');
 
-    const mergeActiveCount = mergeRequests.filter(request => ['pending', 'dispatched'].includes(String(request?.status || ''))).length;
+    const activeReqMerges = requirementMerges.filter(merge => ['pending', 'in_progress'].includes(String(merge?.status || ''))).length;
+    const mergeActiveCount = mergeRequests.filter(request => ['pending', 'dispatched'].includes(String(request?.status || ''))).length
+      + activeReqMerges;
     const mergeHint = mergeActiveCount ? `${mergeActiveCount} active` : 'Main Chain queue';
-    const mergeBody = mergeRequests.length
-      ? `<div class="merge-list">${mergeRequests.map(request => mergeRequestHtml(board, request)).join('')}</div>`
+    const requirementMergeRows = requirementMerges.map(merge => requirementMergeHtml(board, merge)).join('');
+    const requestMergeRows = mergeRequests.map(request => mergeRequestHtml(board, request)).join('');
+    const mergeBody = (requirementMerges.length || mergeRequests.length)
+      ? `<div class="merge-list">${requirementMergeRows}${requestMergeRows}</div>`
       : '<div class="empty">No merge targets</div>';
 
     const goalsHtml = unfinishedGoals.length
@@ -268,7 +341,7 @@
 
     const heartbeatHtml = YAH.dom.goalActivityHtml(board);
     return `${heartbeatHtml}
-      ${foldHtml('merges', 'Merge Targets', mergeRequests.length, mergeHint, mergeBody)}
+      ${foldHtml('merges', 'Merge Targets', requirementMerges.length + mergeRequests.length, mergeHint, mergeBody)}
       ${foldHtml('requirements', 'Requirements', totalReqs, 'Newest first', `${cardsHtml}${looseReportsHtml}${moreFootHtml}`)}
       ${foldHtml('goals', 'Goals', unfinishedGoals.length, 'Shared across all chains · claim your own', `<div class="goals-list">${goalsHtml}</div>`)}`;
   }
