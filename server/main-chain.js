@@ -3,7 +3,7 @@
 // Workspace Main Chain and prompt-driven integration queue.
 //
 // Every workspace owns one automatic system Agent root ("Main Chain") that
-// uses the workspace clone itself (branch yah-ws/<conversationId>). It never
+// uses the workspace clone itself (branch yah/ws/<conversationId>). It never
 // claims goals and is excluded from chain counts / heartbeat scheduling. The
 // coordinator below activates it once per queued job and delivers the job as a
 // rendered feature prompt from settings.featurePrompts (with {{variables}})
@@ -179,7 +179,8 @@ function pump(conversationId) {
       const chainMeta = chain?.inputMeta || {};
       vars.chainId = chain?.id || job.payload.chainId || '';
       vars.chainTitle = chainMeta.title || chainMeta.question || job.payload.chainTitle || vars.chainId;
-      vars.chainBranch = job.payload.chainBranch || chainMeta.worktreeBranch || (chainMeta.worktreeId ? `yah/${chainMeta.worktreeId}` : '');
+      vars.chainBranch = job.payload.chainBranch || chainMeta.worktreeBranch
+        || (chainMeta.worktreeId ? worktrees.chainBranchFor(cid, chainMeta.worktreeId) : '');
       input = featurePrompts.renderFeaturePrompt('chain_merge', vars);
       meta.title = `Integrate chain ${vars.chainBranch || vars.chainId}`;
     } else if (job.type === 'workspace_publish') {
@@ -256,7 +257,8 @@ function missingChainsForWorkspace(conversationId) {
   for (const root of workspaceChainBlocks(conversationId)) {
     if (root.inputMeta?.mergedIntoWorkspace?.head === wsHead) continue;
     const meta = root.inputMeta || {};
-    const branch = meta.worktreeBranch || (meta.worktreeId ? worktrees.branchNameFor(meta.worktreeId) : '');
+    const branch = meta.worktreeBranch
+      || (meta.worktreeId ? worktrees.chainBranchFor(conv.id, meta.worktreeId) : '');
     if (!branch) continue;
     const tip = gitOps.revParse(wsPath, `refs/heads/${branch}`) || '';
     if (!tip) continue;
@@ -308,7 +310,8 @@ function triggerChainMerge(conversationId, chainId, options = {}) {
     if (!missing) return null;
   }
   const meta = chain.inputMeta || {};
-  const chainBranch = meta.worktreeBranch || (meta.worktreeId ? worktrees.branchNameFor(meta.worktreeId) : '');
+  const chainBranch = meta.worktreeBranch
+    || (meta.worktreeId ? worktrees.chainBranchFor(conversationId, meta.worktreeId) : '');
   if (!chainBranch) throw Object.assign(new Error('chain branch not found'), { status: 400 });
   return enqueue(conversationId, 'merge_chain', {
     chainId,

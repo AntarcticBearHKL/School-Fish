@@ -5,12 +5,16 @@
 // Layout under YAH's repo root (default <install>/repo, override YAH_REPO_DIR):
 //   repo/<project-folder>/<6-char-id>/
 //
+// Branch hierarchy (shared prefix yah/):
+//   - Workspace / Main Chain: yah/ws/<workspaceId>
+//   - Work chain root:       yah/ch/<workspaceId>/<chainWorktreeId>
+//   - Parallel worker:       yah/wk/<workspaceId>/<chainWorktreeId>/<workerWorktreeId>
 // Rules:
-//   - Every Agent node owns a worktree + branch (yah/<id>).
+//   - Every ordinary chain Agent node owns a worktree + yah/ch branch.
 //   - A task Block that is the first/only child of its parent continues the
 //     parent's worktree ("left subtree" chain stays in one working directory).
 //   - Any additional sibling branch (or an explicit forkWorktree/subagent
-//     creation) forks a new git branch from the parent worktree's current state
+//     creation) forks a yah/wk branch from the parent worktree's current state
 //     and creates a new worktree for it.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -47,8 +51,22 @@ function mergeTargetMeta(meta) {
   };
 }
 
+// Legacy flat branch name (still accepted as a fallback for old metadata).
 function branchNameFor(worktreeId) {
   return `${BRANCH_PREFIX}${worktreeId}`;
+}
+
+function chainBranchFor(workspaceId, worktreeId) {
+  const ws = String(workspaceId || '').trim();
+  const id = String(worktreeId || '').trim();
+  return ws && id ? `yah/ch/${ws}/${id}` : '';
+}
+
+function workerBranchFor(workspaceId, chainRootId, worktreeId) {
+  const ws = String(workspaceId || '').trim();
+  const chain = String(chainRootId || '').trim();
+  const id = String(worktreeId || '').trim();
+  return ws && chain && id ? `yah/wk/${ws}/${chain}/${id}` : '';
 }
 
 function workspaceBranchFor(conversation) {
@@ -187,7 +205,7 @@ function remoteBranchExists(repoDir, branch) {
 }
 
 // A workspace is an independent git clone with its own .git directory,
-// checked out on branch yah-ws/<conversationId>. Feature prompts (delivered to
+// checked out on branch yah/ws/<conversationId>. Feature prompts (delivered to
 // the workspace Main Chain) initialize the toolchain and dependency
 // environment inside this clone; no fixed resource-copy script is used.
 // Legacy worktree-based workspaces remain readable and are left in place.
@@ -356,11 +374,12 @@ function randomWorktreeId() {
   return id;
 }
 
-function allocateIdentity(project, projects, workspace) {
+function allocateIdentity(project, projects, workspace, branchPrefix = BRANCH_PREFIX) {
   const folder = projectRepoDir(project, projects);
+  const prefix = String(branchPrefix || BRANCH_PREFIX);
   for (let attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt += 1) {
     const id = randomWorktreeId();
-    const branch = branchNameFor(id);
+    const branch = `${prefix}${id}`;
     const dir = path.join(folder, id);
     if (fs.existsSync(dir)) continue;
     if (branchExists(workspace, branch)) continue;
@@ -375,7 +394,8 @@ function metaFrom(entry) {
 
 function registerWorktree(project, projects, workspace, options = {}) {
   const baseRef = String(options.baseRef || 'HEAD');
-  const ident = allocateIdentity(project, projects, workspace);
+  const branchPrefix = String(options.branchPrefix || BRANCH_PREFIX);
+  const ident = allocateIdentity(project, projects, workspace, branchPrefix);
   fs.mkdirSync(ident.folder, { recursive: true });
   gitArgs(workspace, ['worktree', 'add', '-b', ident.branch, ident.dir, baseRef]);
   return { worktreeId: ident.id, worktreeBranch: ident.branch, worktreePath: ident.dir };
@@ -530,24 +550,31 @@ function createAgentWorktree(project, projects = [], options = {}) {
       if (info?.branch && branchExists(repoDir, info.branch)) baseRef = info.branch;
     }
   }
-  const entry = registerWorktree(project, projects, repoDir, { baseRef });
-  return { ...metaFrom(entry), ...(workspaceId ? { workspaceId } : {}) };
+  const branchPrefix = `yah/ch/${conversationId || 'global'}/`;
+  const entry = registerWorktree(project, projects, repoDir, { baseRef, branchPrefix });
+  return {
+    ...metaFrom(entry),
+    ...(workspaceId ? { workspaceId, chainRootId: entry.worktreeId } : {}),
+  };
 }
 
 // Child chain nodes inherit the parent worktree (so Orchestrators and serial
 // tasks all work on the canvas branch). Only explicit fork requests (parallel
-// dispatch threads, subagents) fork a new branch from the parent's current state.
+// dispatch threads, subagents) fork a new worker branch
+// yah/wk/<workspaceId>/<chainRootId>/<workerId>.
 function resolveChildWorktree(project, projects = [], options = {}) {
   const parentMeta = options.parentMeta || {};
   const parentId = parentMeta.worktreeId ? String(parentMeta.worktreeId) : '';
   const parentBranch = parentMeta.worktreeBranch ? String(parentMeta.worktreeBranch) : (parentId ? branchNameFor(parentId) : '');
   const workspaceId = String(parentMeta.workspaceId || options.conversationId || '').trim();
+  const chainRootId = String(parentMeta.chainRootId || (parentId ? parentId : '')).trim();
   const fork = options.fork === true;
   if (!fork && parentId) {
     return {
       worktreeId: parentId,
       worktreeBranch: parentBranch || branchNameFor(parentId),
       ...(workspaceId ? { workspaceId } : {}),
+      ...(chainRootId ? { chainRootId } : {}),
     };
   }
   const repo = ensureRepoReady(project);
@@ -568,8 +595,14 @@ function resolveChildWorktree(project, projects = [], options = {}) {
       const mainBranch = ensureProjectMainBranch(project);
       if (mainBranch && branchExists(repoDir, mainBranch)) baseRef = mainBranch;
     }
-    const entry = registerWorktree(project, projects, repoDir, { baseRef });
-    return { ...metaFrom(entry), ...(conversationId ? { workspaceId: conversationId } : {}) };
+    const entry = registerWorktree(project, projects, repoDir, {
+      baseRef,
+      branchPrefix: `yah/ch/${conversationId || 'global'}/`,
+    });
+    return {
+      ...metaFrom(entry),
+      ...(conversationId ? { workspaceId: conversationId, chainRootId: entry.worktreeId } : {}),
+    };
   }
   const parentDir = ensureWorktreeExists(project, projects, {
     worktreeId: parentId,
@@ -587,8 +620,14 @@ function resolveChildWorktree(project, projects = [], options = {}) {
   try { repoDir = workspaceRepoDirForMeta({ workspaceId }, project, projects); } catch (_) {}
   if (!repoDir) repoDir = repo.workspaceDir;
   const baseRef = parentBranch && branchExists(repoDir, parentBranch) ? parentBranch : 'HEAD';
-  const entry = registerWorktree(project, projects, repoDir, { baseRef });
-  return { ...metaFrom(entry), ...(workspaceId ? { workspaceId } : {}) };
+  const targetChainRoot = chainRootId || parentId;
+  const branchPrefix = `yah/wk/${workspaceId || 'global'}/${targetChainRoot}/`;
+  const entry = registerWorktree(project, projects, repoDir, { baseRef, branchPrefix });
+  return {
+    ...metaFrom(entry),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(targetChainRoot ? { chainRootId: targetChainRoot } : {}),
+  };
 }
 
 function worktreePathForBlock(block) {
@@ -928,9 +967,15 @@ function removeProjectWorktrees(project, projects = []) {
     try { conversations = store.listConversations(project.id); } catch (_) { conversations = []; }
     for (const conv of conversations) {
       const branch = workspaceBranchFor(conv);
-      if (!branch) continue;
-      if (branchExists(workspace, branch)) {
+      if (branch && branchExists(workspace, branch)) {
         spawnSync('git', ['branch', '-D', branch], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      }
+      let blocks = [];
+      try { blocks = store.listBlocks(conv.id, { includeCompacted: true, compact: true }); } catch (_) { blocks = []; }
+      for (const block of blocks) {
+        const b = String(block?.inputMeta?.worktreeBranch || '').trim();
+        if (!b || !b.startsWith(BRANCH_PREFIX) || !branchExists(workspace, b)) continue;
+        spawnSync('git', ['branch', '-D', b], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
       }
     }
   }
@@ -979,6 +1024,8 @@ module.exports = {
   projectRepoDir,
   worktreePath,
   branchNameFor,
+  chainBranchFor,
+  workerBranchFor,
   workspaceBranchFor,
   mergeTargetMeta,
   initProjectRepository,

@@ -330,7 +330,12 @@ function dispatchTasks(parentBlockId, args = {}) {
   const planned = items.map(() => null);
   for (let i = 0; i < items.length; i += 1) {
     planned[i] = worktrees.resolveChildWorktree(ctx.project, ctx.projects, {
-      parentMeta: { worktreeId: ctx.worktreeId, worktreeBranch: parentBranch, workspaceId: ctx.conv?.id || parent.conversationId || '' },
+      parentMeta: {
+        worktreeId: ctx.worktreeId,
+        worktreeBranch: parentBranch,
+        workspaceId: ctx.conv?.id || parent.conversationId || '',
+        chainRootId: ctx.chainRootId || ctx.worktreeId || '',
+      },
       fork: true,
     });
   }
@@ -353,6 +358,7 @@ function dispatchTasks(parentBlockId, args = {}) {
       worktreeId: ctx.worktreeId,
       worktreeBranch: parentBranch,
       workspaceId: ctx.conv?.id || parent.conversationId || '',
+      chainRootId: ctx.chainRootId || ctx.worktreeId || '',
       ...worktrees.mergeTargetMeta(parentMeta),
       group: {
         orchestratorBlockId: parent.id,
@@ -397,6 +403,7 @@ function dispatchTasks(parentBlockId, args = {}) {
         worktreeId: planned[i].worktreeId,
         worktreeBranch: planned[i].worktreeBranch,
         workspaceId: planned[i].workspaceId || ctx.conv?.id || parent.conversationId || '',
+        chainRootId: planned[i].chainRootId || ctx.chainRootId || ctx.worktreeId || '',
         threadGroupId: groupBlock.id,
         threadIndex: i,
         orchestratorBlockId: parent.id,
@@ -681,6 +688,7 @@ async function completeGroup(groupId) {
           worktreeId: meta.worktreeId || '',
           worktreeBranch: meta.worktreeBranch || '',
           workspaceId: meta.workspaceId || group.conversationId || '',
+          chainRootId: meta.chainRootId || meta.worktreeId || '',
           ...worktrees.mergeTargetMeta(meta),
           groupResultOf: groupId,
           groupInputs: inputs,

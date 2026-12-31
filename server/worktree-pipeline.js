@@ -104,7 +104,8 @@ function contextForTask(task) {
   if (!wtPath || !fs.existsSync(wtPath)) {
     try { wtPath = worktrees.ensureWorktreeExists(project, projects, { worktreeId, worktreeBranch: branch }) || wtPath; } catch (_) {}
   }
-  return { conv, project, projects, workspace, mainBranch: targetBranch, targetIsMain: target.targetIsMain, targetWorktreeId: target.targetWorktreeId || '', mainWorkspace, worktreeId, branch, path: wtPath || '' };
+  const chainRootId = String(meta.chainRootId || (meta.worktreeId ? worktreeId : '') || '').trim();
+  return { conv, project, projects, workspace, mainBranch: targetBranch, targetIsMain: target.targetIsMain, targetWorktreeId: target.targetWorktreeId || '', mainWorkspace, worktreeId, chainRootId, branch, path: wtPath || '' };
 }
 
 function hasThreadAncestor(task) {

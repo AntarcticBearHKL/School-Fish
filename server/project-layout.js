@@ -13,7 +13,8 @@ const connection = require('./db/connection');
 
 const AGENT_DIR = 'agent';
 const SYSTEM_AGENT_DIR = '_system';
-const WORKSPACE_BRANCH_PREFIX = 'yah-ws/';
+const WORKSPACE_BRANCH_PREFIX = 'yah/ws/';
+const LEGACY_WORKSPACE_BRANCH_PREFIX = 'yah-ws/';
 
 function dataDir() {
   return path.resolve(connection.dataPath(''));
@@ -100,7 +101,7 @@ function conversationWorkspaceBranch(conversation) {
 
 function isInternalBranch(branch) {
   const name = String(branch || '');
-  return name.startsWith('yah/') || name.startsWith(WORKSPACE_BRANCH_PREFIX);
+  return name.startsWith('yah/') || name.startsWith(LEGACY_WORKSPACE_BRANCH_PREFIX);
 }
 
 function gitDirFor(project) {
@@ -208,6 +209,7 @@ module.exports = {
   AGENT_DIR,
   SYSTEM_AGENT_DIR,
   WORKSPACE_BRANCH_PREFIX,
+  LEGACY_WORKSPACE_BRANCH_PREFIX,
   dataDir,
   repoRoot,
   projectRepoDir,

@@ -46,6 +46,8 @@ function start() {
   mark('listProjects');
   projectLayout.ensureAllProjectsLayout(projects);
   mark('projectLayout');
+  try { require('./branch-migration').migrate(); } catch (error) { console.error('branch naming migration failed:', error?.message || error); }
+  mark('branchMigration');
   worktrees.ensureAllProjectWorktrees(projects);
   mark('worktrees');
   try { require('./main-chain').ensureAll(); } catch (error) { console.error('main chain backfill failed:', error?.message || error); }

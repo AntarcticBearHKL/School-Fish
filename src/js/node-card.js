@@ -93,7 +93,7 @@
   }
 
   // Every node already owns one worktree id (six chars) and its matching
-  // branch `yah/<id>`; show the six-char branch code at the right of the first
+  // branch `yah/ch/.../<id>`; show the six-char branch code at the right of the first
   // status row, colored with the same worktree color as the canvas edges.
   function branchInfoOf(block) {
     const meta = block?.inputMeta || {};
