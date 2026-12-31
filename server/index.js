@@ -57,6 +57,7 @@ function start() {
   mark('engine.init');
   automation.init();
   mark('automation.init');
+  try { require('./main-chain').startHeartbeat(); } catch (error) { console.error('main chain heartbeat start failed:', error?.message || error); }
   const port = Number(process.env.YAH_LOCAL_PORT) || 3789;
   const host = process.env.YAH_HOST || '127.0.0.1';
   const server = createAppServer();

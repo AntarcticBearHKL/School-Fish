@@ -16,6 +16,7 @@ const notifications = require('./db/notifications');
 const skills = require('./db/skills');
 const automations = require('./db/automations');
 const sandbox = require('./db/sandbox');
+const mainChainRequests = require('./db/main-chain-requests');
 
 function init(dir) {
   connection.open(dir);
@@ -47,6 +48,7 @@ const api = {
   ...skills,
   ...automations,
   ...sandbox,
+  ...mainChainRequests,
 };
 
 module.exports = api;

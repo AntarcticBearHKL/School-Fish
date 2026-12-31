@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 53;
+const SCHEMA_VERSION = 54;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -309,6 +309,28 @@ CREATE TABLE IF NOT EXISTS goal_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_goal_tasks_goal ON goal_tasks(goal_id);
 CREATE INDEX IF NOT EXISTS idx_goal_tasks_block ON goal_tasks(block_id);
+
+CREATE TABLE IF NOT EXISTS main_chain_requests (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL DEFAULT '',
+  workspace_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  request_type TEXT NOT NULL DEFAULT 'merge_chain',
+  status TEXT NOT NULL DEFAULT 'pending',
+  source_id TEXT NOT NULL DEFAULT '',
+  source_branch TEXT NOT NULL DEFAULT '',
+  source_head TEXT NOT NULL DEFAULT '',
+  target_branch TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL DEFAULT '{}',
+  task_block_id TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_main_chain_requests_workspace ON main_chain_requests(workspace_id, status, created_at);
 
 CREATE TABLE IF NOT EXISTS requirement_reports (
   id TEXT PRIMARY KEY,

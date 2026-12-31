@@ -566,7 +566,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   }
   if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && segments[4] === 'integrate' && !segments[5] && method === 'POST') {
     const mainChain = require('./main-chain');
-    const queued = mainChain.checkAndQueueMerges(segments[2]);
+    const queued = mainChain.checkAndQueueMerges(segments[2], { skipMerged: true });
     return json(res, 200, { ok: true, queued, conversationId: segments[2] });
   }
   if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && segments[4] === 'merge' && !segments[5] && method === 'POST') {
