@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('yah', {
   openReportWindow: (payload) => ipcRenderer.invoke('window:open-report', payload),
   openCompactWindow: (payload) => ipcRenderer.invoke('window:open-compact', payload),
   openWorkMemoryWindow: (payload) => ipcRenderer.invoke('window:open-work-memory', payload),
+  openGoalBoardWindow: (payload) => ipcRenderer.invoke('window:open-goal-board', payload),
   openEnvWindow: (payload) => ipcRenderer.invoke('window:open-env', payload),
   openToolsWindow: () => ipcRenderer.invoke('window:open-tools'),
   openProviderWindow: () => ipcRenderer.invoke('window:open-provider'),

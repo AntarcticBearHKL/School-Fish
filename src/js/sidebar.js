@@ -274,6 +274,7 @@
             <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
             <button class="project-icon-btn" type="button" data-new-task="${esc(project.id)}" aria-label="新建任务" data-tip="新建任务">${ICONS.plus}</button>
             <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="环境变量" data-tip="环境变量">${ICONS.env}</button>
+            <button class="project-icon-btn" type="button" data-goal-board="${esc(project.id)}" aria-label="目标板" data-tip="目标板">${ICONS.goal}</button>
             <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="长期记忆" data-tip="长期记忆">${ICONS.memory}</button>
           </div>
         </div>
@@ -352,6 +353,12 @@
     if (env) {
       ev.stopPropagation();
       callbacks.onEnv?.(env.dataset.env);
+      return;
+    }
+    const goalBoard = ev.target.closest('[data-goal-board]');
+    if (goalBoard) {
+      ev.stopPropagation();
+      callbacks.onGoalBoard?.(goalBoard.dataset.goalBoard);
       return;
     }
     const workMemory = ev.target.closest('[data-work-memory]');

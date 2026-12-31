@@ -438,6 +438,16 @@
     window.open(`/window.html?window=work-memory&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=980,height=680');
   }
 
+  function openGoalBoardWindow(projectId) {
+    const pid = projectId || currentProjectId();
+    if (!pid) return;
+    if (window.yah?.openGoalBoardWindow) {
+      window.yah.openGoalBoardWindow({ projectId: pid }).catch(() => {});
+      return;
+    }
+    window.open(`/window.html?window=goal-board&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=860,height=760');
+  }
+
   function openEnvWindow(projectId) {
     const pid = projectId || S.conversation?.projectId || currentProjectId();
     if (!pid) return;
@@ -718,7 +728,6 @@
       if (event.type === 'block') {
         const changed = event.block;
         if (changed) YAH.board?.onBlockUpdate?.(changed);
-        if (changed) YAH.goalBoard?.onBlockUpdate?.(changed);
         if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
           schedulePendingRefresh();
         }
@@ -729,14 +738,10 @@
         YAH.board?.onBoardEvent?.(event.projectId || '');
         return;
       }
-      if (event.type === 'goals') {
-        YAH.goalBoard?.onEvent?.(event);
-        return;
-      }
+      if (event.type === 'goals') return;
       if (event.type === 'report') {
         const report = event.report || {};
         toast(`收到完成报告：${report.title || '需求完成报告'}`, 'success');
-        YAH.goalBoard?.onEvent?.(event);
         return;
       }
       if (event.type === 'projects') {
@@ -895,6 +900,7 @@
     onNewTask: projectId => createTask(projectId),
     onEnv: projectId => openEnvWindow(projectId),
     onWorkMemory: projectId => openWorkMemoryWindow(projectId),
+    onGoalBoard: projectId => openGoalBoardWindow(projectId),
     onConversationContextMenu: (conversationId, x, y) => {
       YAH.contextmenu.open([
         { label: '发布分支…', icon: dom.ICONS.publish, action: () => YAH.modals.openPublishConversation(conversationId) },

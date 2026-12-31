@@ -792,7 +792,6 @@
     renderBackgroundDock((allBlocks || []).filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running'), selectedSet);
     updateFloatingToolbar();
     try { YAH.board?.render?.(); } catch (_) {}
-    try { YAH.goalBoard?.render?.(); } catch (_) {}
   }
 
   function selectChain(chainId, { keepSelection = false, reqId = '' } = {}) {

@@ -538,6 +538,12 @@ if (gotLock) {
       const query = `window=work-memory&projectId=${encodeURIComponent(projectId)}&shell=electron`;
       return openChildWindow(`work-memory:${projectId}`, query, { title: '长期记忆', width: 980, height: 680, minWidth: 720, minHeight: 480 });
     });
+    ipcMain.handle('window:open-goal-board', (_event, payload = {}) => {
+      const projectId = String(payload?.projectId || '').trim();
+      if (!projectId) return { ok: false };
+      const query = `window=goal-board&projectId=${encodeURIComponent(projectId)}&shell=electron`;
+      return openChildWindow(`goal-board:${projectId}`, query, { title: '目标板', width: 860, height: 760, minWidth: 620, minHeight: 480 });
+    });
     ipcMain.handle('window:open-env', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();
       if (!projectId) return { ok: false };

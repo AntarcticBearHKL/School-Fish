@@ -35,11 +35,14 @@
   /* ---------------- shared window chrome ---------------- */
   function setupChrome() {
     if (window.yah || params.get('shell') === 'electron') document.body.classList.add('electron');
-    if (mode === 'tools' || mode === 'provider' || mode === 'env' || mode === 'settings' || mode === 'report' || mode === 'agent-config' || mode === 'sandbox' || mode === 'work-memory') {
+    if (mode === 'tools' || mode === 'provider' || mode === 'env' || mode === 'settings' || mode === 'report' || mode === 'agent-config' || mode === 'sandbox' || mode === 'work-memory' || mode === 'goal-board') {
       document.getElementById('app')?.classList.add('solo');
     }
     if (mode === 'work-memory') {
       document.getElementById('app')?.classList.add('workmemwin');
+    }
+    if (mode === 'goal-board') {
+      document.getElementById('app')?.classList.add('goalboardwin');
     }
     if (mode === 'tools' || mode === 'agent-config') {
       document.getElementById('app')?.classList.add('catalog');
@@ -2395,12 +2398,182 @@
     signalWindowReady();
   }
 
+  /* ================= Goal board window ================= */
+  function initGoalBoardWindow() {
+    const projectId = String(params.get('projectId') || '').trim();
+    if (!projectId) {
+      renderEmpty('—');
+      signalWindowReady();
+      return;
+    }
+    let readySignaled = false;
+    const markReady = () => { if (!readySignaled) { readySignaled = true; signalWindowReady(); } };
+    document.title = '目标板';
+    subcontent.innerHTML = `<div class="gbw-window">
+      <div class="gbw-head" data-window-drag>
+        <span class="gbw-title">目标板</span>
+        <span class="gbw-proj" id="gbw-proj" hidden></span>
+        <button class="gbw-refresh" id="gbw-refresh" type="button">刷新</button>
+      </div>
+      <div class="gbw-notice" id="gbw-notice" hidden></div>
+      <div class="gbw-scroll" id="gbw-scroll"><div class="goal-empty">读取中…</div></div>
+    </div>`;
+    const projEl = document.getElementById('gbw-proj');
+    const noticeEl = document.getElementById('gbw-notice');
+    const scrollEl = document.getElementById('gbw-scroll');
+    const refreshBtn = document.getElementById('gbw-refresh');
+    let board = { rawRequirements: [], goals: [], reports: [], conversations: {} };
+    let loaded = false;
+    let loading = false;
+    let seq = 0;
+    let refreshTimer = 0;
+    let notice = '';
+
+    function pad2(value) { return String(value).padStart(2, '0'); }
+    function fmtTime(ts) {
+      const n = Number(ts) || 0;
+      if (!n) return '';
+      const d = new Date(n);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${d.getMonth() + 1}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+    function rawStatusLabel(status) {
+      return ({ pending: '待分解', planned: '已分解', doing: '进行中', done: '完成', cancelled: '取消' })[status] || status || '待分解';
+    }
+    function goalStatusLabel(status) {
+      return ({ open: '待处理', doing: '进行中', done: '完成', blocked: '阻塞', cancelled: '取消' })[status] || status || '待处理';
+    }
+    function taskStatusLabel(status) {
+      return ({ queued: '排队', running: '运行中', waiting: '等待', done: '完成', error: '失败', cancelled: '取消', deleted: '已删除' })[status] || status || '—';
+    }
+    function convTitle(conversationId) {
+      return board.conversations?.[conversationId]?.title || '';
+    }
+    function progressHtml(progress) {
+      const value = Math.max(0, Math.min(100, Number(progress) || 0));
+      return `<span class="goal-progress"><span class="goal-progress-bar"><i style="width:${value}%"></i></span><b>${value}%</b></span>`;
+    }
+    function reportHtml(report) {
+      return `<details class="goal-report">
+        <summary><span class="goal-report-tag">报告</span><span class="goal-report-title">${esc(report.title || '完成报告')}</span><span class="goal-report-time">${esc(fmtTime(report.createdAt))}</span></summary>
+        <div class="goal-report-body">${dom.rich(report.content || '')}</div>
+      </details>`;
+    }
+    function renderHtml() {
+      const raws = Array.isArray(board.rawRequirements) ? board.rawRequirements : [];
+      const goals = Array.isArray(board.goals) ? board.goals : [];
+      const allReports = Array.isArray(board.reports) ? board.reports : [];
+      const rawHtml = raws.length
+        ? raws.map(item => {
+            const reports = Array.isArray(item.reports) ? item.reports : [];
+            const goalInfo = item.goalCount ? `<span class="goal-raw-goals">目标 ${Number(item.doneGoalCount) || 0}/${Number(item.goalCount) || 0} 完成</span>` : '';
+            const progress = item.goalCount ? progressHtml(item.progress) : '';
+            const completion = item.completionNote ? `<div class="goal-raw-note">${esc(item.completionNote)}</div>` : '';
+            return `<div class="goal-raw${item.status === 'done' ? ' done' : ''}">
+              <div class="goal-raw-head"><span class="goal-chip raw-${esc(item.status || 'pending')}">${esc(rawStatusLabel(item.status))}</span>${goalInfo}${progress}<span class="goal-raw-time">${esc(fmtTime(item.createdAt))}</span></div>
+              <div class="goal-raw-text">${esc(item.input || '')}</div>
+              ${completion}
+              ${convTitle(item.conversationId) ? `<div class="goal-raw-conv">${esc(convTitle(item.conversationId))}</div>` : ''}
+              ${reports.length ? `<div class="goal-raw-reports">${reports.map(reportHtml).join('')}</div>` : ''}
+            </div>`;
+          }).join('')
+        : '<div class="goal-empty">暂无原始需求</div>';
+      const goalsHtml = goals.length
+        ? goals.map(goal => {
+            const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
+            const taskHtml = tasks.length
+              ? `<div class="goal-tasks">${tasks.map(task => `<span class="goal-task ${esc(task.blockStatus || '')}" title="${esc(task.blockId || '')}">${esc(task.title || task.blockId)} · ${esc(taskStatusLabel(task.blockStatus))}</span>`).join('')}</div>`
+              : '';
+            const deps = Array.isArray(goal.dependsOn) && goal.dependsOn.length
+              ? `<div class="goal-deps">依赖：${goal.dependsOn.map(id => `<code>${esc(id)}</code>`).join(' ')}</div>`
+              : '';
+            return `<div class="goal-card status-${esc(goal.status || 'open')}">
+              <div class="goal-card-head"><span class="goal-chip ${esc(goal.status || 'open')}">${esc(goalStatusLabel(goal.status))}</span><b class="goal-card-title">${esc(goal.title || '')}</b>${progressHtml(goal.progress)}</div>
+              ${goal.description ? `<div class="goal-desc">${esc(goal.description)}</div>` : ''}
+              ${goal.progressNote ? `<div class="goal-note">${esc(goal.progressNote)}</div>` : ''}
+              ${deps}${taskHtml}
+              <div class="goal-card-foot"><span class="goal-id">${esc(goal.id)}</span>${convTitle(goal.conversationId) ? `<span>${esc(convTitle(goal.conversationId))}</span>` : ''}<span>${esc(fmtTime(goal.updatedAt || goal.createdAt))}</span></div>
+            </div>`;
+          }).join('')
+        : '<div class="goal-empty">暂无目标</div>';
+      const looseReports = allReports.filter(report => !report.requirementId);
+      const reportsHtml = looseReports.length
+        ? `<section class="goal-section"><div class="goal-section-head"><span>报告</span><em>${looseReports.length}</em></div><div class="goal-raw-list">${looseReports.map(reportHtml).join('')}</div></section>`
+        : '';
+      return `<section class="goal-section">
+          <div class="goal-section-head"><span>原始需求</span><em>${raws.length}</em></div>
+          <div class="goal-raw-list">${rawHtml}</div>
+        </section>
+        <section class="goal-section">
+          <div class="goal-section-head"><span>目标</span><em>${goals.length}</em></div>
+          <div class="goal-list">${goalsHtml}</div>
+        </section>${reportsHtml}`;
+    }
+    function paint() {
+      noticeEl.hidden = !notice;
+      noticeEl.textContent = notice;
+      if (loaded) scrollEl.innerHTML = renderHtml();
+      else if (!loading) scrollEl.innerHTML = '<div class="goal-empty">—</div>';
+    }
+    async function load() {
+      const my = ++seq;
+      loading = true;
+      try {
+        const res = await api.getGoals(projectId);
+        if (my !== seq) return;
+        board = {
+          rawRequirements: Array.isArray(res?.rawRequirements) ? res.rawRequirements : [],
+          goals: Array.isArray(res?.goals) ? res.goals : [],
+          reports: Array.isArray(res?.reports) ? res.reports : [],
+          conversations: res?.conversations || {},
+        };
+        loaded = true;
+        notice = '';
+      } catch (error) {
+        if (my !== seq) return;
+        if (!loaded) {
+          notice = `目标板读取失败：${error?.message || error}`;
+          scrollEl.innerHTML = '<div class="goal-empty">—</div>';
+        }
+      } finally {
+        if (my === seq) {
+          loading = false;
+          paint();
+          markReady();
+        }
+      }
+    }
+    function scheduleRefresh() {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => { load(); }, 220);
+    }
+    refreshBtn.addEventListener('click', () => { load(); });
+    api.subscribeEvents(event => {
+      if (!event || !event.type) return;
+      if (event.type === 'goals' || event.type === 'report') {
+        if (event.projectId && event.projectId !== projectId) return;
+        scheduleRefresh();
+      } else if (event.type === 'block' || event.type === 'projects' || event.type === 'blocks.deleted' || event.type === 'blocks.archived') {
+        scheduleRefresh();
+      }
+    });
+    api.listProjects().then(res => {
+      const project = (res?.projects || []).find(item => item.id === projectId);
+      if (project?.name && projEl) {
+        projEl.textContent = project.name;
+        projEl.hidden = false;
+      }
+    }).catch(() => {});
+    load();
+  }
+
   setupChrome();
   renderSkeleton();
   YAH.perf?.mark?.('skeleton-rendered');
   YAH.perf?.paint?.('first-paint');
   if (mode === 'block') initBlockWindow();
   else if (mode === 'work-memory') initWorkMemoryWindow();
+  else if (mode === 'goal-board') initGoalBoardWindow();
   else if (mode === 'agent-config') {
     document.title = 'Agent';
     if (YAH.agentConfigWindow) YAH.agentConfigWindow.init();
