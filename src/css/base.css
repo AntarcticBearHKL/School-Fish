@@ -245,8 +245,14 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .root-row .root-stats-fill { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 220ms ease; }
 .root-row .root-stats.empty { opacity: .55; }
 .root-row .root-stats.empty .root-stats-fill { stroke: transparent; }
-.root-row .root-stats b { position: relative; z-index: 1; color: var(--dim); font-family: var(--font); font-size: 8px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.root-row .root-stats b { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; padding-top: 1px; color: var(--dim); font-family: var(--font); font-size: 8px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 .root-row .root-stats.working b { color: var(--accent-deep); }
+.root-item.root-skeleton { pointer-events: none; }
+.root-item.root-skeleton:hover { background: transparent; box-shadow: none; }
+.root-skeleton-row { display: flex; align-items: center; gap: 5px; width: 100%; height: 32px; padding: 0 6px 0 22px; overflow: hidden; }
+.root-skeleton-title { flex: 0 1 82px; width: 82px; height: 8px; }
+.root-skeleton-branch { flex: 0 1 60px; width: 60px; height: 7px; margin-left: auto; }
+.root-skeleton-count { flex: none; width: 14px; height: 14px; margin-left: 5px; border-radius: 50%; }
 .root-row:hover, .root-item:hover .root-row { color: var(--dim); }
 .root-item.active .root-row { color: var(--dim); font-weight: 400; }
 /* Skeleton loading (detached windows open immediately, content fills async). */

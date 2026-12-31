@@ -2737,20 +2737,7 @@
           <div class="fold-body">${bodyHtml}</div>
         </section>`;
       };
-      const heartbeatHtml = `<section class="gv-heartbeat" aria-label="Heartbeat">
-        <div class="gv-heartbeat-head">
-          <span class="gv-heartbeat-pulse" aria-hidden="true"></span>
-          <span class="gv-heartbeat-title">Heartbeat</span>
-          <span class="gv-heartbeat-sub">Background goal-board coordinator</span>
-        </div>
-        <ul class="gv-heartbeat-list">
-          <li>Runs on a fixed background loop over every chain in the project.</li>
-          <li>Releases expired goal claims back to <b>Open</b>.</li>
-          <li>Wakes an idle chain when open goals exist, or when it still owns an unfinished claimed goal.</li>
-          <li>Skips busy chains and extends their active goal leases.</li>
-          <li>Never assigns, ranks, or executes goals; each woken chain inspects the board and decides whether to claim one.</li>
-        </ul>
-      </section>`;
+      const heartbeatHtml = YAH.dom.goalActivityHtml(board);
       return `${heartbeatHtml}
         ${foldHtml('requirements', 'Requirements', raws.length, 'Goals grouped by requirement', `${rawHtml}${looseReportsHtml}`)}
         ${foldHtml('archived', 'Archived', archivedTotal, 'Completed · sorted by time', `${archivedHtml}${archivedFoot}`)}
@@ -2826,8 +2813,11 @@
       }
     }
     function scheduleRefresh() {
-      clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => { load(); }, 220);
+      if (refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = 0;
+        load();
+      }, 220);
     }
     refreshBtn?.addEventListener('click', () => {
       refreshBtn.classList.add('spin');
@@ -2861,6 +2851,9 @@
       if (event.type === 'goals' || event.type === 'report') {
         if (event.projectId && event.projectId !== projectId) return;
         scheduleRefresh();
+      } else if (event.type === 'block') {
+        const status = String(event.block?.status || '');
+        if (['running', 'waiting', 'done', 'error', 'cancelled'].includes(status)) scheduleRefresh();
       } else if (event.type === 'blocks.deleted' || event.type === 'blocks.archived') {
         scheduleRefresh();
       }

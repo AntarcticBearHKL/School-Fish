@@ -16,7 +16,6 @@
   const emptyEl = document.getElementById('board-empty');
   const marqueeEl = document.getElementById('board-marquee');
   const zoomBtn = document.getElementById('board-zoom');
-  const toastEl = document.getElementById('board-toast');
   const toolBtns = document.querySelectorAll('.board-tool[data-board-tool]');
   const actionBtns = document.querySelectorAll('.board-tool[data-board-action]');
 
@@ -41,7 +40,6 @@
   let viewProjectId = '';
   let viewFromStorage = false;
   let refreshTimer = 0;
-  let toastTimer = 0;
   let pendingRerender = false;
   let clearing = false;
   let noteSaveTimers = new Map();
@@ -60,12 +58,9 @@
     return String(YAH.state.state.activeConversationId || YAH.state.state.conversation?.id || '');
   }
 
+  // Bottom-center board popups were removed; errors are logged instead.
   function toast(text, tone = 'error') {
-    if (!toastEl) return;
-    toastEl.textContent = String(text || '');
-    toastEl.className = `board-toast show ${tone || 'info'}`;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.className = 'board-toast'; }, 2600);
+    if (tone === 'error' && text) console.error(String(text));
   }
 
   function isEditingNote() {

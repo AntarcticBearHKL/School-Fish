@@ -31,6 +31,7 @@
     try { localStorage.setItem(key, String(value)); } catch (_) {}
   }
   const collapsedProjects = new Set();
+  const pendingWorkspaceProjects = new Set();
   try {
     const saved = JSON.parse(localStorage.getItem('yah.collapsedProjects') || '[]');
     if (Array.isArray(saved)) saved.forEach(id => { if (typeof id === 'string') collapsedProjects.add(id); });
@@ -274,7 +275,33 @@
       rootsEl: section.querySelector('.project-roots'),
       rowEls: new Map(),
       rowSigs: new Map(),
+      skeletonEl: null,
     };
+  }
+
+  function createWorkspaceSkeletonRow() {
+    const row = document.createElement('div');
+    row.className = 'root-item root-skeleton';
+    row.setAttribute('role', 'status');
+    row.setAttribute('aria-label', 'Creating workspace');
+    row.innerHTML = `<div class="root-skeleton-row" aria-hidden="true">
+      <span class="sk-line root-skeleton-title"></span>
+      <span class="sk-line root-skeleton-branch"></span>
+      <span class="sk-line root-skeleton-count"></span>
+    </div>`;
+    return row;
+  }
+
+  function setWorkspacePending(projectId, pending, options = {}) {
+    const id = String(projectId || '').trim();
+    if (!id) return;
+    if (pending) pendingWorkspaceProjects.add(id);
+    else pendingWorkspaceProjects.delete(id);
+    if (options.render !== false) render();
+  }
+
+  function clearWorkspacePending(projectId, options = {}) {
+    setWorkspacePending(projectId, false, options);
   }
 
   function rootRowHtml(root, active) {
@@ -311,6 +338,9 @@
     let pruned = false;
     for (const id of [...collapsedProjects]) {
       if (!existingIds.has(id)) { collapsedProjects.delete(id); pruned = true; }
+    }
+    for (const id of [...pendingWorkspaceProjects]) {
+      if (!existingIds.has(id)) pendingWorkspaceProjects.delete(id);
     }
     if (pruned) saveCollapsedProjects();
     renderRhsi(projects);
@@ -361,7 +391,17 @@
         cached.rowEls.delete(id);
         cached.rowSigs.delete(id);
       }
-      while (cached.rootsEl.children.length > rootIndex) cached.rootsEl.lastElementChild.remove();
+      let renderedCount = rootIndex;
+      if (pendingWorkspaceProjects.has(project.id)) {
+        if (!cached.skeletonEl) cached.skeletonEl = createWorkspaceSkeletonRow();
+        const current = cached.rootsEl.children[renderedCount];
+        if (current !== cached.skeletonEl) cached.rootsEl.insertBefore(cached.skeletonEl, current || null);
+        renderedCount += 1;
+      } else if (cached.skeletonEl) {
+        cached.skeletonEl.remove();
+        cached.skeletonEl = null;
+      }
+      while (cached.rootsEl.children.length > renderedCount) cached.rootsEl.lastElementChild.remove();
       const currentSection = projectsEl.children[index];
       if (currentSection !== cached.section) projectsEl.insertBefore(cached.section, currentSection || null);
     });
@@ -464,5 +504,5 @@
   addProjectBtn.addEventListener('click', () => callbacks.onNewProject?.());
   initLayout();
 
-  YAH.sidebar = { configure, render };
+  YAH.sidebar = { configure, render, setWorkspacePending, clearWorkspacePending };
 })();

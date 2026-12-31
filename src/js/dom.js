@@ -356,5 +356,41 @@
     return true;
   }
 
-  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay, applyBlockStream };
+  // Live work strip for the Goal Board views. It is intentionally empty when
+  // no goal is claimed/in progress, so the board stays blank until work exists.
+  function goalActivityHtml(board) {
+    const goals = Array.isArray(board?.goals) ? board.goals : [];
+    const doing = goals.filter(goal => goal && goal.status === 'doing');
+    if (!doing.length) return '';
+    const conversations = board?.conversations && typeof board.conversations === 'object' ? board.conversations : {};
+    const rows = doing.map(goal => {
+      const workspaceId = String(goal.claimedByConversationId || '').trim();
+      const workspace = workspaceId ? (conversations[workspaceId]?.title || workspaceId) : 'Workspace';
+      const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
+      const running = tasks.filter(task => task && (task.blockStatus === 'running' || task.blockStatus === 'waiting'));
+      const rawWhat = running[0]?.title || goal.progressNote || goal.title || 'Working';
+      const what = String(rawWhat).replace(/\s+/g, ' ').trim().slice(0, 180);
+      const meta = [];
+      if (running.length > 1) meta.push(`${running.length} running tasks`);
+      const progress = Math.max(0, Math.min(100, Number(goal.progress) || 0));
+      if (progress > 0) meta.push(`${progress}%`);
+      const title = `${workspace} · ${goal.title || ''}`;
+      return `<div class="gv-activity-row" title="${esc(title)}">
+        <i class="gv-activity-dot" aria-hidden="true"></i>
+        <span class="gv-activity-ws">${esc(workspace)}</span>
+        <span class="gv-activity-what">${esc(what)}</span>
+        ${meta.length ? `<span class="gv-activity-meta">${esc(meta.join(' · '))}</span>` : ''}
+      </div>`;
+    }).join('');
+    return `<section class="gv-heartbeat" aria-label="Current work">
+      <div class="gv-heartbeat-head">
+        <span class="gv-heartbeat-pulse" aria-hidden="true"></span>
+        <span class="gv-heartbeat-title">Working now</span>
+        <span class="gv-heartbeat-sub">${doing.length} active goal${doing.length === 1 ? '' : 's'}</span>
+      </div>
+      <div class="gv-activity-list">${rows}</div>
+    </section>`;
+  }
+
+  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay, applyBlockStream, goalActivityHtml };
 })();

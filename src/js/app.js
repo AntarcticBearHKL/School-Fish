@@ -7,7 +7,6 @@
   const dom = YAH.dom;
 
   const overlay = document.getElementById('modal-overlay');
-  const toastStack = document.getElementById('toast-stack');
   const spaceOverlay = document.getElementById('space-overlay');
   const spaceInput = document.getElementById('space-input');
   const spaceError = document.getElementById('space-error');
@@ -97,12 +96,10 @@
     }
   }
 
+  // Bottom-center toast popups were removed across the UI. Keep this no-op so
+  // existing action handlers stay simple; real failures are logged to console.
   function toast(message, tone = 'error') {
-    const el = document.createElement('div');
-    el.className = `toast ${tone}`;
-    el.textContent = String(message || '');
-    toastStack.appendChild(el);
-    setTimeout(() => { el.remove(); }, 4500);
+    if (tone === 'error' && message) console.error(String(message));
   }
 
   /* ---------- waiting-human notification badge ---------- */
@@ -597,17 +594,20 @@
     if (!pid) { toast('Create or select a project first'); return; }
     if (workspaceCreateBusy) return;
     workspaceCreateBusy = true;
-    const busy = YAH.operationOverlay;
-    busy?.show({
-      title: 'Creating workspace',
-      detail: 'Cloning the project repository and preparing the Main Chain...',
-    });
+    // Show a skeleton row immediately inside the matching project instead of
+    // hijacking the whole window. The real row replaces it only after the
+    // workspace clone, branch and Main Chain are ready.
+    YAH.sidebar.setWorkspacePending(pid, true);
     const seq = ++conversationSelectSeq;
     closeAutomationView();
     try {
       const res = await api.createTask(pid, agentId ? { agentId } : {});
-      if (seq !== conversationSelectSeq) { await refreshProjects(); return; }
-      busy?.update({ detail: 'Opening the new workspace...' });
+      if (seq !== conversationSelectSeq) {
+        YAH.sidebar.clearWorkspacePending(pid);
+        await refreshProjects();
+        return;
+      }
+      YAH.sidebar.clearWorkspacePending(pid, { render: false });
       S.projects = res.projects || S.projects;
       S.activeProjectId = res.conversation.projectId;
       S.activeConversationId = res.conversation.id;
@@ -619,15 +619,14 @@
       YAH.canvas.render();
       YAH.questionDrawer.render();
       syncGoalView();
-      busy?.hide();
       if (agentName) toast(`${agentName} created a new chain`, 'success');
       else toast(`Created ${res.conversation.title || 'workspace'}`, 'success');
     } catch (error) {
-      busy?.hide();
+      YAH.sidebar.clearWorkspacePending(pid);
       toast(error.message || 'Failed to create workspace');
     } finally {
       workspaceCreateBusy = false;
-      busy?.hide();
+      YAH.sidebar.clearWorkspacePending(pid, { render: false });
     }
   }
 
@@ -950,7 +949,12 @@
       YAH.backgroundView?.onEvent?.(event);
       if (event.type === 'block') {
         const changed = event.block;
-        if (changed) YAH.board?.onBlockUpdate?.(changed);
+        if (changed) {
+          YAH.board?.onBlockUpdate?.(changed);
+          if (['running', 'waiting', 'done', 'error', 'cancelled'].includes(changed.status)) {
+            YAH.goalView?.onEvent?.(changed);
+          }
+        }
         if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
           schedulePendingRefresh();
         }
