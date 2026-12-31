@@ -11,7 +11,7 @@
   const spaceOverlay = document.getElementById('space-overlay');
   const spaceInput = document.getElementById('space-input');
   const spaceError = document.getElementById('space-error');
-  const spaceTargetEl = document.getElementById('space-target');
+  const spaceTargetEl = document.getElementById('space-view');
   const notifyPanel = document.getElementById('notify-panel');
   const notifyBody = document.getElementById('notify-body');
   const notifyClose = document.getElementById('notify-close');
@@ -25,24 +25,27 @@
   let optimisticSeq = 0;
   let pendingItems = [];
   let pendingRefreshTimer = 0;
-  let spaceTarget = 'canvas';
+  let mainView = 'canvas';
   try {
-    const savedTarget = localStorage.getItem('yah.spaceTarget');
-    if (savedTarget === 'canvas' || savedTarget === 'goals') spaceTarget = savedTarget;
-  } catch (_) { spaceTarget = 'canvas'; }
-  const SPACE_PLACEHOLDERS = {
-    canvas: 'Write a new requirement...',
-    goals: '添加原始需求到目标板...',
-  };
-  function setSpaceTarget(target) {
-    spaceTarget = target === 'goals' ? 'goals' : 'canvas';
-    try { localStorage.setItem('yah.spaceTarget', spaceTarget); } catch (_) {}
-    spaceTargetEl?.querySelectorAll('[data-space-target]').forEach(btn => {
-      const on = btn.dataset.spaceTarget === spaceTarget;
+    const savedView = localStorage.getItem('yah.mainView');
+    if (savedView === 'canvas' || savedView === 'goals') mainView = savedView;
+  } catch (_) { mainView = 'canvas'; }
+  function syncGoalView() {
+    try { YAH.goalView?.sync?.(); } catch (_) {}
+  }
+  function setMainView(view) {
+    mainView = view === 'goals' ? 'goals' : 'canvas';
+    try { localStorage.setItem('yah.mainView', mainView); } catch (_) {}
+    spaceTargetEl?.querySelectorAll('[data-space-view]').forEach(btn => {
+      const on = btn.dataset.spaceView === mainView;
       btn.classList.toggle('on', on);
       btn.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    if (spaceInput) spaceInput.placeholder = SPACE_PLACEHOLDERS[spaceTarget] || SPACE_PLACEHOLDERS.canvas;
+    document.getElementById('board-panel')?.classList.toggle('goal-view-on', mainView === 'goals');
+    const boardSurface = document.getElementById('board-surface');
+    if (boardSurface) boardSurface.hidden = mainView === 'goals';
+    YAH.goalView?.setVisible?.(mainView === 'goals');
+    if (mainView === 'goals') YAH.goalView?.render?.();
     if (spaceError) spaceError.textContent = '';
   }
 
@@ -291,6 +294,7 @@
       YAH.automation?.onProjectsChanged?.();
       YAH.canvas.render();
       YAH.questionDrawer.render();
+      syncGoalView();
     } catch (error) { toast(error.message); }
   }
 
@@ -313,6 +317,7 @@
       YAH.canvas.resetView();
       YAH.canvas.render();
       YAH.questionDrawer.render();
+      syncGoalView();
       YAH.perf?.event?.('task-open', performance.now() - startedAt, {
         conversationId,
         blocks: Array.isArray(conv.blocks) ? conv.blocks.length : 0,
@@ -329,6 +334,7 @@
     YAH.sidebar.render();
     YAH.canvas.render();
     YAH.questionDrawer.render();
+    syncGoalView();
   }
 
   async function switchToTask(conversationId, blockId = '') {
@@ -353,6 +359,7 @@
     YAH.sidebar.render();
     YAH.canvas.render();
     YAH.questionDrawer.render();
+    syncGoalView();
     if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
     toast('已创建分叉任务', 'success');
   }
@@ -569,12 +576,7 @@
   }
 
   function focusComposer() {
-    if (spaceTarget === 'goals') {
-      if (!currentProjectId()) { toast('请先创建或选择一个项目'); return; }
-    } else if (!S.conversation) {
-      toast('请先新建或选择一个任务');
-      return;
-    }
+    if (!currentProjectId()) { toast('请先创建或选择一个项目'); return; }
     autoGrowSpace();
     requestAnimationFrame(() => spaceInput.focus());
   }
@@ -588,84 +590,35 @@
     const text = String(spaceInput.value || '').trim();
     if (!text) { spaceInput.focus(); return; }
     const activeConv = S.conversation;
-    if (spaceTarget === 'goals') {
-      const projectId = activeConv?.projectId || currentProjectId();
-      if (!projectId) { spaceError.textContent = '请先创建或选择一个项目'; return; }
-      conversationSelectSeq += 1;
-      closeAutomationView();
-      spaceSubmitting = true;
-      spaceError.textContent = '';
-      spaceInput.value = '';
-      autoGrowSpace();
-      try {
-        const res = await api.addRawRequirement(projectId, { conversationId: activeConv?.id || '', input: text });
-        S.projects = res.projects || S.projects;
-        if (res.conversation) {
-          const conv = res.conversation;
-          S.activeConversationId = conv.id;
-          S.activeProjectId = conv.projectId;
-          YAH.state.setConversation(conv);
-          if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
-          saveActive();
-          YAH.sidebar.render();
-          if (res.block?.id && YAH.canvas.selectChain) YAH.canvas.selectChain(res.block.id, { keepSelection: true });
-          else YAH.canvas.render();
-          YAH.questionDrawer.render();
-          if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: false }));
-        }
-        toast('已添加到目标板', 'success');
-        openGoalBoardWindow(projectId);
-      } catch (error) {
-        spaceInput.value = text;
-        autoGrowSpace();
-        spaceError.textContent = error.message || '提交失败';
-      } finally {
-        spaceSubmitting = false;
-        requestAnimationFrame(() => spaceInput.focus());
-      }
-      return;
-    }
-    if (!activeConv) { spaceError.textContent = '请先新建或选择一个任务'; return; }
+    const projectId = activeConv?.projectId || currentProjectId();
+    if (!projectId) { spaceError.textContent = '请先创建或选择一个项目'; return; }
     conversationSelectSeq += 1;
     closeAutomationView();
-    const projectId = activeConv.projectId || currentProjectId();
-    const parentId = YAH.canvas?.getActiveChainTailId?.() || conversationAgentBlock()?.id || null;
-    const firstRequirement = !(activeConv.blocks || []).some(block => block.kind === 'task' && block.inputMeta?.optimistic !== true);
-    const optimistic = createOptimisticBlock(activeConv, parentId, text);
     spaceSubmitting = true;
     spaceError.textContent = '';
     spaceInput.value = '';
     autoGrowSpace();
-    YAH.state.upsertBlock(optimistic);
-    if (firstRequirement) YAH.canvas.resetView();
-    if (YAH.canvas.selectChain) YAH.canvas.selectChain(optimistic.id);
-    else YAH.canvas.render();
     try {
-      let res;
-      if (parentId) {
-        res = await api.createChildBlock(activeConv.id, { parentBlockId: parentId, input: text, inputMeta: { requirement: true, question: text } });
-      } else {
-        res = await api.createRequirement(projectId, activeConv.id, text);
-      }
-      removeOptimisticBlock(optimistic.id);
+      // Every input box sends requirements into the goal system (raw
+      // requirement -> goal board -> Orchestrator loop).
+      const res = await api.addRawRequirement(projectId, { conversationId: activeConv?.id || '', input: text });
       S.projects = res.projects || S.projects;
-      const conv = res.conversation;
-      S.activeConversationId = conv.id;
-      S.activeProjectId = conv.projectId;
-      YAH.state.setConversation(conv);
-      if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
-      saveActive();
-      if (firstRequirement) YAH.canvas.resetView();
-      YAH.sidebar.render();
-      if (res.block?.id && YAH.canvas.selectChain) YAH.canvas.selectChain(res.block.id, { keepSelection: true });
-      else YAH.canvas.render();
-      YAH.questionDrawer.render();
-      if (res.block?.id) {
-        requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: false }));
+      if (res.conversation) {
+        const conv = res.conversation;
+        S.activeConversationId = conv.id;
+        S.activeProjectId = conv.projectId;
+        YAH.state.setConversation(conv);
+        if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
+        saveActive();
+        YAH.sidebar.render();
+        if (res.block?.id && YAH.canvas.selectChain) YAH.canvas.selectChain(res.block.id, { keepSelection: true });
+        else YAH.canvas.render();
+        YAH.questionDrawer.render();
+        if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: false }));
       }
+      toast('需求已提交到目标板', 'success');
+      syncGoalView();
     } catch (error) {
-      removeOptimisticBlock(optimistic.id);
-      YAH.canvas.render();
       spaceInput.value = text;
       autoGrowSpace();
       spaceError.textContent = error.message || '提交失败';
@@ -791,6 +744,7 @@
       if (event.type === 'block') {
         const changed = event.block;
         if (changed) YAH.board?.onBlockUpdate?.(changed);
+        if (changed) YAH.goalView?.onBlockUpdate?.(changed);
         if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
           schedulePendingRefresh();
         }
@@ -801,10 +755,14 @@
         YAH.board?.onBoardEvent?.(event.projectId || '');
         return;
       }
-      if (event.type === 'goals') return;
+      if (event.type === 'goals') {
+        YAH.goalView?.onEvent?.(event);
+        return;
+      }
       if (event.type === 'report') {
         const report = event.report || {};
         toast(`收到完成报告：${report.title || '需求完成报告'}`, 'success');
+        YAH.goalView?.onEvent?.(event);
         return;
       }
       if (event.type === 'projects') {
@@ -828,6 +786,7 @@
         YAH.automation?.onProjectsChanged?.();
         YAH.canvas.render();
         YAH.questionDrawer.render();
+        syncGoalView();
       } else if (event.type === 'block') {
         const block = event.block;
         if (!block || !S.conversation || block.conversationId !== S.conversation.id) return;
@@ -893,6 +852,8 @@
         YAH.sidebar.render();
         YAH.canvas.resetView();
         YAH.canvas.render();
+        YAH.questionDrawer.render();
+        syncGoalView();
         toast(`项目「${project.name}」已创建`, 'success');
       } catch (error) { toast(error.message); }
     },
@@ -1015,15 +976,14 @@
     onOpenConversation: id => selectConversation(id),
   });
 
-  spaceTargetEl?.addEventListener('click', ev => {
-    const btn = ev.target.closest('[data-space-target]');
+  document.addEventListener('click', ev => {
+    const btn = ev.target?.closest?.('[data-space-view]');
     if (!btn) return;
     ev.preventDefault();
     ev.stopPropagation();
-    setSpaceTarget(btn.dataset.spaceTarget);
-    spaceInput.focus();
+    setMainView(btn.dataset.spaceView);
   });
-  setSpaceTarget(spaceTarget);
+  setMainView(mainView);
   spaceInput.addEventListener('input', () => {
     autoGrowSpace();
     if (spaceError.textContent) spaceError.textContent = '';

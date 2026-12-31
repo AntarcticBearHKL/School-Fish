@@ -170,15 +170,26 @@
             <button class="board-zoom" id="board-zoom" type="button" title="点击适应画布内容 · 双击重置 100%" aria-label="适应画布内容">100%</button>
             <div class="board-toast" id="board-toast" role="status"></div>
           </div>
+          <section class="goal-view" id="goal-view" hidden>
+            <div class="gv-head">
+              <span class="gv-title">目标板</span>
+              <span class="gv-proj" id="gv-proj" hidden></span>
+              <button class="gv-refresh" id="gv-refresh" type="button">刷新</button>
+            </div>
+            <div class="gv-notice" id="gv-notice" hidden></div>
+            <div class="gv-scroll" id="gv-scroll"><div class="goal-empty">读取中…</div></div>
+          </section>
         </section>
 
         <section class="space-overlay resident" id="space-overlay" aria-hidden="false">
           <div class="space-dock">
-            <div class="space-box">
-              <div class="space-target" id="space-target" role="tablist" aria-label="输入目标">
-                <button type="button" role="tab" data-space-target="canvas" class="on" aria-selected="true" title="提交到当前画板任务">画板</button>
-                <button type="button" role="tab" data-space-target="goals" aria-selected="false" title="提交到项目目标板的原始需求">目标板</button>
+            <div class="space-view-row">
+              <div class="space-view" id="space-view" role="tablist" aria-label="切换右侧面板内容">
+                <button type="button" role="tab" data-space-view="canvas" class="on" aria-selected="true" title="右侧显示画板">画布</button>
+                <button type="button" role="tab" data-space-view="goals" aria-selected="false" title="右侧显示目标板">目标板</button>
               </div>
+            </div>
+            <div class="space-box">
               <textarea class="space-input" id="space-input" rows="1" placeholder="Write a new requirement..." spellcheck="false" autocomplete="off"></textarea>
               <div class="space-error" id="space-error"></div>
             </div>
@@ -304,6 +315,7 @@
   <script src="/js/contextmenu.js"></script>
   <script src="/js/question-drawer.js"></script>
   <script src="/js/window-drag.js"></script>
+  <script src="/js/goal-view.js"></script>
   <script src="/js/app.js"></script>
 </body>
 </html>
