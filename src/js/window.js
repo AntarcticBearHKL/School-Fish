@@ -2411,17 +2411,31 @@
     document.title = '目标板';
     subcontent.innerHTML = `<div class="gbw-window">
       <div class="gbw-head" data-window-drag>
-        <span class="gbw-title">目标板</span>
-        <span class="gbw-proj" id="gbw-proj" hidden></span>
-        <button class="gbw-refresh" id="gbw-refresh" type="button">刷新</button>
+        <div class="gbw-title-wrap">
+          <div class="gbw-eyebrow">SHARED GOAL BOARD</div>
+          <div class="gbw-title-line">
+            <span class="gbw-title">目标板</span>
+            <span class="gbw-proj" id="gbw-proj" hidden></span>
+          </div>
+        </div>
+        <div class="gbw-top-right">
+          <span class="gbw-stat" id="gbw-stat-req"></span>
+          <span class="gbw-sep"></span>
+          <span class="gbw-stat" id="gbw-stat-goal"></span>
+          <button class="gbw-refresh" id="gbw-refresh" type="button" title="刷新" aria-label="刷新">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+          </button>
+        </div>
       </div>
       <div class="gbw-notice" id="gbw-notice" hidden></div>
-      <div class="gbw-scroll" id="gbw-scroll"><div class="goal-empty">读取中…</div></div>
+      <div class="gbw-scroll" id="gbw-scroll"><div class="empty">读取中…</div></div>
     </div>`;
     const projEl = document.getElementById('gbw-proj');
     const noticeEl = document.getElementById('gbw-notice');
     const scrollEl = document.getElementById('gbw-scroll');
     const refreshBtn = document.getElementById('gbw-refresh');
+    const statReqEl = document.getElementById('gbw-stat-req');
+    const statGoalEl = document.getElementById('gbw-stat-goal');
     let board = { rawRequirements: [], goals: [], reports: [], conversations: {} };
     let loaded = false;
     let loading = false;
@@ -2446,52 +2460,89 @@
       if (Number.isNaN(d.getTime())) return '';
       return `${d.getMonth() + 1}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     }
-    function rawStatusLabel(status) {
-      return ({ pending: '待处理', planned: '已分解', doing: '进行中', done: '完成', cancelled: '取消' })[status] || status || '待处理';
-    }
     function goalStatusLabel(status) {
       return ({ open: '待认领', doing: '进行中', done: '完成', blocked: '阻塞', cancelled: '取消' })[status] || status || '待认领';
     }
-    function taskStatusLabel(status) {
-      return ({ queued: '排队', running: '运行中', waiting: '等待', done: '完成', error: '失败', cancelled: '取消', deleted: '已删除' })[status] || status || '—';
+    function reqStatusLabel(status) {
+      return ({ open: '待认领', doing: '进行中', done: '完成', blocked: '阻塞', cancelled: '取消' })[status] || status || '待认领';
     }
     function convTitle(conversationId) {
       return board.conversations?.[conversationId]?.title || '';
     }
-    function progressHtml(progress) {
-      const value = Math.max(0, Math.min(100, Number(progress) || 0));
-      return `<span class="goal-progress"><span class="goal-progress-bar"><i style="width:${value}%"></i></span><b>${value}%</b></span>`;
+    function claimedWorkspace(goal) {
+      const id = String(goal.claimedByConversationId || '').trim();
+      return id ? (convTitle(id) || id) : '';
+    }
+    function reqDisplayStatus(raw, linkedGoals) {
+      if (raw.status === 'done') return 'done';
+      if (raw.status === 'cancelled') return 'cancelled';
+      if (linkedGoals.some(goal => goal.status === 'doing')) return 'doing';
+      if (linkedGoals.length && linkedGoals.every(goal => goal.status === 'open')) return 'open';
+      if (linkedGoals.some(goal => goal.status === 'done') || raw.status === 'doing' || raw.status === 'planned') return 'doing';
+      return 'open';
+    }
+    function goalMarkHtml(status) {
+      const s = ['open', 'doing', 'done', 'blocked', 'cancelled'].includes(status) ? status : 'open';
+      if (s === 'done') return '<span class="st done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2"/></svg></span>';
+      if (s === 'doing') return '<span class="st doing"><i></i></span>';
+      return `<span class="st ${s}"></span>`;
+    }
+    function reqStateHtml(status) {
+      if (status === 'done') return '<span class="state done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2"/></svg>完成</span>';
+      if (status === 'doing') return '<span class="state doing"><i class="st doing"><i></i></i>进行中</span>';
+      return `<span class="state ${esc(status)}">${esc(reqStatusLabel(status))}</span>`;
+    }
+    function goalNestedMeta(goal) {
+      const ws = claimedWorkspace(goal);
+      if (goal.status === 'done') return ws ? `完成 · ${ws}` : '完成';
+      if (goal.status === 'doing') return ws ? `进行中 · ${ws} 认领` : '进行中';
+      if (goal.status === 'open') return '待认领';
+      return goalStatusLabel(goal.status);
+    }
+    function goalFlatMeta(goal) {
+      const ws = claimedWorkspace(goal);
+      const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
+      const taskPart = tasks.length ? ` · ${tasks.length} 个任务` : '';
+      if (goal.status === 'done') return `${ws ? `完成于 ${ws}` : '完成'}${taskPart}`;
+      if (goal.status === 'doing') return `${ws ? `${ws} 认领中` : '进行中'}${taskPart}`;
+      if (goal.status === 'open') return `待认领${taskPart}`;
+      return `${goalStatusLabel(goal.status)}${taskPart}`;
     }
     function reportHtml(report) {
-      return `<details class="goal-report">
-        <summary><span class="goal-report-tag">报告</span><span class="goal-report-title">${esc(report.title || '完成报告')}</span><span class="goal-report-time">${esc(fmtTime(report.createdAt))}</span></summary>
-        <div class="goal-report-body">${dom.rich(report.content || '')}</div>
+      return `<details class="req-report">
+        <summary><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 1.8h4.2L9 3.6v6.6H3z"/><path d="M7 1.8v2h2"/></svg><span>报告 · ${esc(report.title || '完成报告')}</span><span class="req-report-time">${esc(fmtTime(report.createdAt))}</span></summary>
+        <div class="req-report-body">${dom.rich(report.content || '')}</div>
       </details>`;
     }
-    function claimedLabel(goal) {
-      const wid = String(goal.claimedByConversationId || '').trim();
-      const title = wid ? (convTitle(wid) || wid) : '';
-      if (!title) return '';
-      return goal.status === 'done' ? `完成于 ${title}` : `认领链 ${title}`;
+    function goalGrowHtml(goal) {
+      const status = ['open', 'doing', 'done', 'blocked', 'cancelled'].includes(goal.status) ? goal.status : 'open';
+      const title = String(goal.description || goal.progressNote || goal.title || '');
+      return `<div class="grow ${esc(status)}" data-goal-id="${esc(goal.id || '')}" title="${esc(title)}">
+        ${goalMarkHtml(status)}
+        <span class="gname">${esc(goal.title || '')}</span>
+        <span class="gmeta">${esc(goalNestedMeta(goal))}</span>
+      </div>`;
     }
-    function goalCardHtml(goal, options = {}) {
-      const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
-      const taskHtml = tasks.length
-        ? `<div class="goal-tasks">${tasks.map(task => `<span class="goal-task ${esc(task.blockStatus || '')}" title="${esc(task.blockId || '')}">${esc(task.title || task.blockId)} · ${esc(taskStatusLabel(task.blockStatus))}</span>`).join('')}</div>`
-        : '';
-      const deps = Array.isArray(goal.dependsOn) && goal.dependsOn.length
-        ? `<div class="goal-deps">依赖：${goal.dependsOn.map(id => `<code>${esc(id)}</code>`).join(' ')}</div>`
-        : '';
-      const claimed = claimedLabel(goal);
-      const reqTitle = options.showRequirement ? (options.requirementTitle || '') : '';
-      return `<div class="goal-card status-${esc(goal.status || 'open')}" data-goal-id="${esc(goal.id || '')}">
-        <div class="goal-card-head"><span class="goal-chip ${esc(goal.status || 'open')}">${esc(goalStatusLabel(goal.status))}</span><b class="goal-card-title">${esc(goal.title || '')}</b>${progressHtml(goal.progress)}</div>
-        ${reqTitle ? `<div class="goal-requirement-ref">需求：${esc(reqTitle)}</div>` : ''}
-        ${claimed ? `<div class="goal-claimed">${esc(claimed)}</div>` : ''}
-        ${goal.description ? `<div class="goal-desc">${esc(goal.description)}</div>` : ''}
-        ${goal.progressNote ? `<div class="goal-note">${esc(goal.progressNote)}</div>` : ''}
-        ${deps}${taskHtml}
-        <div class="goal-card-foot"><span class="goal-id">${esc(goal.id)}</span>${convTitle(goal.conversationId) ? `<span>来源 ${esc(convTitle(goal.conversationId))}</span>` : ''}<span>${esc(fmtTime(goal.updatedAt || goal.createdAt))}</span></div>
+    function goalRowHtml(goal, options = {}) {
+      const status = ['open', 'doing', 'done', 'blocked', 'cancelled'].includes(goal.status) ? goal.status : 'open';
+      const value = Math.max(0, Math.min(100, Number(goal.progress) || (status === 'done' ? 100 : 0)));
+      const reqNo = options.reqNo || '';
+      const reqTitle = String(options.reqTitle || '').slice(0, 34);
+      const rel = reqNo
+        ? `属于 <b>${esc(reqNo)}${reqTitle ? ` · ${esc(reqTitle)}` : ''}</b> · ${esc(goalFlatMeta(goal))}`
+        : `独立目标 · ${esc(goalFlatMeta(goal))}`;
+      const title = String(goal.description || goal.progressNote || goal.title || '');
+      return `<div class="goal-row ${esc(status)}" data-goal-id="${esc(goal.id || '')}" title="${esc(title)}">
+        ${goalMarkHtml(status)}
+        <div class="goal-txt">
+          <div class="goal-name">${esc(goal.title || '')}</div>
+          <div class="goal-rel">${rel}</div>
+        </div>
+        <div class="goal-right">
+          <span class="goal-state ${esc(status)}">${esc(goalStatusLabel(status))}</span>
+          <span class="mini-bar"><i style="width:${value}%"></i></span>
+          <span class="goal-pct">${value}%</span>
+        </div>
       </div>`;
     }
     function renderHtml() {
@@ -2504,57 +2555,86 @@
         if (!goalsByReq.has(key)) goalsByReq.set(key, []);
         goalsByReq.get(key).push(goal);
       }
-      const reqTitleById = new Map(raws.map(raw => [raw.id, String(raw.input || '').slice(0, 80)]));
+      const reqNoById = new Map();
+      const reqTitleById = new Map();
+      raws.forEach((raw, index) => {
+        reqNoById.set(raw.id, pad2(index + 1));
+        reqTitleById.set(raw.id, String(raw.input || '').replace(/\s+/g, ' ').trim().slice(0, 34));
+      });
       const rawHtml = raws.length
-        ? raws.map(item => {
+        ? raws.map((item, index) => {
             const reports = Array.isArray(item.reports) ? item.reports : [];
             const linkedGoals = goalsByReq.get(item.id) || [];
             const doneCount = linkedGoals.filter(goal => goal.status === 'done').length;
-            const goalInfo = linkedGoals.length ? `<span class="goal-raw-goals">目标 ${doneCount}/${linkedGoals.length} 完成</span>` : '';
-            const progress = linkedGoals.length ? progressHtml(item.progress) : '';
-            const completion = item.completionNote ? `<div class="goal-raw-note">${esc(item.completionNote)}</div>` : '';
-            const goalsHtml = linkedGoals.length
-              ? `<div class="goal-raw-goals-list">${linkedGoals.map(goal => goalCardHtml(goal)).join('')}</div>`
-              : '<div class="goal-raw-no-goals">暂无目标</div>';
-            return `<div class="goal-raw${item.status === 'done' ? ' done' : ''}">
-              <div class="goal-raw-head"><span class="goal-chip raw-${esc(item.status || 'pending')}">${esc(rawStatusLabel(item.status))}</span>${goalInfo}${progress}<span class="goal-raw-time">${esc(fmtTime(item.createdAt))}</span></div>
-              <div class="goal-raw-text">${esc(item.input || '')}</div>
+            const displayStatus = reqDisplayStatus(item, linkedGoals);
+            const progress = linkedGoals.length
+              ? (item.status === 'done' ? 100 : Math.max(0, Math.min(100, Number(item.progress) || 0)))
+              : 0;
+            const origin = convTitle(item.conversationId);
+            const goalRows = linkedGoals.length
+              ? linkedGoals.map(goalGrowHtml).join('')
+              : '<div class="empty" style="padding:10px 0 4px">暂无目标</div>';
+            const completion = item.completionNote ? `<div class="req-note">${esc(item.completionNote)}</div>` : '';
+            return `<article class="req ${esc(displayStatus)}">
+              <div class="req-row">
+                <span class="req-no">${pad2(index + 1)}</span>
+                <div class="req-main">
+                  <p class="req-text">${esc(item.input || '')}</p>
+                  <div class="req-meta">
+                    ${reqStateHtml(displayStatus)}
+                    <span>目标 ${doneCount}/${linkedGoals.length}</span>
+                    ${origin ? `<span class="dot"></span><span>来自 ${esc(origin)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="req-progress"><span>${progress}%</span><span class="bar"><i style="width:${progress}%"></i></span></div>
+              </div>
+              <div class="req-goals">${goalRows}</div>
               ${completion}
-              ${convTitle(item.conversationId) ? `<div class="goal-raw-conv">来源 ${esc(convTitle(item.conversationId))}</div>` : ''}
-              ${goalsHtml}
-              ${reports.length ? `<div class="goal-raw-reports">${reports.map(reportHtml).join('')}</div>` : ''}
-            </div>`;
+              ${reports.length ? reports.map(reportHtml).join('') : ''}
+            </article>`;
           }).join('')
-        : '<div class="goal-empty">暂无需求</div>';
-      const goalsHtml = goals.length
-        ? goals.map(goal => goalCardHtml(goal, {
-            showRequirement: true,
-            requirementTitle: reqTitleById.get(goal.rawRequirementId) || '',
+        : '<div class="empty">暂无需求</div>';
+      const statusRank = { open: 0, doing: 1, blocked: 2, done: 3, cancelled: 4 };
+      const flatGoals = goals.slice().sort((a, b) => (
+        (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9)
+        || (Number(b.priority) || 0) - (Number(a.priority) || 0)
+        || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0)
+      ));
+      const goalsHtml = flatGoals.length
+        ? flatGoals.map(goal => goalRowHtml(goal, {
+            reqNo: reqNoById.get(goal.rawRequirementId) || '',
+            reqTitle: reqTitleById.get(goal.rawRequirementId) || '',
           })).join('')
-        : '<div class="goal-empty">暂无目标</div>';
+        : '<div class="empty">暂无目标</div>';
       const looseReports = allReports.filter(report => !report.requirementId);
-      const reportsHtml = looseReports.length
-        ? `<section class="goal-section"><div class="goal-section-head"><span>报告</span><em>${looseReports.length}</em></div><div class="goal-raw-list">${looseReports.map(reportHtml).join('')}</div></section>`
+      const looseReportsHtml = looseReports.length
+        ? `<div class="goal-loose-reports">${looseReports.map(reportHtml).join('')}</div>`
         : '';
-      const foldHtml = (key, title, count, bodyHtml) => {
+      const foldHtml = (key, title, count, hint, bodyHtml) => {
         const isFolded = !!folded[key];
-        return `<section class="goal-fold" data-gv-section="${key}">
-          <button class="goal-fold-head" type="button" data-gv-fold="${key}" aria-expanded="${isFolded ? 'false' : 'true'}">
-            <span class="goal-fold-arrow">${isFolded ? '▸' : '▾'}</span>
-            <span class="goal-fold-title">${title}</span>
-            <em>${count}</em>
+        return `<section class="fold${isFolded ? ' collapsed' : ''}" data-gv-section="${key}">
+          <button class="fold-head" type="button" data-gv-fold="${key}" aria-expanded="${isFolded ? 'false' : 'true'}">
+            <span class="fold-name">
+              <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+              ${title} <em>${count}</em>
+            </span>
+            <span class="fold-hint">${hint}</span>
           </button>
-          <div class="goal-fold-body"${isFolded ? ' hidden' : ''}>${bodyHtml}</div>
+          <div class="fold-body">${bodyHtml}</div>
         </section>`;
       };
-      return `${foldHtml('requirements', '需求', raws.length, `<div class="goal-raw-list">${rawHtml}</div>`)}
-        ${foldHtml('goals', '目标', goals.length, `<div class="goal-list">${goalsHtml}</div>`)}${reportsHtml}`;
+      return `${foldHtml('requirements', '需求', raws.length, '按归属展开目标', `${rawHtml}${looseReportsHtml}`)}
+        ${foldHtml('goals', '目标', goals.length, '所有链共享 · 自己认领', `<div class="goals-list">${goalsHtml}</div>`)}`;
     }
     function paint() {
       noticeEl.hidden = !notice;
       noticeEl.textContent = notice;
+      const raws = Array.isArray(board.rawRequirements) ? board.rawRequirements : [];
+      const goals = Array.isArray(board.goals) ? board.goals : [];
+      if (statReqEl) statReqEl.textContent = `${raws.length} 需求`;
+      if (statGoalEl) statGoalEl.textContent = `${goals.length} 目标`;
       if (loaded) scrollEl.innerHTML = renderHtml();
-      else if (!loading) scrollEl.innerHTML = '<div class="goal-empty">—</div>';
+      else if (!loading) scrollEl.innerHTML = '<div class="empty">—</div>';
     }
     async function load() {
       const my = ++seq;
@@ -2574,7 +2654,7 @@
         if (my !== seq) return;
         if (!loaded) {
           notice = `目标板读取失败：${error?.message || error}`;
-          scrollEl.innerHTML = '<div class="goal-empty">—</div>';
+          scrollEl.innerHTML = '<div class="empty">—</div>';
         }
       } finally {
         if (my === seq) {
@@ -2588,7 +2668,11 @@
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => { load(); }, 220);
     }
-    refreshBtn.addEventListener('click', () => { load(); });
+    refreshBtn.addEventListener('click', () => {
+      refreshBtn.classList.add('spin');
+      setTimeout(() => refreshBtn.classList.remove('spin'), 360);
+      load();
+    });
     scrollEl.addEventListener('click', ev => {
       const btn = ev.target?.closest?.('[data-gv-fold]');
       if (!btn) return;

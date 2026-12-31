@@ -626,7 +626,7 @@
 
   function autoGrowSpace() {
     spaceInput.style.height = 'auto';
-    spaceInput.style.height = `${Math.min(spaceInput.scrollHeight, 170)}px`;
+    spaceInput.style.height = `${Math.min(spaceInput.scrollHeight, 88)}px`;
   }
 
   function conversationAgentBlock() {
@@ -1058,6 +1058,10 @@
     if (ev.isComposing) return;
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); spaceInput.blur(); return; }
     if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitSpace(); }
+  });
+  document.getElementById('space-send')?.addEventListener('click', ev => {
+    ev.preventDefault();
+    submitSpace();
   });
 
   /* ---------- window controls / keyboard ---------- */

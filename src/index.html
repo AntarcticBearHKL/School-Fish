@@ -172,12 +172,24 @@
           </div>
           <section class="goal-view" id="goal-view" hidden>
             <div class="gv-head">
-              <span class="gv-title">目标板</span>
-              <span class="gv-proj" id="gv-proj" hidden></span>
-              <button class="gv-refresh" id="gv-refresh" type="button">刷新</button>
+              <div class="gv-title-wrap">
+                <div class="gv-eyebrow">SHARED GOAL BOARD</div>
+                <div class="gv-title-line">
+                  <span class="gv-title">目标板</span>
+                  <span class="gv-proj" id="gv-proj" hidden></span>
+                </div>
+              </div>
+              <div class="gv-top-right">
+                <span class="gv-stat" id="gv-stat-req"></span>
+                <span class="gv-sep"></span>
+                <span class="gv-stat" id="gv-stat-goal"></span>
+                <button class="gv-refresh" id="gv-refresh" type="button" title="刷新" aria-label="刷新">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+                </button>
+              </div>
             </div>
             <div class="gv-notice" id="gv-notice" hidden></div>
-            <div class="gv-scroll" id="gv-scroll"><div class="goal-empty">读取中…</div></div>
+            <div class="gv-scroll" id="gv-scroll"><div class="empty">读取中…</div></div>
           </section>
         </section>
 
@@ -185,12 +197,26 @@
           <div class="space-dock">
             <div class="space-view-row">
               <div class="space-view" id="space-view" role="tablist" aria-label="切换右侧面板内容">
-                <button type="button" role="tab" data-space-view="canvas" class="on" aria-selected="true" title="右侧显示画板">画布</button>
-                <button type="button" role="tab" data-space-view="goals" aria-selected="false" title="右侧显示目标板">目标板</button>
+                <button type="button" role="tab" data-space-view="canvas" class="on" aria-selected="true" title="右侧显示画板">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9.5h16M9.5 9.5V20"/></svg>
+                  画布
+                  <span class="line"></span>
+                </button>
+                <button type="button" role="tab" data-space-view="goals" aria-selected="false" title="右侧显示目标板">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 12l5.4-5.4"/></svg>
+                  目标板
+                  <span class="line"></span>
+                </button>
               </div>
+              <span class="space-view-note">输入即需求 · 自动进入共享目标板</span>
             </div>
             <div class="space-box">
-              <textarea class="space-input" id="space-input" rows="1" placeholder="Write a new requirement..." spellcheck="false" autocomplete="off"></textarea>
+              <div class="space-input-row">
+                <textarea class="space-input" id="space-input" rows="1" placeholder="写下新的需求，按 Enter 提交…" spellcheck="false" autocomplete="off"></textarea>
+                <button class="space-send" id="space-send" type="button" title="提交需求" aria-label="提交需求">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></svg>
+                </button>
+              </div>
               <div class="space-error" id="space-error"></div>
             </div>
           </div>
