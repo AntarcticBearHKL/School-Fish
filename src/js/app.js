@@ -323,6 +323,19 @@
     }
   }
 
+  function conversationRevision(conv) {
+    const blocks = Array.isArray(conv?.blocks) ? conv.blocks : [];
+    let stamp = 0;
+    let newest = Number(conv?.updatedAt) || 0;
+    for (const block of blocks) {
+      const updated = Number(block?.updatedAt) || 0;
+      if (updated > newest) newest = updated;
+      const proc = Array.isArray(block?.process) ? block.process.length : 0;
+      stamp = (stamp * 31 + updated + proc * 17 + String(block?.status || '').length * 13) % 1000000007;
+    }
+    return `${conv?.id || ''}|${conv?.title || ''}|${conv?.status || ''}|${blocks.length}|${newest}|${stamp}`;
+  }
+
   function applyActiveConversation(conv) {
     if (!conv?.id) return;
     const previousProjectId = S.activeProjectId || S.conversation?.projectId || null;
@@ -348,15 +361,19 @@
     conversationFetchController = controller;
     const startedAt = performance.now();
     const cached = conversationCache.get(conversationId) || null;
+    let cachedRevision = '';
     // Show the last known snapshot immediately; the network refresh below
     // replaces it with authoritative state without blocking the switch.
-    if (cached) applyActiveConversation(cached);
+    if (cached) {
+      applyActiveConversation(cached);
+      cachedRevision = conversationRevision(cached);
+    }
     try {
       const res = await api.getConversation(conversationId, { signal: controller.signal });
       if (seq !== conversationSelectSeq) return;
       const conv = res?.conversation;
       if (!conv) return;
-      applyActiveConversation(conv);
+      if (!cached || conversationRevision(conv) !== cachedRevision) applyActiveConversation(conv);
       YAH.perf?.event?.('task-open', performance.now() - startedAt, {
         conversationId,
         blocks: Array.isArray(conv.blocks) ? conv.blocks.length : 0,
@@ -952,7 +969,8 @@
         if (changed) {
           YAH.board?.onBlockUpdate?.(changed);
           if (['running', 'waiting', 'done', 'error', 'cancelled'].includes(changed.status)) {
-            YAH.goalView?.onEvent?.(changed);
+            const changedProjectId = findRootInProjects(changed.conversationId)?.project?.id || '';
+            if (changedProjectId && changedProjectId === currentProjectId()) YAH.goalView?.onEvent?.(changed);
           }
         }
         if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {

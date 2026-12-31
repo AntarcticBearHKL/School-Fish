@@ -2650,10 +2650,13 @@
         ${reports.length ? reports.map(reportHtml).join('') : ''}
       </article>`;
     }
+    function byCreatedTime(a, b) {
+      return (Number(a?.createdAt) || 0) - (Number(b?.createdAt) || 0);
+    }
     function renderHtml() {
       const raws = Array.isArray(board.rawRequirements) ? board.rawRequirements : [];
-      const activeGoals = Array.isArray(board.activeGoals) ? board.activeGoals : [];
-      const unfinishedGoals = Array.isArray(board.goals) ? board.goals : [];
+      const activeGoals = (Array.isArray(board.activeGoals) ? board.activeGoals : []).slice().sort(byCreatedTime);
+      const unfinishedGoals = (Array.isArray(board.goals) ? board.goals : []).slice().sort(byCreatedTime);
       const archivedRaws = Array.isArray(board.archivedRequirements) ? board.archivedRequirements : [];
       const allReports = Array.isArray(board.reports) ? board.reports : [];
       const goalsByReq = new Map();
@@ -2708,12 +2711,7 @@
       const archivedFoot = board.archivedHasMore
         ? `<div class="archived-foot"><button class="load-more" type="button" data-gv-load-archived${archivedLoading ? ' disabled' : ''}>${archivedLoading ? 'Loading…' : 'Load more'}</button></div>`
         : (archivedTotal > 0 ? `<div class="archived-end">Showing all ${archivedTotal}</div>` : '');
-      const statusRank = { open: 0, doing: 1, blocked: 2, done: 3, cancelled: 4 };
-      const flatGoals = unfinishedGoals.slice().sort((a, b) => (
-        (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9)
-        || (Number(b.priority) || 0) - (Number(a.priority) || 0)
-        || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0)
-      ));
+      const flatGoals = unfinishedGoals.slice().sort(byCreatedTime);
       const goalsHtml = flatGoals.length
         ? flatGoals.map(goal => goalRowHtml(goal, {
             reqNo: reqNoById.get(goal.rawRequirementId) || '',
@@ -2853,7 +2851,8 @@
         scheduleRefresh();
       } else if (event.type === 'block') {
         const status = String(event.block?.status || '');
-        if (['running', 'waiting', 'done', 'error', 'cancelled'].includes(status)) scheduleRefresh();
+        const cid = String(event.block?.conversationId || '');
+        if (cid && board.conversations?.[cid] && ['running', 'waiting', 'done', 'error', 'cancelled'].includes(status)) scheduleRefresh();
       } else if (event.type === 'blocks.deleted' || event.type === 'blocks.archived') {
         scheduleRefresh();
       }

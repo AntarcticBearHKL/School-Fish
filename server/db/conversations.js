@@ -44,7 +44,9 @@ function getConversation(id, options = {}) {
   // stream protocol uses absolute indices, and the detail window still fetches
   // the complete Block through its own endpoint.
   if (compact) {
-    const tailLimit = Math.max(20, Number(options.processTail) || 60);
+    // Workspace switching only needs a small live preview tail for running
+    // Blocks. Full transcripts stay available from the Block detail endpoint.
+    const tailLimit = Math.max(8, Number(options.processTail) || 20);
     for (const block of blocks) {
       if (!block || !['running', 'waiting'].includes(block.status)) continue;
       const process = Array.isArray(block.process) ? block.process : [];
@@ -52,18 +54,27 @@ function getConversation(id, options = {}) {
         block.processOffset = process.length - tailLimit;
         block.process = process.slice(-tailLimit);
       }
-      // Bound individual live text/tool blobs in the conversation snapshot;
-      // full transcripts remain available through GET /api/blocks/:id and via
-      // incremental block-stream appends.
       block.process = block.process.map(item => {
         if (!item || typeof item !== 'object') return item;
         let copy = item;
-        if (typeof copy.text === 'string' && copy.text.length > 8000) {
-          copy = { ...copy, text: copy.text.slice(-8000) };
+        if (typeof copy.text === 'string' && copy.text.length > 3000) {
+          copy = { ...copy, text: copy.text.slice(-3000) };
         }
-        if (typeof copy.output === 'string' && copy.output.length > 4000) {
+        if (typeof copy.output === 'string' && copy.output.length > 1500) {
           if (copy === item) copy = { ...copy };
-          copy.output = copy.output.slice(0, 4000);
+          copy.output = copy.output.slice(0, 1500);
+        }
+        if (copy.kind === 'tool_call' && copy.arguments && typeof copy.arguments === 'object') {
+          let argsSize = 0;
+          try { argsSize = JSON.stringify(copy.arguments).length; } catch (_) { argsSize = 0; }
+          if (argsSize > 2500) {
+            const args = copy.arguments;
+            const compactArgs = {};
+            if (Array.isArray(args.commands)) compactArgs.commands = args.commands.map(value => String(value ?? '').slice(0, 500));
+            else if (typeof args.command === 'string') compactArgs.command = args.command.slice(0, 500);
+            else compactArgs.preview = String(args.preview || '').slice(0, 500);
+            copy = { ...copy, arguments: compactArgs };
+          }
         }
         return copy;
       });

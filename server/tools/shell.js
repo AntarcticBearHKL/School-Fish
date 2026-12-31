@@ -106,8 +106,8 @@ async function runOneShellCommand(command, { cwd, resolved, isWin, signal, block
       if (blockId && child.pid) processGuard.forgetProcess(blockId, child.pid);
     };
     const snapshotChildren = () => {
-      if (!blockId || !child.pid) { releaseRoot(); return; }
-      processGuard.captureDescendants(blockId, child.pid)
+      if (!blockId || !child.pid) { releaseRoot(); return Promise.resolve(); }
+      return processGuard.captureDescendants(blockId, child.pid)
         .catch(() => {})
         .finally(releaseRoot);
     };
@@ -158,11 +158,11 @@ async function runOneShellCommand(command, { cwd, resolved, isWin, signal, block
       cleanup();
       reject(new Error(`Failed to start shell (${resolved.label} · ${resolved.path}): ${error.message}`));
     });
-    child.on('close', (code) => {
+    child.on('close', async (code) => {
       if (settled) { cleanup(); return; }
       settled = true;
       output += decoders.out.end() + decoders.err.end();
-      snapshotChildren();
+      await snapshotChildren();
       resolve(truncate(`exit ${code}\n${output}`));
       cleanup();
     });

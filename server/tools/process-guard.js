@@ -4,11 +4,14 @@
 // any terminal state (done, error, cancelled, paused or deleted), every tracked
 // process tree is killed and registered cleanup hooks run. Background services
 // started with background_start/adopt are deliberately NOT tracked here.
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFile } = require('node:child_process');
 
 const IS_WIN = process.platform === 'win32';
 const processes = new Map(); // blockId -> Map(key -> { pid, kind, at })
 const cleanups = new Map(); // blockId -> Map(key -> async fn)
+let asyncTableCache = new Map();
+let asyncTableCachedAt = 0;
+let asyncTablePromise = null;
 
 function validPid(value) {
   const pid = Number(value);
@@ -40,6 +43,53 @@ function processTable() {
     /* best effort */
   }
   return table;
+}
+
+// Non-blocking process table lookup for normal shell completion. The old
+// spawnSync PowerShell query ran on the Node event loop for every finished
+// shell command, freezing SSE and workspace-switch API requests while several
+// agents worked in parallel. Coalesce concurrent scans and cache briefly.
+function fetchProcessTableAsync() {
+  return new Promise(resolve => {
+    const table = new Map();
+    const done = stdout => {
+      for (const line of String(stdout || '').split(/\r?\n/)) {
+        const match = line.trim().match(IS_WIN ? /^(\d+),(\d+)$/ : /^(\d+)\s+(\d+)$/);
+        if (match) table.set(Number(match[1]), Number(match[2]));
+      }
+      resolve(table);
+    };
+    try {
+      if (IS_WIN) {
+        const script = "$ProgressPreference='SilentlyContinue'; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId),$($_.ParentProcessId)\" }";
+        execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 8000,
+          maxBuffer: 4 * 1024 * 1024,
+        }, (error, stdout) => done(error ? '' : stdout));
+      } else {
+        execFile('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8', timeout: 4000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => done(error ? '' : stdout));
+      }
+    } catch (_) {
+      resolve(table);
+    }
+  });
+}
+
+async function processTableAsync() {
+  const now = Date.now();
+  if (asyncTableCachedAt && now - asyncTableCachedAt < 500 && asyncTableCache.size) return asyncTableCache;
+  if (!asyncTablePromise) {
+    asyncTablePromise = fetchProcessTableAsync()
+      .then(table => {
+        asyncTableCache = table;
+        asyncTableCachedAt = Date.now();
+        return table;
+      })
+      .finally(() => { asyncTablePromise = null; });
+  }
+  return asyncTablePromise;
 }
 
 function descendantsOf(rootPid, table) {
@@ -104,7 +154,7 @@ async function captureDescendants(blockId, rootPid) {
   const block = String(blockId || '').trim();
   const root = validPid(rootPid);
   if (!block || !root) return [];
-  const descendants = descendantsOf(root, processTable());
+  const descendants = descendantsOf(root, await processTableAsync());
   for (const pid of descendants) trackProcess(block, pid, { kind: 'shell-child' });
   return descendants;
 }

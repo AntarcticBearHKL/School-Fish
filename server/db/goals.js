@@ -381,7 +381,7 @@ function listGoals(options = {}) {
   if (projectId) { where.push('project_id = ?'); params.push(projectId); }
   if (conversationId) { where.push('conversation_id = ?'); params.push(conversationId); }
   if (statuses.length) { where.push(`status IN (${statuses.map(() => '?').join(',')})`); params.push(...statuses); }
-  const sql = `SELECT * FROM goals${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY priority DESC, created_at ASC, rowid ASC LIMIT ?`;
+  const sql = `SELECT * FROM goals${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at ASC, rowid ASC LIMIT ?`;
   return db.prepare(sql).all(...params, limit).map(goalFromRow);
 }
 
