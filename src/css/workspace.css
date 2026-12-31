@@ -90,7 +90,7 @@ body.chain-resizing, body.chain-resizing * { cursor: col-resize !important; user
 .chain-fork-origin b { font-weight: 600; }
 .fork-origin-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
 .fork-origin-block { color: #a06a42; }
-.chain-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 6px 40px 86px 0; scrollbar-width: none; -ms-overflow-style: none; }
+.chain-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 6px 12px 86px 12px; scrollbar-width: none; -ms-overflow-style: none; }
 .chain-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .chain-list { display: flex; flex-direction: column; gap: 0; align-items: stretch; }
 .chain-empty { padding: 42px 14px; color: var(--faint); font-size: 11px; text-align: center; }
@@ -781,10 +781,35 @@ body.electron .goal-view .gv-head { padding-right: 34px; }
 .goal-view .req:last-child { border-bottom: 0; }
 .goal-view .req-row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 78px;
-  column-gap: 8px;
+  grid-template-columns: 16px 22px minmax(0, 1fr) 78px;
+  column-gap: 6px;
   align-items: start;
 }
+.goal-view .req-fold-btn {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 20px;
+  margin-top: -1px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--gv-faint);
+  cursor: pointer;
+}
+.goal-view .req-fold-btn:hover { color: var(--gv-ink-2); background: #fff; }
+.goal-view .req-fold-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.16s ease;
+}
+.goal-view .req.collapsed .req-fold-btn svg { transform: rotate(-90deg); }
+.goal-view .req.collapsed .req-detail { display: none; }
 .goal-view .req-no {
   padding-top: 3px;
   color: var(--gv-faint);
@@ -792,6 +817,20 @@ body.electron .goal-view .gv-head { padding-right: 34px; }
   font-size: 9.5px;
   letter-spacing: 0.02em;
 }
+.goal-view .req-times {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 12px;
+  margin-top: 5px;
+  color: var(--gv-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.goal-view .req-time { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.goal-view .req-time-label { color: var(--gv-faint); }
+.goal-view .req-time-value { color: var(--gv-ink-2); font-variant-numeric: tabular-nums; }
+.goal-view .req-duration .req-time-value { color: var(--gv-ink); font-weight: 500; }
 .goal-view .req-main { min-width: 0; }
 .goal-view .req-text {
   margin: 0;
@@ -848,7 +887,7 @@ body.electron .goal-view .gv-head { padding-right: 34px; }
 .goal-view .bar i { display: block; height: 100%; border-radius: inherit; background: var(--gv-accent); }
 .goal-view .req.done .bar i { background: var(--gv-green); }
 .goal-view .req-goals {
-  margin: 11px 0 0 32px;
+  margin: 11px 0 0 50px;
   padding-left: 15px;
   border-left: 1px solid var(--gv-line);
   display: flex;
@@ -898,7 +937,7 @@ body.electron .goal-view .gv-head { padding-right: 34px; }
 .goal-view .st.cancelled { border: 1.25px solid #ccc5ba; border-radius: 50%; opacity: 0.6; }
 .goal-view .state .st { width: 9px; height: 9px; margin-right: 1px; }
 .goal-view .req-note {
-  margin: 8px 0 0 32px;
+  margin: 8px 0 0 50px;
   color: var(--gv-muted);
   font-size: 10.5px;
   line-height: 1.5;
@@ -907,7 +946,7 @@ body.electron .goal-view .gv-head { padding-right: 34px; }
 }
 .goal-view .req-report {
   display: block;
-  margin: 9px 0 0 32px;
+  margin: 9px 0 0 50px;
   color: var(--gv-muted);
   font-size: 10.5px;
 }
@@ -1325,7 +1364,7 @@ body.electron .background-view .bgv-head { padding-right: 34px; }
   .goal-view .gv-scroll { padding: 2px 20px 150px; }
   .goal-view .gv-top-right .gv-sep,
   .goal-view .gv-top-right .gv-stat:nth-of-type(2) { display: none; }
-  .goal-view .req-row { grid-template-columns: 20px minmax(0, 1fr) 52px; }
+  .goal-view .req-row { grid-template-columns: 16px 18px minmax(0, 1fr) 52px; }
   .goal-view .bar { width: 44px; }
   .goal-view .goal-right .mini-bar,
   .goal-view .goal-right .goal-pct { display: none; }

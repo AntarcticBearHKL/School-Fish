@@ -356,6 +356,55 @@
     return true;
   }
 
+  function formatDateTime(ts) {
+    const n = Number(ts) || 0;
+    if (!n) return '—';
+    const d = new Date(n);
+    if (Number.isNaN(d.getTime())) return '—';
+    const p = value => String(value).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  function formatElapsed(ms) {
+    let total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const days = Math.floor(total / 86400);
+    total %= 86400;
+    const hours = Math.floor(total / 3600);
+    total %= 3600;
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    if (days) return `${days}d ${hours}h ${minutes}m ${seconds}s`;
+    if (hours) return `${hours}h ${minutes}m ${seconds}s`;
+    if (minutes) return `${minutes}m ${seconds}s`;
+    return `${seconds}s`;
+  }
+
+  function requirementTimeHtml(raw) {
+    const created = Number(raw?.createdAt) || 0;
+    const finished = raw?.status === 'done' || raw?.status === 'cancelled';
+    const completed = finished
+      ? (Number(raw?.completedAt) || Number(raw?.updatedAt) || created)
+      : 0;
+    const elapsed = formatElapsed(finished ? completed - created : Date.now() - created);
+    return `<div class="req-times">
+      <span class="req-time"><span class="req-time-label">Issued</span><span class="req-time-value">${esc(formatDateTime(created))}</span></span>
+      ${finished ? `<span class="req-time"><span class="req-time-label">Ended</span><span class="req-time-value">${esc(formatDateTime(completed))}</span></span>` : ''}
+      <span class="req-time req-duration" data-req-duration data-created="${esc(created)}" data-completed="${esc(completed)}" data-finished="${finished ? '1' : '0'}"><span class="req-time-label">${finished ? 'Took' : 'Elapsed'}</span><span class="req-time-value req-duration-value">${esc(elapsed)}</span></span>
+    </div>`;
+  }
+
+  function refreshElapsedTimes(root = document) {
+    const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+    const now = Date.now();
+    for (const el of scope.querySelectorAll('[data-req-duration]')) {
+      if (el.dataset.finished === '1') continue;
+      const created = Number(el.dataset.created) || 0;
+      const valueEl = el.querySelector('.req-duration-value');
+      if (!valueEl) continue;
+      valueEl.textContent = created ? formatElapsed(now - created) : '—';
+    }
+  }
+
   // Live work strip for the Goal Board views. It is intentionally empty when
   // no goal is claimed/in progress, so the board stays blank until work exists.
   function goalActivityHtml(board) {
@@ -392,5 +441,5 @@
     </section>`;
   }
 
-  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay, applyBlockStream, goalActivityHtml };
+  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, formatDateTime, formatElapsed, requirementTimeHtml, refreshElapsedTimes, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay, applyBlockStream, goalActivityHtml };
 })();

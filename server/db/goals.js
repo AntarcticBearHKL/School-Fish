@@ -22,6 +22,7 @@ function rawFromRow(row) {
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
     processedAt: row.processed_at ? Number(row.processed_at) : null,
+    completedAt: row.completed_at ? Number(row.completed_at) : null,
   };
 }
 
@@ -110,11 +111,16 @@ function updateRawRequirement(id, patch = {}) {
   const completionNote = patch.completionNote !== undefined
     ? clip(String(patch.completionNote || '').trim(), 4000)
     : current.completionNote;
-  getDb().prepare('UPDATE raw_requirements SET status = ?, completion_note = ?, source_block_id = ?, processed_at = ?, updated_at = ? WHERE id = ?').run(
+  const terminal = status === 'done' || status === 'cancelled';
+  const completedAt = terminal
+    ? (patch.completedAt ?? ((current.status === status && current.completedAt) ? current.completedAt : ts))
+    : null;
+  getDb().prepare('UPDATE raw_requirements SET status = ?, completion_note = ?, source_block_id = ?, processed_at = ?, completed_at = ?, updated_at = ? WHERE id = ?').run(
     status,
     completionNote,
     patch.sourceBlockId !== undefined ? String(patch.sourceBlockId || '') : current.sourceBlockId,
     processedAt,
+    completedAt,
     ts,
     current.id
   );
@@ -522,7 +528,7 @@ function isArchivedRaw(raw) {
 }
 
 function rawCompletionTime(raw) {
-  return Number(raw?.processedAt || raw?.updatedAt || raw?.createdAt || 0);
+  return Number(raw?.completedAt || raw?.updatedAt || raw?.processedAt || raw?.createdAt || 0);
 }
 
 function splitRawRequirements(allRaws) {

@@ -34,6 +34,23 @@
   function saveFolds() {
     try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded)); } catch (_) {}
   }
+  const COLLAPSED_REQS_KEY = 'yah.goalView.collapsedReqs';
+  const collapsedReqs = new Set();
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLLAPSED_REQS_KEY) || '[]');
+    if (Array.isArray(saved)) saved.forEach(id => { if (typeof id === 'string' && id) collapsedReqs.add(id); });
+  } catch (_) {}
+  function saveCollapsedReqs() {
+    try { localStorage.setItem(COLLAPSED_REQS_KEY, JSON.stringify([...collapsedReqs])); } catch (_) {}
+  }
+  function toggleReqCollapsed(reqId) {
+    const id = String(reqId || '').trim();
+    if (!id) return;
+    if (collapsedReqs.has(id)) collapsedReqs.delete(id);
+    else collapsedReqs.add(id);
+    saveCollapsedReqs();
+    paint();
+  }
 
   let visible = false;
   let projectId = '';
@@ -150,16 +167,20 @@
       </div>
     </div>`;
   }
+  function reqFoldButton(id, collapsed) {
+    return `<button class="req-fold-btn" type="button" data-req-fold="${esc(id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${collapsed ? 'Expand requirement' : 'Collapse requirement'}"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>`;
+  }
   function archivedRowHtml(item, index) {
     const reports = Array.isArray(item.reports) ? item.reports : [];
     const goals = Array.isArray(item.goals) ? item.goals : [];
     const doneCount = goals.filter(goal => goal.status === 'done').length;
-    const time = fmtTime(item.processedAt || item.updatedAt || item.createdAt);
     const origin = convTitle(item.conversationId);
     const status = item.status === 'cancelled' ? 'cancelled' : 'done';
+    const collapsed = collapsedReqs.has(String(item.id || ''));
     const completion = item.completionNote ? `<div class="req-note">${esc(item.completionNote)}</div>` : '';
-    return `<article class="req archived ${esc(status)}">
+    return `<article class="req archived ${esc(status)}${collapsed ? ' collapsed' : ''}" data-req-id="${esc(item.id || '')}">
       <div class="req-row">
+        ${reqFoldButton(item.id, collapsed)}
         <span class="req-no">${pad2(index + 1)}</span>
         <div class="req-main">
           <p class="req-text">${esc(item.input || '')}</p>
@@ -167,13 +188,15 @@
             ${reqStateHtml(status)}
             <span>Goals ${doneCount}/${goals.length}</span>
             ${origin ? `<span class="dot"></span><span>From ${esc(origin)}</span>` : ''}
-            ${time ? `<span class="dot"></span><span>${esc(time)}</span>` : ''}
           </div>
+          ${YAH.dom.requirementTimeHtml(item)}
         </div>
         <div class="req-progress"><span>${status === 'done' ? 100 : 0}%</span><span class="bar"><i style="width:${status === 'done' ? 100 : 0}%"></i></span></div>
       </div>
-      ${completion}
-      ${reports.length ? reports.map(reportHtml).join('') : ''}
+      <div class="req-detail">
+        ${completion}
+        ${reports.length ? reports.map(reportHtml).join('') : ''}
+      </div>
     </article>`;
   }
   function byCreatedTime(a, b) {
@@ -208,12 +231,14 @@
             ? (item.status === 'done' ? 100 : Math.max(0, Math.min(100, Number(item.progress) || 0)))
             : 0;
           const origin = convTitle(item.conversationId);
+          const collapsed = collapsedReqs.has(String(item.id || ''));
           const goalRows = linkedGoals.length
             ? linkedGoals.map(goalGrowHtml).join('')
             : '<div class="empty" style="padding:10px 0 4px">No goals</div>';
           const completion = item.completionNote ? `<div class="req-note">${esc(item.completionNote)}</div>` : '';
-          return `<article class="req ${esc(displayStatus)}">
+          return `<article class="req ${esc(displayStatus)}${collapsed ? ' collapsed' : ''}" data-req-id="${esc(item.id || '')}">
             <div class="req-row">
+              ${reqFoldButton(item.id, collapsed)}
               <span class="req-no">${pad2(index + 1)}</span>
               <div class="req-main">
                 <p class="req-text">${esc(item.input || '')}</p>
@@ -222,12 +247,15 @@
                   <span>Goals ${doneCount}/${linkedGoals.length}</span>
                   ${origin ? `<span class="dot"></span><span>From ${esc(origin)}</span>` : ''}
                 </div>
+                ${YAH.dom.requirementTimeHtml(item)}
               </div>
               <div class="req-progress"><span>${progress}%</span><span class="bar"><i style="width:${progress}%"></i></span></div>
             </div>
-            <div class="req-goals">${goalRows}</div>
-            ${completion}
-            ${reports.length ? reports.map(reportHtml).join('') : ''}
+            <div class="req-detail">
+              <div class="req-goals">${goalRows}</div>
+              ${completion}
+              ${reports.length ? reports.map(reportHtml).join('') : ''}
+            </div>
           </article>`;
         }).join('')
       : '<div class="empty">No requirements</div>';
@@ -414,6 +442,12 @@
     if (visible) load(true);
   });
   scrollEl?.addEventListener('click', ev => {
+    const reqFoldBtn = ev.target?.closest?.('[data-req-fold]');
+    if (reqFoldBtn) {
+      ev.preventDefault();
+      toggleReqCollapsed(reqFoldBtn.dataset.reqFold);
+      return;
+    }
     const moreBtn = ev.target?.closest?.('[data-gv-load-archived]');
     if (moreBtn) {
       ev.preventDefault();
@@ -435,6 +469,10 @@
       loadArchivedMore();
     }
   }, { passive: true });
+
+  setInterval(() => {
+    if (visible) YAH.dom.refreshElapsedTimes(scrollEl);
+  }, 1000);
 
   YAH.goalView = {
     render,

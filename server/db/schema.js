@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 52;
+const SCHEMA_VERSION = 53;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -263,7 +263,8 @@ CREATE TABLE IF NOT EXISTS raw_requirements (
   completion_note TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  processed_at INTEGER
+  processed_at INTEGER,
+  completed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_raw_requirements_project ON raw_requirements(project_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_raw_requirements_conversation ON raw_requirements(conversation_id, status);
@@ -1839,6 +1840,13 @@ function ensureSchema() {
           });
           if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
         }
+      }
+      if (version > 0 && version < 53) {
+        // v53: explicit requirement completion timestamp for accurate elapsed
+        // and finished-time statistics on the Goal Board.
+        const rawCols = db.prepare('PRAGMA table_info(raw_requirements)').all().map(col => col.name);
+        if (!rawCols.includes('completed_at')) db.exec('ALTER TABLE raw_requirements ADD COLUMN completed_at INTEGER');
+        db.exec("UPDATE raw_requirements SET completed_at = COALESCE(updated_at, created_at) WHERE status IN ('done','cancelled') AND (completed_at IS NULL OR completed_at = 0)");
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

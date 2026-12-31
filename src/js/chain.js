@@ -178,11 +178,12 @@
     try { colors = YAH.worktreeColors?.assign ? YAH.worktreeColors.assign(list) : new Map(); } catch (_) {}
     const chains = [];
     const seen = new Set();
+    const isMainRoot = block => block?.inputMeta?.mainChain === true || block?.inputMeta?.workspaceMain === true;
     const roots = list
       .filter(block => block.kind === 'agent' && !block.parentBlockId)
       .sort((a, b) => {
-        const am = a.inputMeta?.mainChain ? 0 : 1;
-        const bm = b.inputMeta?.mainChain ? 0 : 1;
+        const am = isMainRoot(a) ? 0 : 1;
+        const bm = isMainRoot(b) ? 0 : 1;
         return am - bm || (Number(a.seq) || 0) - (Number(b.seq) || 0);
       });
     for (const root of roots) {
@@ -213,7 +214,7 @@
     }
     let normalIndex = 0;
     for (const chain of chains) {
-      const isMain = chain.root?.inputMeta?.mainChain === true || chain.root?.inputMeta?.workspaceMain === true;
+      const isMain = isMainRoot(chain.root);
       chain.isMain = isMain;
       if (isMain) chain.name = 'Main Chain';
       else {
@@ -221,6 +222,12 @@
         chain.name = `Chain ${normalIndex}`;
       }
     }
+    chains.sort((a, b) => {
+      if (a.isMain !== b.isMain) return a.isMain ? -1 : 1;
+      const an = Number(String(a.name || '').match(/(\d+)$/)?.[1] || 0);
+      const bn = Number(String(b.name || '').match(/(\d+)$/)?.[1] || 0);
+      return an - bn || (Number(a.root?.seq) || 0) - (Number(b.root?.seq) || 0);
+    });
     return chains;
   }
 
@@ -796,11 +803,11 @@
     if (convId) selectedReqByChain.set(reqKey, reqId);
     lastReqId = newLastReqId;
 
-    const currentReq = reqs.find(req => req.id === reqId) || null;
-    const blocks = currentReq ? currentReq.blocks : [];
-    const reqChanged = chainChanged || reqId !== previousReqId;
+    // The middle column is one continuous queue for the active chain: every
+    // node is shown in sequence order, never split by requirement pages.
+    const blocks = currentChain ? (currentChain.blocks || []) : [];
     if (convChanged) closePopovers();
-    if (reqChanged && !options.preserveGroups) expandedGroups.clear();
+    if (chainChanged && !options.preserveGroups) expandedGroups.clear();
 
     currentChains = chains;
     currentChainId = chainId;
@@ -823,8 +830,6 @@
     }
     currentTaskTitle = conv ? (conv.title || conv.requirementInput || 'Untitled Workspace') : 'Untitled Workspace';
     if (chainPopoverOpen) renderChainPopover(chains, allBlocks, chainId, currentTaskTitle);
-    renderReqRail(reqs, reqId);
-    if (reqPopoverOpen) renderReqPopover(reqs, reqId, reqSearchInput?.value || '');
 
     const byId = new Map(allBlocks.map(block => [block.id, block]));
     const selectedSet = new Set(selectedIds());
@@ -840,22 +845,23 @@
 
     const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
     const previousScroll = scrollEl ? scrollEl.scrollTop : 0;
-    const listScope = `${convId}|${chainId}|${reqId}`;
+    const listScope = `${convId}|${chainId}`;
     const scopeChanged = listScope !== lastListScope;
-    if (scrollEl && lastListScope) {
-      scrollByScope.delete(lastListScope);
-      scrollByScope.set(lastListScope, previousScroll);
-      while (scrollByScope.size > 80) scrollByScope.delete(scrollByScope.keys().next().value);
-    }
     if (scopeChanged) lastListScope = listScope;
     applyChainEntries(entries, selectedSet, scopeChanged);
     lastConvId = convId;
-    if (reqChanged) {
-      closeFork();
-      // Each workspace/chain/requirement scope keeps its own scroll position.
-      if (scrollEl) scrollEl.scrollTop = scopeChanged && scrollByScope.has(listScope) ? scrollByScope.get(listScope) : 0;
-    } else if (scrollEl && wasNearBottom && !options.keepScroll) {
+    const scrollToLatest = () => {
+      if (!scrollEl) return;
       scrollEl.scrollTop = scrollEl.scrollHeight;
+    };
+    if (scopeChanged) {
+      closeFork();
+      // A workspace/chain queue opens at its latest node (bottom); the user
+      // can scroll upward through earlier nodes at any time.
+      scrollToLatest();
+      requestAnimationFrame(scrollToLatest);
+    } else if (scrollEl && wasNearBottom && !options.keepScroll) {
+      scrollToLatest();
     } else if (scrollEl && options.keepScroll) {
       scrollEl.scrollTop = previousScroll;
     }
