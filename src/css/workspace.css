@@ -648,6 +648,52 @@ body.electron .goal-view .gv-head { padding-right: 34px; }
 }
 .goal-view .gv-scroll::-webkit-scrollbar { width: 5px; }
 .goal-view .gv-scroll::-webkit-scrollbar-thumb { border-radius: 99px; background: rgba(31, 29, 26, 0.14); }
+.goal-view .gv-heartbeat {
+  margin: 2px 0 14px;
+  padding: 12px 14px 11px;
+  border: 1px solid var(--gv-line-soft);
+  border-radius: 10px;
+  background: #faf9f7;
+}
+.goal-view .gv-heartbeat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.goal-view .gv-heartbeat-pulse {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--gv-accent);
+  box-shadow: 0 0 0 3px rgba(185, 111, 61, 0.12);
+}
+.goal-view .gv-heartbeat-title {
+  color: var(--gv-ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.goal-view .gv-heartbeat-sub {
+  margin-left: 2px;
+  color: var(--gv-faint);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.goal-view .gv-heartbeat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 16px;
+  color: var(--gv-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.goal-view .gv-heartbeat-list li::marker { color: var(--gv-faint); }
+.goal-view .gv-heartbeat-list b { color: var(--gv-ink-2); font-weight: 500; }
 .goal-view .fold { margin-bottom: 0; }
 .goal-view .fold + .fold { margin-top: 10px; }
 .goal-view .fold-head {

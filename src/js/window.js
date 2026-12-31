@@ -2685,7 +2685,22 @@
           <div class="fold-body">${bodyHtml}</div>
         </section>`;
       };
-      return `${foldHtml('requirements', 'Requirements', raws.length, 'Goals grouped by requirement', `${rawHtml}${looseReportsHtml}`)}
+      const heartbeatHtml = `<section class="gv-heartbeat" aria-label="Heartbeat">
+        <div class="gv-heartbeat-head">
+          <span class="gv-heartbeat-pulse" aria-hidden="true"></span>
+          <span class="gv-heartbeat-title">Heartbeat</span>
+          <span class="gv-heartbeat-sub">Background goal-board coordinator</span>
+        </div>
+        <ul class="gv-heartbeat-list">
+          <li>Runs on a fixed background loop over every chain in the project.</li>
+          <li>Releases expired goal claims back to <b>Open</b>.</li>
+          <li>Wakes an idle chain when open goals exist, or when it still owns an unfinished claimed goal.</li>
+          <li>Skips busy chains and extends their active goal leases.</li>
+          <li>Never assigns, ranks, or executes goals; each woken chain inspects the board and decides whether to claim one.</li>
+        </ul>
+      </section>`;
+      return `${heartbeatHtml}
+        ${foldHtml('requirements', 'Requirements', raws.length, 'Goals grouped by requirement', `${rawHtml}${looseReportsHtml}`)}
         ${foldHtml('archived', 'Archived', archivedTotal, 'Completed · sorted by time', `${archivedHtml}${archivedFoot}`)}
         ${foldHtml('goals', 'Goals', flatGoals.length, 'Shared across all chains · claim your own', `<div class="goals-list">${goalsHtml}</div>`)}`;
     }

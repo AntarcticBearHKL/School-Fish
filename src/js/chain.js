@@ -52,6 +52,7 @@
     onClearSelection: () => {},
     onOpenTaskSwitcher: () => {},
     onSwitchTask: () => {},
+    onCycleWorkspace: () => false,
     onTaskForked: () => {},
     onNewChain: () => {},
     onNewQuestion: () => {},
@@ -1131,6 +1132,27 @@
     try { YAH.sandbox?.close?.(); } catch (_) {}
     setChainPopover(!chainPopoverOpen);
   });
+  let workspaceWheelAccum = 0;
+  let workspaceWheelResetTimer = 0;
+  let workspaceWheelSwitchAt = 0;
+  chainHeadBtn?.addEventListener('wheel', ev => {
+    if (ev.ctrlKey) return;
+    const raw = Number(ev.deltaY) || 0;
+    if (!raw) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? window.innerHeight : 1;
+    const now = performance.now();
+    workspaceWheelAccum += raw * unit;
+    clearTimeout(workspaceWheelResetTimer);
+    workspaceWheelResetTimer = setTimeout(() => { workspaceWheelAccum = 0; }, 160);
+    if (Math.abs(workspaceWheelAccum) < 30) return;
+    if (now - workspaceWheelSwitchAt < 120) return;
+    const direction = workspaceWheelAccum > 0 ? 1 : -1;
+    workspaceWheelAccum = 0;
+    workspaceWheelSwitchAt = now;
+    callbacks.onCycleWorkspace?.(direction);
+  }, { passive: false });
   chainHeadBtn?.addEventListener('keydown', ev => {
     if (ev.target !== chainHeadBtn) return;
     if (ev.key !== 'Enter' && ev.key !== ' ') return;
