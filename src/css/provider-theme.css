@@ -3,10 +3,11 @@
   --line: var(--border);
   --line-strong: var(--border-strong);
   --line-soft: #eef0f3;
-  --surface-soft: var(--surface-2);
-  --surface-hover: var(--surface-3);
-  --surface-canvas: var(--bg-canvas);
-  --accent-wash: var(--accent-soft);
+  --surface-soft: #ffffff;
+  --surface-hover: #ffffff;
+  --surface-canvas: #ffffff;
+  --accent-wash: #ffffff;
+  --accent-soft: #ffffff;
   --accent-line: var(--accent-border);
   --accent-deep: #94522a;
   --text-soft: #374151;
@@ -71,7 +72,7 @@ body.provider-shell.window-dragging, body.provider-shell.window-dragging * { cur
   padding: 4px;
   border: 1px solid rgba(229, 231, 235, 0.72);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.72);
+  background: #fff;
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
@@ -81,7 +82,7 @@ body.provider-shell.window-dragging, body.provider-shell.window-dragging * { cur
 .provider-shell .window-controls .win-btn { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 7px; color: var(--dim); transition: background 120ms ease, color 120ms ease; }
 .provider-shell .window-controls .win-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .provider-shell .window-controls .win-btn:hover { background: var(--surface-hover); color: var(--text); }
-.provider-shell .window-controls .win-btn.close:hover { background: #fbeceb; color: var(--error); }
+.provider-shell .window-controls .win-btn.close:hover { background: #fff; color: var(--error); }
 
 /* ---------- page header ---------- */
 .provider-shell .page-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 0 16px; padding: 0 2px; }
@@ -92,7 +93,7 @@ body.provider-shell.window-dragging, body.provider-shell.window-dragging * { cur
   color: var(--accent-deep); font-size: 13px; font-weight: 500; white-space: nowrap;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.provider-shell .add-link:hover { background: #fbece0; border-color: #e3c7b1; color: var(--accent-deep); }
+.provider-shell .add-link:hover { background: #fff; border-color: #e3c7b1; color: var(--accent-deep); }
 .provider-shell .add-link svg { width: 13px; height: 13px; }
 .provider-shell .empty-providers { padding: 36px 0 12px; color: var(--dim); font-size: 13.5px; }
 
@@ -111,7 +112,7 @@ body.provider-shell.window-dragging, body.provider-shell.window-dragging * { cur
 .provider-shell .btn.sm { height: 32px; padding: 0 12px; font-size: 12.5px; }
 .provider-shell .btn.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-deep); }
 .provider-shell .btn.danger { color: var(--error); border-color: #ecc9c4; background: var(--surface); }
-.provider-shell .btn.danger:hover { background: #fbefee; border-color: #e3b8b2; }
+.provider-shell .btn.danger:hover { background: #fff; border-color: #e3b8b2; }
 .provider-shell .btn.danger-solid { background: var(--error); border-color: var(--error); color: #fff; }
 .provider-shell .btn.danger-solid:hover { background: #9f4438; border-color: #9f4438; filter: none; }
 .provider-shell .btn:disabled { opacity: 0.5; cursor: default; }
@@ -119,12 +120,12 @@ body.provider-shell.window-dragging, body.provider-shell.window-dragging * { cur
 .provider-shell .link-btn:hover { background: var(--accent-soft); color: var(--accent-deep); }
 .provider-shell .tag { display: inline-flex; align-items: center; height: 19px; padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-hover); color: var(--dim); font-size: 11px; font-weight: 500; white-space: nowrap; }
 .provider-shell .tag.accent { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-deep); }
-.provider-shell .status-inline { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px; background: #f0f2f4; color: var(--dim); font-size: 11.5px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+.provider-shell .status-inline { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px; background: #fff; color: var(--dim); font-size: 11.5px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
 .provider-shell .status-inline .dot { width: 5px; height: 5px; }
-.provider-shell .status-inline.ok { background: #eef6f0; color: var(--done); }
-.provider-shell .status-inline.warn { background: #fbf4e7; color: var(--waiting); }
-.provider-shell .status-inline.err { background: #fbefee; color: var(--error); }
-.provider-shell .status-inline.muted { background: #f0f2f4; color: #7b8494; }
+.provider-shell .status-inline.ok { background: #fff; color: var(--done); }
+.provider-shell .status-inline.warn { background: #fff; color: var(--waiting); }
+.provider-shell .status-inline.err { background: #fff; color: var(--error); }
+.provider-shell .status-inline.muted { background: #fff; color: #7b8494; }
 .provider-shell .switch { position: relative; width: 34px; height: 20px; border-radius: 999px; background: #d5dbe3; flex-shrink: 0; transition: background 150ms ease; }
 .provider-shell .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22); transition: transform 150ms ease; }
 .provider-shell .switch[aria-checked="true"] { background: var(--accent); }
