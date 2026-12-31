@@ -1,0 +1,282 @@
+'use strict';
+
+// Shared Goal Board renderer for the main workspace panel and the detached
+// Goal Board window. Requirements (active and completed together) render as
+// compact two-line rows, collapsed by default, newest first. Merge requests
+// from the Main Chain queue get their own section.
+(function () {
+  const YAH = (window.YAH = window.YAH || {});
+  const { esc } = YAH.dom;
+
+  function pad2(value) { return String(value).padStart(2, '0'); }
+  function fmtShortTime(ts) {
+    const n = Number(ts) || 0;
+    if (!n) return '';
+    const d = new Date(n);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+  function goalStatusLabel(status) {
+    return ({ open: 'Open', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' })[status] || status || 'Open';
+  }
+  function reqStatusLabel(status) {
+    return ({ open: 'Open', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' })[status] || status || 'Open';
+  }
+  function convTitle(board, conversationId) {
+    return board?.conversations?.[conversationId]?.title || '';
+  }
+  function claimedWorkspace(board, goal) {
+    const id = String(goal.claimedByConversationId || '').trim();
+    return id ? (convTitle(board, id) || id) : '';
+  }
+  function testBundleMeta(board, goal) {
+    const bundle = String(goal.testBundle || '').trim();
+    if (!bundle) return '';
+    const locked = String(goal.testBundleWorkspaceId || '').trim();
+    return locked ? `Test bundle ${bundle} · ${convTitle(board, locked) || locked}` : `Test bundle ${bundle}`;
+  }
+  function withTestBundle(board, goal, meta) {
+    const bundle = testBundleMeta(board, goal);
+    return bundle ? `${meta} · ${bundle}` : meta;
+  }
+  function reqDisplayStatus(raw, linkedGoals) {
+    if (raw.status === 'done') return 'done';
+    if (raw.status === 'cancelled') return 'cancelled';
+    if (linkedGoals.some(goal => goal.status === 'doing')) return 'doing';
+    if (linkedGoals.length && linkedGoals.every(goal => goal.status === 'open')) return 'open';
+    if (linkedGoals.some(goal => goal.status === 'done') || raw.status === 'doing' || raw.status === 'planned') return 'doing';
+    return 'open';
+  }
+  function goalMarkHtml(status) {
+    const s = ['open', 'doing', 'done', 'blocked', 'cancelled'].includes(status) ? status : 'open';
+    if (s === 'done') return '<span class="st done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2"/></svg></span>';
+    if (s === 'doing') return '<span class="st doing"><i></i></span>';
+    return `<span class="st ${s}"></span>`;
+  }
+  function reqStateHtml(status) {
+    if (status === 'done') return '<span class="state done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2"/></svg>Done</span>';
+    if (status === 'doing') return '<span class="state doing"><i class="st doing"><i></i></i>In progress</span>';
+    return `<span class="state ${esc(status)}">${esc(reqStatusLabel(status))}</span>`;
+  }
+  function goalNestedMeta(board, goal) {
+    const ws = claimedWorkspace(board, goal);
+    let meta = '';
+    if (goal.status === 'done') meta = ws ? `Done · ${ws}` : 'Done';
+    else if (goal.status === 'doing') meta = ws ? `In progress · claimed by ${ws}` : 'In progress';
+    else if (goal.status === 'open') meta = 'Open';
+    else meta = goalStatusLabel(goal.status);
+    return withTestBundle(board, goal, meta);
+  }
+  function goalFlatMeta(board, goal) {
+    const ws = claimedWorkspace(board, goal);
+    const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
+    const taskPart = tasks.length ? ` · ${tasks.length} tasks` : '';
+    let meta = '';
+    if (goal.status === 'done') meta = `${ws ? `Done in ${ws}` : 'Done'}${taskPart}`;
+    else if (goal.status === 'doing') meta = `${ws ? `Claimed by ${ws}` : 'In progress'}${taskPart}`;
+    else if (goal.status === 'open') meta = `Open${taskPart}`;
+    else meta = `${goalStatusLabel(goal.status)}${taskPart}`;
+    return withTestBundle(board, goal, meta);
+  }
+  function reportHtml(report) {
+    return `<details class="req-report">
+      <summary><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 1.8h4.2L9 3.6v6.6H3z"/><path d="M7 1.8v2h2"/></svg><span>Report · ${esc(report.title || 'Completion report')}</span><span class="req-report-time">${esc(fmtShortTime(report.createdAt))}</span></summary>
+      <div class="req-report-body">${YAH.dom.rich(report.content || '')}</div>
+    </details>`;
+  }
+  function goalGrowHtml(board, goal) {
+    const status = ['open', 'doing', 'done', 'blocked', 'cancelled'].includes(goal.status) ? goal.status : 'open';
+    const title = String(goal.description || goal.progressNote || goal.title || '');
+    return `<div class="grow ${esc(status)}" data-goal-id="${esc(goal.id || '')}" title="${esc(title)}">
+      ${goalMarkHtml(status)}
+      <span class="gname">${esc(goal.title || '')}</span>
+      <span class="gmeta">${esc(goalNestedMeta(board, goal))}</span>
+    </div>`;
+  }
+  function goalRowHtml(board, goal, options = {}) {
+    const status = ['open', 'doing', 'done', 'blocked', 'cancelled'].includes(goal.status) ? goal.status : 'open';
+    const value = Math.max(0, Math.min(100, Number(goal.progress) || (status === 'done' ? 100 : 0)));
+    const reqNo = options.reqNo || '';
+    const reqTitle = String(options.reqTitle || '').slice(0, 34);
+    const rel = reqNo
+      ? `For <b>${esc(reqNo)}${reqTitle ? ` · ${esc(reqTitle)}` : ''}</b> · ${esc(goalFlatMeta(board, goal))}`
+      : `Standalone goal · ${esc(goalFlatMeta(board, goal))}`;
+    const title = String(goal.description || goal.progressNote || goal.title || '');
+    return `<div class="goal-row ${esc(status)}" data-goal-id="${esc(goal.id || '')}" title="${esc(title)}">
+      ${goalMarkHtml(status)}
+      <div class="goal-txt">
+        <div class="goal-name">${esc(goal.title || '')}</div>
+        <div class="goal-rel">${rel}</div>
+      </div>
+      <div class="goal-right">
+        <span class="goal-state ${esc(status)}">${esc(goalStatusLabel(status))}</span>
+        <span class="mini-bar"><i style="width:${value}%"></i></span>
+        <span class="goal-pct">${value}%</span>
+      </div>
+    </div>`;
+  }
+
+  function requirementCardHtml(board, item, expandedReqs) {
+    const id = String(item?.id || '');
+    const linkedGoals = Array.isArray(item?.linkedGoals)
+      ? item.linkedGoals
+      : (Array.isArray(item?.goals) ? item.goals : []);
+    const reports = Array.isArray(item?.reports) ? item.reports : [];
+    const doneCount = linkedGoals.filter(goal => goal.status === 'done').length;
+    const displayStatus = reqDisplayStatus(item, linkedGoals);
+    const completed = item.status === 'done' || item.status === 'cancelled';
+    const progress = item.status === 'done'
+      ? 100
+      : item.status === 'cancelled'
+        ? 0
+        : Math.max(0, Math.min(100, Number(item.progress) || 0));
+    const origin = convTitle(board, item.conversationId);
+    const expanded = expandedReqs instanceof Set ? expandedReqs.has(id) : false;
+    const collapsed = !expanded;
+    const text = String(item.input || '').replace(/\s+/g, ' ').trim();
+    const goalRows = linkedGoals.length
+      ? linkedGoals.map(goal => goalGrowHtml(board, goal)).join('')
+      : '<div class="empty">No goals</div>';
+    const detailParts = [
+      `<div class="req-goals">${goalRows}</div>`,
+      item.completionNote ? `<div class="req-note">${esc(item.completionNote)}</div>` : '',
+      reports.length ? reports.map(reportHtml).join('') : '',
+    ].filter(Boolean).join('');
+    return `<article class="req ${esc(displayStatus)}${completed ? ' completed' : ''}${collapsed ? ' collapsed' : ''}" data-req-id="${esc(id)}">
+      <button class="req-summary" type="button" data-req-fold="${esc(id)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(text)}">
+        <span class="req-line req-line-main">
+          <span class="req-chev" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></span>
+          <span class="req-text">${esc(text)}</span>
+          <span class="req-pct">${progress}%</span>
+        </span>
+        <span class="req-line req-line-sub">
+          ${reqStateHtml(displayStatus)}
+          <span class="req-count">Goals ${doneCount}/${linkedGoals.length}</span>
+          ${origin ? `<span class="req-origin">From ${esc(origin)}</span>` : ''}
+          ${YAH.dom.requirementTimeHtml(item)}
+        </span>
+      </button>
+      <div class="req-detail">${detailParts}</div>
+    </article>`;
+  }
+
+  function mergeStatusLabel(status) {
+    return ({
+      pending: 'Queued',
+      dispatched: 'Merging',
+      done: 'Merged',
+      skipped: 'No changes',
+      error: 'Failed',
+      cancelled: 'Cancelled',
+    })[status] || status || 'Queued';
+  }
+
+  function mergeRequestHtml(board, request) {
+    const status = String(request?.status || 'pending');
+    const completed = ['done', 'skipped', 'cancelled'].includes(status);
+    const ws = String(request.workspaceTitle || convTitle(board, request.workspaceId) || request.workspaceId || 'Workspace');
+    const title = String(request.title || (request.requestType === 'workspace_publish' ? 'Publish workspace' : 'Merge chain'));
+    const route = [request.sourceBranch, request.targetBranch].filter(Boolean).join(' → ');
+    const when = fmtShortTime(request.updatedAt || request.endedAt || request.createdAt);
+    const rawDetail = status === 'error'
+      ? (request.error || '')
+      : (status === 'skipped' ? (request.result || '') : '');
+    const detail = String(rawDetail).replace(/\s+/g, ' ').trim().slice(0, 180);
+    return `<div class="merge-row ${esc(status)}${completed ? ' completed' : ''}" title="${esc(detail || title)}">
+      <span class="merge-dot" aria-hidden="true"></span>
+      <div class="merge-main">
+        <div class="merge-line">
+          <span class="merge-ws">${esc(ws)}</span>
+          <span class="merge-title">${esc(title)}</span>
+          <span class="merge-status ${esc(status)}">${esc(mergeStatusLabel(status))}</span>
+        </div>
+        <div class="merge-sub">
+          ${route ? `<span class="merge-route">${esc(route)}</span>` : ''}
+          ${when ? `<span class="merge-time">${esc(when)}</span>` : ''}
+          ${detail ? `<span class="merge-detail">${esc(detail)}</span>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderHtml(board, state = {}) {
+    const folded = state.folded && typeof state.folded === 'object' ? state.folded : {};
+    const expandedReqs = state.expandedReqs instanceof Set ? state.expandedReqs : new Set();
+    const requirements = Array.isArray(board?.requirements) ? board.requirements : [];
+    const unfinishedGoals = (Array.isArray(board?.goals) ? board.goals : []).slice().sort((a, b) => (
+      (Number(a?.createdAt) || 0) - (Number(b?.createdAt) || 0)
+    ));
+    const reports = Array.isArray(board?.reports) ? board.reports : [];
+    const mergeRequests = Array.isArray(board?.mergeRequests) ? board.mergeRequests : [];
+    const totalReqs = Math.max(Number(board?.requirementsTotal) || 0, requirements.length);
+
+    const refs = Array.isArray(board?.requirementRefs) && board.requirementRefs.length
+      ? board.requirementRefs
+      : requirements.map((raw, index) => ({
+        id: raw.id,
+        index: index + 1,
+        title: String(raw.input || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+      }));
+    const reqNoById = new Map();
+    const reqTitleById = new Map();
+    refs.forEach((ref, index) => {
+      const id = String(ref.id || '');
+      if (!id) return;
+      reqNoById.set(id, pad2(Number(ref.index) || index + 1));
+      reqTitleById.set(id, String(ref.title || '').slice(0, 34));
+    });
+
+    const cardsHtml = requirements.length
+      ? requirements.map(item => requirementCardHtml(board, item, expandedReqs)).join('')
+      : (state.loading ? '' : '<div class="empty">No requirements</div>');
+
+    const looseReports = reports.filter(report => !report.requirementId);
+    const looseReportsHtml = looseReports.length
+      ? `<div class="goal-loose-reports">${looseReports.map(reportHtml).join('')}</div>`
+      : ''; 
+
+    const moreFootHtml = board?.requirementsHasMore
+      ? `<div class="req-foot"><button class="load-more" type="button" data-gv-load-more${state.loadingMore ? ' disabled' : ''}>${state.loadingMore ? 'Loading…' : 'Load more'}</button></div>`
+      : (totalReqs > 0 ? `<div class="archived-end">All ${totalReqs} loaded</div>` : '');
+
+    const mergeActiveCount = mergeRequests.filter(request => ['pending', 'dispatched'].includes(String(request?.status || ''))).length;
+    const mergeHint = mergeActiveCount ? `${mergeActiveCount} active` : 'Main Chain queue';
+    const mergeBody = mergeRequests.length
+      ? `<div class="merge-list">${mergeRequests.map(request => mergeRequestHtml(board, request)).join('')}</div>`
+      : '<div class="empty">No merge targets</div>';
+
+    const goalsHtml = unfinishedGoals.length
+      ? unfinishedGoals.map(goal => goalRowHtml(board, goal, {
+        reqNo: reqNoById.get(goal.rawRequirementId) || '',
+        reqTitle: reqTitleById.get(goal.rawRequirementId) || '',
+      })).join('')
+      : '<div class="empty">No unfinished goals</div>';
+
+    const foldHtml = (key, title, count, hint, bodyHtml) => {
+      const isFolded = !!folded[key];
+      return `<section class="fold${isFolded ? ' collapsed' : ''}" data-gv-section="${key}">
+        <button class="fold-head" type="button" data-gv-fold="${key}" aria-expanded="${isFolded ? 'false' : 'true'}">
+          <span class="fold-name">
+            <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+            ${title} <em>${count}</em>
+          </span>
+          <span class="fold-hint">${hint}</span>
+        </button>
+        <div class="fold-body">${bodyHtml}</div>
+      </section>`;
+    };
+
+    const heartbeatHtml = YAH.dom.goalActivityHtml(board);
+    return `${heartbeatHtml}
+      ${foldHtml('merges', 'Merge Targets', mergeRequests.length, mergeHint, mergeBody)}
+      ${foldHtml('requirements', 'Requirements', totalReqs, 'Newest first', `${cardsHtml}${looseReportsHtml}${moreFootHtml}`)}
+      ${foldHtml('goals', 'Goals', unfinishedGoals.length, 'Shared across all chains · claim your own', `<div class="goals-list">${goalsHtml}</div>`)}`;
+  }
+
+  YAH.goalBoardRender = {
+    renderHtml,
+    requirementCardHtml,
+    mergeRequestHtml,
+    mergeStatusLabel,
+  };
+})();

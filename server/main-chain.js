@@ -144,6 +144,15 @@ function allNormalWorkspaces() {
   return out;
 }
 
+function publishGoalsForWorkspace(conversationId) {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return;
+  try {
+    const row = store.getConversationRow(cid);
+    if (row?.project_id) events.publish({ type: 'goals', projectId: row.project_id, conversationId: cid });
+  } catch (_) {}
+}
+
 function workspaceChainBlocks(conversationId) {
   const rows = store.listBlocks(conversationId, { includeCompacted: true, compact: true });
   return rows.filter(block => block && block.kind === 'agent' && !block.parentBlockId && !isMainChainBlock(block));
@@ -216,6 +225,7 @@ function createChainMergeRequest(conversationId, chain, options = {}) {
       workspaceHead,
     },
   });
+  if (request) publishGoalsForWorkspace(cid);
   return request;
 }
 
@@ -360,6 +370,7 @@ function triggerWorkspacePublish(conversationId, targetBranch) {
     title: `Publish workspace to ${target}`,
     payload: { targetBranch: target },
   });
+  if (request) publishGoalsForWorkspace(conversationId);
   scheduleHeartbeat(20);
   return request;
 }
@@ -421,6 +432,7 @@ function dispatchRequest(request) {
     startedAt: Date.now(),
     error: '',
   });
+  publishGoalsForWorkspace(cid);
   try { events.scheduleProjects(); } catch (_) {}
   const nextRoot = store.getBlock(root.id);
   if (nextRoot) {
@@ -497,6 +509,7 @@ function finalizeMainChainTask(block) {
       error: requestStatus === 'done' ? '' : String(result.error || block.error || ''),
       endedAt: Date.now(),
     });
+    publishGoalsForWorkspace(cid);
   }
   return result;
 }
@@ -531,6 +544,7 @@ function pump(conversationId) {
             error: '',
             endedAt: Date.now(),
           });
+          publishGoalsForWorkspace(cid);
           continue;
         }
         const payload = { ...(request.payload || {}), chainHead: state.chainHead, workspaceHead: state.workspaceHead };

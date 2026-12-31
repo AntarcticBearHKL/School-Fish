@@ -12,6 +12,7 @@ function requestFromRow(row) {
     id: row.id,
     projectId: row.project_id || '',
     workspaceId: row.workspace_id || '',
+    workspaceTitle: row.workspace_title || '',
     requestType: row.request_type || '',
     status: row.status || 'pending',
     sourceId: row.source_id || '',
@@ -109,6 +110,24 @@ function hasOpenRequest(workspaceId, requestType, sourceId = '') {
   return !!getDb().prepare(sql).get(...params);
 }
 
+function listProjectRequests(projectId, options = {}) {
+  const pid = String(projectId || '').trim();
+  if (!pid) return [];
+  const limit = Math.max(1, Math.min(100, Number(options.limit) || 30));
+  const rows = getDb().prepare(`
+    SELECT r.*, c.title AS workspace_title
+    FROM main_chain_requests r
+    LEFT JOIN conversations c ON c.id = r.workspace_id
+    WHERE r.project_id = ? AND r.request_type IN ('merge_chain', 'workspace_publish')
+    ORDER BY
+      CASE WHEN r.status IN ('pending', 'dispatched') THEN 0 ELSE 1 END,
+      CASE WHEN r.status IN ('pending', 'dispatched') THEN r.created_at ELSE r.updated_at END DESC,
+      r.rowid DESC
+    LIMIT ?
+  `).all(pid, limit);
+  return rows.map(requestFromRow);
+}
+
 function updateRequest(id, patch = {}) {
   const key = String(id || '').trim();
   if (!key) return null;
@@ -132,6 +151,7 @@ module.exports = {
   createRequest,
   getRequest,
   listRequests,
+  listProjectRequests,
   latestRequestForSource,
   listOpenRequests,
   hasOpenRequest,

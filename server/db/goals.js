@@ -4,6 +4,7 @@
 // board -> parallel tasks linked to goals. The goal loop keeps running while
 // pending raw requirements or unfinished goals exist.
 const { getDb, now, newId, parseArray, clip } = require('./connection');
+const mainChainRequests = require('./main-chain-requests');
 
 const RAW_STATUSES = ['pending', 'planned', 'doing', 'done', 'cancelled'];
 const GOAL_STATUSES = ['open', 'doing', 'done', 'blocked', 'cancelled'];
@@ -628,6 +629,7 @@ function conversationsForBoard(items, rawList = [], goalList = [], reportList = 
     if (!item) continue;
     if (item.conversationId) convIds.add(item.conversationId);
     if (item.claimedByConversationId) convIds.add(item.claimedByConversationId);
+    if (item.workspaceId) convIds.add(item.workspaceId);
   }
   const conversations = {};
   const db = getDb();
@@ -678,6 +680,95 @@ function boardForProject(projectId, options = {}) {
     archivedLimit,
     archivedHasMore: archivedOffset + archivedSlice.length < archivedTotal,
     reports,
+    conversations,
+  };
+}
+
+function sortRequirementsNewestFirst(rawList) {
+  return (Array.isArray(rawList) ? rawList : []).slice().sort((a, b) => (
+    (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)
+    || String(b.id || '').localeCompare(String(a.id || ''))
+  ));
+}
+
+function requirementTitleOf(raw) {
+  return String(raw?.input || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
+function attachLinkedGoals(raw, allGoals, reports) {
+  return {
+    ...decorateRawRequirement(raw, allGoals, reports),
+    linkedGoals: allGoals.filter(goal => goal.rawRequirementId === raw.id),
+  };
+}
+
+// Unified Goal Board payload used by the UI: requirements (active and completed
+// together) are sorted newest first and paged; merge requests are exposed in
+// their own section. The LLM-facing boardForProject keeps its full active list.
+function goalViewBoardForProject(projectId, options = {}) {
+  const pid = String(projectId || '').trim();
+  const limit = Math.max(1, Math.min(100, Number(options.requirementsLimit ?? options.limit) || 12));
+  const offset = Math.max(0, Number(options.requirementsOffset ?? options.offset) || 0);
+  const allRaws = sortRequirementsNewestFirst(listRawRequirements({ projectId: pid, limit: 5000 }));
+  const total = allRaws.length;
+  const slice = allRaws.slice(offset, offset + limit);
+  const allGoals = listGoals({ projectId: pid, limit: 2000 }).map(goal => decorateGoal(goal));
+  const reports = listRequirementReports({ projectId: pid, limit: 1000 });
+  const requirements = slice.map(raw => attachLinkedGoals(raw, allGoals, reports));
+  const loadedIds = new Set(requirements.map(raw => raw.id));
+  const activeIds = new Set(requirements.filter(raw => !isArchivedRaw(raw)).map(raw => raw.id));
+  const activeGoals = allGoals.filter(goal => (
+    activeIds.has(goal.rawRequirementId)
+    || (!goal.rawRequirementId && goal.status !== 'done' && goal.status !== 'cancelled')
+  ));
+  const unfinishedGoals = allGoals.filter(goal => goal.status !== 'done' && goal.status !== 'cancelled');
+  const mergeRequests = mainChainRequests.listProjectRequests(pid, { limit: 30 });
+  const visibleReports = reports.filter(report => !report.requirementId || loadedIds.has(report.requirementId));
+  const conversations = conversationsForBoard(requirements, [], allGoals, visibleReports);
+  const requirementRefs = allRaws.map((raw, index) => ({
+    id: raw.id,
+    index: index + 1,
+    title: requirementTitleOf(raw),
+    createdAt: raw.createdAt,
+  }));
+  return {
+    projectId: pid,
+    requirements,
+    requirementsTotal: total,
+    requirementsOffset: offset,
+    requirementsLimit: limit,
+    requirementsHasMore: offset + slice.length < total,
+    requirementRefs,
+    activeGoals,
+    goals: unfinishedGoals,
+    reports: visibleReports,
+    conversations,
+    mergeRequests,
+  };
+}
+
+function goalRequirementsForProject(projectId, options = {}) {
+  const pid = String(projectId || '').trim();
+  const limit = Math.max(1, Math.min(100, Number(options.limit) || 12));
+  const offset = Math.max(0, Number(options.offset) || 0);
+  const allRaws = sortRequirementsNewestFirst(listRawRequirements({ projectId: pid, limit: 5000 }));
+  const total = allRaws.length;
+  const slice = allRaws.slice(offset, offset + limit);
+  const sliceIds = new Set(slice.map(raw => raw.id));
+  const pageGoals = listGoals({ projectId: pid, limit: 2000 })
+    .filter(goal => sliceIds.has(goal.rawRequirementId))
+    .map(goal => decorateGoal(goal));
+  const reports = listRequirementReports({ projectId: pid, limit: 1000 })
+    .filter(report => sliceIds.has(report.requirementId));
+  const requirements = slice.map(raw => attachLinkedGoals(raw, pageGoals, reports));
+  const conversations = conversationsForBoard(requirements, [], pageGoals, reports);
+  return {
+    projectId: pid,
+    requirements,
+    requirementsTotal: total,
+    requirementsOffset: offset,
+    requirementsLimit: limit,
+    requirementsHasMore: offset + slice.length < total,
     conversations,
   };
 }
@@ -757,6 +848,8 @@ module.exports = {
   listRequirementReports,
   boardForConversation,
   boardForProject,
+  goalViewBoardForProject,
+  goalRequirementsForProject,
   archivedRequirementsForProject,
   conversationOpenWork,
   listConversationsWithOpenWork,

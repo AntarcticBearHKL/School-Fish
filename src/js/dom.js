@@ -386,11 +386,19 @@
       ? (Number(raw?.completedAt) || Number(raw?.updatedAt) || created)
       : 0;
     const elapsed = formatElapsed(finished ? completed - created : Date.now() - created);
-    return `<div class="req-times">
-      <span class="req-time"><span class="req-time-label">Issued</span><span class="req-time-value">${esc(formatDateTime(created))}</span></span>
-      ${finished ? `<span class="req-time"><span class="req-time-label">Ended</span><span class="req-time-value">${esc(formatDateTime(completed))}</span></span>` : ''}
+    const shortTime = ts => {
+      const n = Number(ts) || 0;
+      if (!n) return '—';
+      const d = new Date(n);
+      if (Number.isNaN(d.getTime())) return '—';
+      const p = value => String(value).padStart(2, '0');
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    };
+    return `<span class="req-times">
+      <span class="req-time"><span class="req-time-label">Issued</span><span class="req-time-value">${esc(shortTime(created))}</span></span>
+      ${finished ? `<span class="req-time"><span class="req-time-label">Ended</span><span class="req-time-value">${esc(shortTime(completed))}</span></span>` : ''}
       <span class="req-time req-duration" data-req-duration data-created="${esc(created)}" data-completed="${esc(completed)}" data-finished="${finished ? '1' : '0'}"><span class="req-time-label">${finished ? 'Took' : 'Elapsed'}</span><span class="req-time-value req-duration-value">${esc(elapsed)}</span></span>
-    </div>`;
+    </span>`;
   }
 
   function refreshElapsedTimes(root = document) {

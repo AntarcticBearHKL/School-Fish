@@ -60,7 +60,19 @@
     getAgentMemory: (agentId) => request('GET', `/api/agents/${encodeURIComponent(agentId)}/memory`),
     getAgentMemoryFile: (agentId, filePath) => request('GET', `/api/agents/${encodeURIComponent(agentId)}/memory/file?path=${encodeURIComponent(filePath)}`),
     getWorkIndex: (projectId, includeArchived = true) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/work-index${includeArchived ? '' : '?includeArchived=false'}`),
-    getGoals: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/goals`),
+    getGoals: (projectId, options = {}) => {
+      const params = new URLSearchParams();
+      if (options.limit != null) params.set('limit', String(Math.max(1, Number(options.limit) || 12)));
+      if (options.offset != null) params.set('offset', String(Math.max(0, Number(options.offset) || 0)));
+      const qs = params.toString();
+      return request('GET', `/api/projects/${encodeURIComponent(projectId)}/goals${qs ? `?${qs}` : ''}`);
+    },
+    getGoalRequirements: (projectId, options = {}) => {
+      const params = new URLSearchParams();
+      params.set('limit', String(Math.max(1, Number(options.limit) || 12)));
+      params.set('offset', String(Math.max(0, Number(options.offset) || 0)));
+      return request('GET', `/api/projects/${encodeURIComponent(projectId)}/goals/requirements?${params.toString()}`);
+    },
     getArchivedGoals: (projectId, options = {}) => {
       const params = new URLSearchParams();
       params.set('limit', String(Number(options.limit) || 10));
