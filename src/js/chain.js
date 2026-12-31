@@ -180,7 +180,7 @@
     const seen = new Set();
     const isMainRoot = block => block?.inputMeta?.mainChain === true || block?.inputMeta?.workspaceMain === true;
     const roots = list
-      .filter(block => block.kind === 'agent' && !block.parentBlockId)
+      .filter(block => block.kind === 'agent' && (isMainRoot(block) || !block.parentBlockId))
       .sort((a, b) => {
         const am = isMainRoot(a) ? 0 : 1;
         const bm = isMainRoot(b) ? 0 : 1;

@@ -34,17 +34,35 @@ function ensureMainChain(project, conversation, workspaceInfo = null) {
   const existing = mainChainBlock(conversation.id);
   if (existing) {
     const meta = existing.inputMeta || {};
+    let nextMeta = meta;
+    let metaChanged = false;
     if (meta.worktreeId) {
       const wid = String(meta.worktreeId || '');
       try { worktrees.removeWorktreeById(project, store.listProjects(), wid, meta.worktreeBranch || '', conversation.id); } catch (_) {}
-      const nextMeta = { ...meta };
+      nextMeta = { ...meta };
       delete nextMeta.worktreeId;
       delete nextMeta.worktreeBranch;
       nextMeta.worktreeBranch = projectLayout.conversationWorkspaceBranch(conversation);
       nextMeta.workspaceMain = true;
       nextMeta.mainChain = true;
       nextMeta.workspaceId = conversation.id;
-      try { store.updateBlock(existing.id, { inputMeta: nextMeta }); } catch (_) {}
+      metaChanged = true;
+    }
+    if (nextMeta.mainChain !== true || nextMeta.workspaceMain !== true || nextMeta.workspaceId !== conversation.id) {
+      nextMeta = {
+        ...nextMeta,
+        mainChain: true,
+        workspaceMain: true,
+        workspaceId: conversation.id,
+        worktreeBranch: nextMeta.worktreeBranch || projectLayout.conversationWorkspaceBranch(conversation),
+      };
+      metaChanged = true;
+    }
+    const patch = {};
+    if (existing.parentBlockId) patch.parentBlockId = null;
+    if (metaChanged) patch.inputMeta = nextMeta;
+    if (Object.keys(patch).length) {
+      try { return store.updateBlock(existing.id, patch) || existing; } catch (_) { return existing; }
     }
     return existing;
   }

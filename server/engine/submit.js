@@ -61,7 +61,10 @@ function ensureAgentBlock(conversationId, agentId) {
   if (existing) return existing;
   const created = createAgentBlock(conversationId, agentId || 'worker');
   for (const block of store.listBlocks(conversationId, { compact: true })) {
-    if (block.id === created.id || block.parentBlockId) continue;
+    // Never reparent other Agent roots (especially the workspace Main Chain)
+    // under a newly created work-chain Agent. Only legacy top-level work
+    // blocks belong under the Agent root.
+    if (block.id === created.id || block.parentBlockId || block.kind === 'agent') continue;
     store.updateBlock(block.id, { parentBlockId: created.id });
   }
   return store.getBlock(created.id);
