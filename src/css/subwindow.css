@@ -226,7 +226,7 @@ body { color: var(--text-soft); }
 .cat-item::before { content: ""; position: absolute; left: 2px; top: 10px; bottom: 10px; width: 2px; border-radius: 1px; background: transparent; transition: background 110ms ease; }
 .cat-item:hover { background: #fff; color: var(--text-soft); }
 .cat-item.active { color: var(--text); font-weight: 600; }
-.cat-item.active::before { background: var(--accent); }
+.cat-item.active::before { background: transparent; }
 .cat-item.deprecated .cat-name { color: var(--faint); font-weight: 400; }
 .cat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cat-req { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--accent-wash); color: var(--accent-deep); font-size: .68em; font-weight: 500; line-height: 1.5; white-space: nowrap; }
@@ -382,7 +382,7 @@ body.electron.window-maximized #app.subwin {
 .lm-rlist { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .lm-rrow { width: 100%; display: block; text-align: left; padding: 11px 14px 11px 13px; border: 0; border-left: 2px solid transparent; border-bottom: 1px solid #efede9; background: transparent; }
 .lm-rrow:hover { background: #fff; }
-.lm-rrow.on { background: #fff; border-left-color: var(--accent); }
+.lm-rrow.on { background: #fff; }
 .lm-rrow-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .lm-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #3f7a52; }
 .lm-dot.arch { background: transparent; border: 1.5px solid #b9b3aa; }
