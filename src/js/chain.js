@@ -38,7 +38,7 @@
   const floatingToolbarEl = document.createElement('div');
   floatingToolbarEl.className = 'floating-toolbar';
   floatingToolbarEl.setAttribute('role', 'toolbar');
-  floatingToolbarEl.setAttribute('aria-label', '节点工具条');
+  floatingToolbarEl.setAttribute('aria-label', 'Node toolbar');
   if (chainPanel) chainPanel.appendChild(floatingToolbarEl);
 
   let callbacks = {
@@ -80,7 +80,7 @@
   let lastListScope = '';
   let chainEntryEls = new Map();
   let chainEntrySigs = new Map();
-  let currentTaskTitle = '未命名工作区';
+  let currentTaskTitle = 'Untitled Workspace';
   let popoverSandboxCache = new Map();
   let popoverSandboxSeq = 0;
   let auxSelectedId = '';
@@ -226,7 +226,7 @@
       const first = blocks[0];
       reqs.push({
         id: first.id,
-        title: first.inputMeta?.title || YAH.nodeCard.cleanInline(first.input || '') || '当前需求',
+        title: first.inputMeta?.title || YAH.nodeCard.cleanInline(first.input || '') || 'Current requirement',
         status: chainStatusOf(blocks),
         blocks: blocks.slice(),
       });
@@ -279,7 +279,7 @@
     const tokens = total >= 1000000 ? `${(total / 1000000).toFixed(total >= 10000000 ? 0 : 1)}M`
       : total >= 1000 ? `${(total / 1000).toFixed(total >= 100000 ? 0 : 1)}k`
         : String(Math.round(total));
-    return { label, pct, title: `上下文 ${tokens} / 1M（${pct.toFixed(1)}%）` };
+    return { label, pct, title: `Context ${tokens} / 1M (${pct.toFixed(1)}%)` };
   }
 
   function chainContextInfo(chain, allBlocks) {
@@ -320,7 +320,7 @@
   }
 
   function setHeader(conv, allBlocks, currentChain) {
-    if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || '未命名工作区') : '未选择工作区';
+    if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || 'Untitled Workspace') : 'No workspace selected';
     if (chainBranchEl) {
       chainBranchEl.textContent = currentChain ? (currentChain.branch || '—') : '—';
       chainBranchEl.style.color = currentChain?.branchColor || '';
@@ -337,8 +337,8 @@
       const ff = forked.inputMeta.forkedFrom;
       forkOrigin = ff;
       forkOriginBtn.hidden = false;
-      forkOriginBtn.innerHTML = `<span class="fork-origin-text">↳ 分叉自 <b>${YAH.dom.esc(ff.taskTitle || '工作区')}</b><span class="fork-origin-block"> · ${YAH.dom.esc(ff.blockTitle || ff.blockId || 'Block')}</span></span>`;
-      forkOriginBtn.title = '回到来源工作区并定位来源 Block';
+      forkOriginBtn.innerHTML = `<span class="fork-origin-text">↳ Forked from <b>${YAH.dom.esc(ff.taskTitle || 'Workspace')}</b><span class="fork-origin-block"> · ${YAH.dom.esc(ff.blockTitle || ff.blockId || 'Block')}</span></span>`;
+      forkOriginBtn.title = 'Go back to the source workspace and locate the source Block';
     } else if (forkOriginBtn) {
       forkOrigin = null;
       forkOriginBtn.hidden = true;
@@ -405,7 +405,7 @@
       const current = YAH.sandbox?.getStatus?.();
       if (ctx?.chainId === chain.id && current) {
         const unavailable = current.available === false || !!current.error;
-        const state = { unavailable, error: unavailable ? `沙箱不可用：${current.error || 'helper 不可用'}` : '' };
+        const state = { unavailable, error: unavailable ? `Sandbox unavailable: ${current.error || 'helper unavailable'}` : '' };
         popoverSandboxCache.set(chain.id, state);
         return state;
       }
@@ -423,12 +423,12 @@
         const unavailable = status?.available === false || !!status?.error;
         popoverSandboxCache.set(chain.id, {
           unavailable,
-          error: unavailable ? `沙箱不可用：${status?.error || 'helper 不可用'}` : '',
+          error: unavailable ? `Sandbox unavailable: ${status?.error || 'helper unavailable'}` : '',
         });
       } catch (error) {
         popoverSandboxCache.set(chain.id, {
           unavailable: true,
-          error: `沙箱不可用：${String(error?.message || error || '状态读取失败')}`,
+          error: `Sandbox unavailable: ${String(error?.message || error || 'Failed to read status')}`,
         });
       }
     }));
@@ -439,19 +439,19 @@
   function renderChainPopover(chains, allBlocks, chainId, taskTitle) {
     if (!chainPopoverListEl) return;
     if (!chains.length) {
-      chainPopoverListEl.innerHTML = '<div class="chain-popover-empty">暂无链</div>';
+      chainPopoverListEl.innerHTML = '<div class="chain-popover-empty">No chains yet</div>';
       return;
     }
     const { esc } = YAH.dom;
-    const title = taskTitle || '未命名工作区';
+    const title = taskTitle || 'Untitled Workspace';
     const ringSize = 2 * Math.PI * 6.5;
     chainPopoverListEl.innerHTML = chains.map(chain => {
       const active = chain.id === chainId;
       const running = chain.status === 'running';
-      const branch = chain.branch || '未命名分支';
+      const branch = chain.branch || 'Unnamed branch';
       const colorStyle = chain.branchColor ? ` style="color:${esc(chain.branchColor)}"` : '';
       const sandbox = popoverSandboxOf(chain);
-      const sandboxLabel = '沙箱';
+      const sandboxLabel = 'Sandbox';
       const context = chainContextInfo(chain, allBlocks);
       const contextPct = Math.max(0, Math.min(100, Number(context.pct) || 0));
       const dashOffset = (ringSize * (1 - contextPct / 100)).toFixed(2);
@@ -499,8 +499,8 @@
     if (!req || !railPreviewEl || !reqTrackEl) return;
     const { esc } = YAH.dom;
     const running = req.status === 'running';
-    const label = running ? '运行中' : req.status === 'error' ? '失败' : '已完成';
-    railPreviewEl.innerHTML = `<small><i class="${running ? 'run' : ''}"></i>需求 ${index + 1} / ${currentReqs.length} · ${label}</small><b>${esc(req.title)}</b>`;
+    const label = running ? 'Running' : req.status === 'error' ? 'Failed' : 'Completed';
+    railPreviewEl.innerHTML = `<small><i class="${running ? 'run' : ''}"></i>Requirement ${index + 1} / ${currentReqs.length} · ${label}</small><b>${esc(req.title)}</b>`;
     railPreviewEl.hidden = false;
     for (const el of reqTrackEl.querySelectorAll('.rail-tick')) {
       el.classList.toggle('hover', Number(el.dataset.index) === index);
@@ -545,9 +545,9 @@
     if (!reqPopoverListEl) return;
     const q = String(query || '').trim().toLowerCase();
     const rows = reqs.map((req, index) => ({ req, index }))
-      .filter(({ req }) => !q || `${req.title} 需求 ${req.id}`.toLowerCase().includes(q));
+      .filter(({ req }) => !q || `${req.title} requirement ${req.id}`.toLowerCase().includes(q));
     if (!rows.length) {
-      reqPopoverListEl.innerHTML = '<div class="req-empty">没有匹配的需求</div>';
+      reqPopoverListEl.innerHTML = '<div class="req-empty">No matching requirements</div>';
       return;
     }
     const { esc } = YAH.dom;
@@ -597,7 +597,7 @@
     const open = expandedGroups.has(group.id);
     const inner = threads.length
       ? threads.map(thread => renderCard(thread, allBlocks, false)).join('')
-      : '<div class="chain-children-empty">暂无工作节点</div>';
+      : '<div class="chain-children-empty">No work nodes yet</div>';
     return `<div class="chain-children${open ? ' open' : ''}" data-group-children="${YAH.dom.esc(group.id)}"><div class="chain-children-inner"><div class="chain-children-list">${inner}</div></div></div>`;
   }
 
@@ -737,7 +737,7 @@
         detail: { chain: currentChain, conversation: conv },
       }));
     }
-    currentTaskTitle = conv ? (conv.title || conv.requirementInput || '未命名工作区') : '未命名工作区';
+    currentTaskTitle = conv ? (conv.title || conv.requirementInput || 'Untitled Workspace') : 'Untitled Workspace';
     if (chainPopoverOpen) renderChainPopover(chains, allBlocks, chainId, currentTaskTitle);
     renderReqRail(reqs, reqId);
     if (reqPopoverOpen) renderReqPopover(reqs, reqId, reqSearchInput?.value || '');
@@ -751,7 +751,7 @@
         if (block.kind === 'group') entries.push({ key: `children:${block.id}`, html: renderGroupChildren(block, allBlocks) });
       }
     } else {
-      entries.push({ key: 'empty', html: `<div class="chain-empty">${conv ? '这个工作区还没有 Block' : '从左栏选择一个工作区'}</div>` });
+      entries.push({ key: 'empty', html: `<div class="chain-empty">${conv ? 'This workspace has no Blocks yet' : 'Select a workspace from the left sidebar'}</div>` });
     }
 
     const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
@@ -901,12 +901,12 @@
     const sourceId = forkSourceId(blockId);
     const block = sourceId ? (allBlocksOfActive().find(item => item.id === sourceId) || YAH.state.blockById(sourceId)) : null;
     if (!block || block.kind === 'agent' || block.kind === 'background') {
-      callbacks.onToast?.('当前没有可用的分叉节点', 'error');
+      callbacks.onToast?.('No node available to fork', 'error');
       return;
     }
     forkBlockId = block.id;
     const branch = block.inputMeta?.worktreeBranch || '';
-    forkChipEl.textContent = `来源：${YAH.nodeCard.cleanInline(block.inputMeta?.question || block.inputMeta?.title || block.input || '') || block.id}${branch ? ` · ${branch}` : ''}`;
+    forkChipEl.textContent = `Source: ${YAH.nodeCard.cleanInline(block.inputMeta?.question || block.inputMeta?.title || block.input || '') || block.id}${branch ? ` · ${branch}` : ''}`;
     forkInputEl.value = '';
     forkBoxEl.hidden = false;
     setTimeout(() => forkInputEl.focus(), 20);
@@ -925,7 +925,7 @@
       closeFork();
       callbacks.onTaskForked?.(res);
     } catch (error) {
-      callbacks.onToast?.(error.message || '分叉工作区创建失败', 'error');
+      callbacks.onToast?.(error.message || 'Failed to create forked workspace', 'error');
     } finally {
       forkCreateBtn.disabled = false;
     }

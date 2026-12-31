@@ -661,9 +661,9 @@ function hasKey(cfg) {
 
 /** Validates endpoint settings without touching the network. */
 function validateConfig(cfg, requireKey) {
-  if (!cfg) return makeError('missing_base_url', 0, '缺少 Base URL', false);
+  if (!cfg) return makeError('missing_base_url', 0, 'Missing Base URL', false);
   if (!supportedProtocol(cfg.protocol)) {
-    return makeError('unsupported_protocol', 0, '不支持的协议：' + cfg.protocol, false);
+    return makeError('unsupported_protocol', 0, 'Unsupported protocol: ' + cfg.protocol, false);
   }
   const base = cfg.baseURL == null ? '' : String(cfg.baseURL).trim();
   if (base.includes('${')) {
@@ -673,43 +673,43 @@ function validateConfig(cfg, requireKey) {
     while ((m = re.exec(base)) !== null) {
       if (!missing.includes(m[1])) missing.push(m[1]);
     }
-    return makeError('missing_env', 0, '缺少环境变量：' + missing.join('、'), false);
+    return makeError('missing_env', 0, 'Missing environment variables: ' + missing.join(', '), false);
   }
-  if (!base) return makeError('missing_base_url', 0, '缺少 Base URL', false);
+  if (!base) return makeError('missing_base_url', 0, 'Missing Base URL', false);
   if (!/^https?:\/\/[^\s]+$/i.test(base)) {
-    return makeError('missing_base_url', 0, '请填写以 http:// 或 https:// 开头的 Base URL', false);
+    return makeError('missing_base_url', 0, 'Please enter a Base URL starting with http:// or https://', false);
   }
   if (!cfg.modelId || !String(cfg.modelId).trim()) {
-    return makeError('model_failed', 0, '缺少模型 ID', false);
+    return makeError('model_failed', 0, 'Missing model ID', false);
   }
   if (requireKey && !hasKey(cfg) && !cfg.keyOptional) {
-    return makeError('missing_key', 0, '缺少 API Key', false);
+    return makeError('missing_key', 0, 'Missing API Key', false);
   }
   return null;
 }
 
 function suggest(error) {
-  if (!error) return '调用失败，请检查 Base URL、协议、API Key 与模型 ID。';
+  if (!error) return 'Request failed. Check the Base URL, protocol, API key, and model ID.';
   const status = error.status || 0;
   const code = error.code || '';
   const message = error.message || '';
-  if (code === 'unsupported_protocol' || message.includes('不支持的协议')) return '该模型协议不受支持。';
-  if (code === 'missing_env' || message.includes('缺少环境变量')) return '请填写 Base URL 模板所需的环境变量。';
-  if (code === 'missing_base_url') return '请填写有效的 Base URL。';
+  if (code === 'unsupported_protocol' || message.includes('Unsupported protocol')) return 'This model protocol is not supported.';
+  if (code === 'missing_env' || message.includes('Missing environment variables')) return 'Please fill in the environment variables required by the Base URL template.';
+  if (code === 'missing_base_url') return 'Please enter a valid Base URL.';
   if (status === 401 || status === 403 || code === 'auth_invalid' || code === 'missing_key'
     || /(authentication|missing auth credential|invalid.{0,12}(api.?key|token)|missingcredential|401|403)/is.test(message)) {
-    return 'API Key 无效、缺失或无权限。';
+    return 'API key is invalid, missing, or lacks permission.';
   }
   if (status === 404 || /(not.?found|does not exist|unknown model)/is.test(message)) {
-    return '模型或接口不存在，请检查模型 ID 与 Base URL。';
+    return 'Model or endpoint not found. Check the model ID and Base URL.';
   }
   if (status === 429 || /(rate.?limit|quota|too many requests)/is.test(message)) {
-    return '请求过于频繁或额度不足。';
+    return 'Too many requests or quota exceeded.';
   }
   if (/(cors|network|fetch failed|transport|econn|enotfound|etimedout|socket|connect|failed to connect|timeout|permission denied)/is.test(message)) {
-    return '无法连接目标接口，请检查 Base URL、网络、VPN/代理设置与目标地址是否可达。';
+    return 'Unable to connect to the target endpoint. Check the Base URL, network, VPN/proxy settings, and whether the target address is reachable.';
   }
-  return '调用失败，请检查 Base URL、协议、API Key 与模型 ID。';
+  return 'Request failed. Check the Base URL, protocol, API key, and model ID.';
 }
 
 function isAuthError(error, localNoKey) {
@@ -1327,7 +1327,7 @@ function buildBody(cfg, messages, tools, maxTokens, stream, temperature) {
     return body;
   }
 
-  throw new Error('不支持的协议：' + protocol);
+  throw new Error('Unsupported protocol: ' + protocol);
 }
 
 // ---------------------------------------------------------------- generate
@@ -1418,7 +1418,7 @@ function httpError(status, raw) {
     if (t) message = t.length > 180 ? t.slice(0, 180) : t;
   }
   if (!message) message = 'HTTP ' + status;
-  else message = message + '（HTTP ' + status + '）';
+  else message = message + ' (HTTP ' + status + ')';
   e.code = code;
   e.message = message;
   return e;
@@ -1428,11 +1428,11 @@ function mapFetchFailure(e, result, handle, cancelFlag, timedOut, timeoutMs, ela
   result.durationMs = elapsed;
   if (isCancelled(handle, cancelFlag)) {
     result.aborted = true;
-    result.error = makeError('cancelled', 0, '已取消', false);
+    result.error = makeError('cancelled', 0, 'Cancelled', false);
   } else if (timedOut) {
-    result.error = makeError('request_failed', 0, '请求模型 API 失败：timeout after ' + Math.round(timeoutMs / 1000) + 's', true);
+    result.error = makeError('request_failed', 0, 'Model API request failed: timeout after ' + Math.round(timeoutMs / 1000) + 's', true);
   } else {
-    result.error = makeError('request_failed', 0, '请求模型 API 失败：' + networkErrorMessage(e), true);
+    result.error = makeError('request_failed', 0, 'Model API request failed: ' + networkErrorMessage(e), true);
   }
   return result;
 }
@@ -1445,7 +1445,7 @@ async function generate(cfg, messages, tools, maxTokens, stream, listener, handl
     if (isCancelled(handle, cancelFlag)) {
       const cancelled = newResult();
       cancelled.aborted = true;
-      cancelled.error = makeError('cancelled', 0, '已取消', false);
+      cancelled.error = makeError('cancelled', 0, 'Cancelled', false);
       cancelled.attempts = attempt - 1;
       return cancelled;
     }
@@ -1459,7 +1459,7 @@ async function generate(cfg, messages, tools, maxTokens, stream, listener, handl
     if (isCancelled(handle, cancelFlag)) {
       const cancelled = newResult();
       cancelled.aborted = true;
-      cancelled.error = makeError('cancelled', 0, '已取消', false);
+      cancelled.error = makeError('cancelled', 0, 'Cancelled', false);
       cancelled.attempts = attempt;
       return cancelled;
     }
@@ -1492,7 +1492,7 @@ async function generateOnce(cfg, messages, tools, maxTokens, stream, listener, h
     if (isCancelled(handle, cancelFlag)) {
       controller.abort();
       result.aborted = true;
-      result.error = makeError('cancelled', 0, '已取消', false);
+      result.error = makeError('cancelled', 0, 'Cancelled', false);
       result.durationMs = elapsed();
       return result;
     }
@@ -1548,7 +1548,7 @@ async function generateOnce(cfg, messages, tools, maxTokens, stream, listener, h
         parseSseText(cfg.protocol, raw, listener, result, started);
       } else {
         let json;
-        try { json = JSON.parse(raw); } catch (pe) { throw new JsonSyntaxError(pe && pe.message ? pe.message : '响应不是有效 JSON'); }
+        try { json = JSON.parse(raw); } catch (pe) { throw new JsonSyntaxError(pe && pe.message ? pe.message : 'Response is not valid JSON'); }
         parseNonStream(cfg.protocol, json, result);
       }
     } else {
@@ -1557,7 +1557,7 @@ async function generateOnce(cfg, messages, tools, maxTokens, stream, listener, h
         return mapFetchFailure(e, result, handle, cancelFlag, timedOut, timeoutMs, elapsed());
       }
       let json;
-      try { json = JSON.parse(raw); } catch (pe) { throw new JsonSyntaxError(pe && pe.message ? pe.message : '响应不是有效 JSON'); }
+      try { json = JSON.parse(raw); } catch (pe) { throw new JsonSyntaxError(pe && pe.message ? pe.message : 'Response is not valid JSON'); }
       parseNonStream(cfg.protocol, json, result);
     }
 
@@ -1569,7 +1569,7 @@ async function generateOnce(cfg, messages, tools, maxTokens, stream, listener, h
     } else if (!result.text.trim() && result.toolCalls.length === 0 && !result.reasoning.trim()) {
       result.ok = false;
       result.error = makeError('empty_response', 0,
-        '模型返回了空内容（finish=' + result.finish + '，reasoning ' + result.reasoning.length + ' 字符）', false);
+        'Model returned empty content (finish=' + result.finish + ', reasoning ' + result.reasoning.length + ' chars)', false);
     } else {
       result.ok = true;
     }
@@ -1577,15 +1577,15 @@ async function generateOnce(cfg, messages, tools, maxTokens, stream, listener, h
   } catch (e) {
     if (isCancelled(handle, cancelFlag)) {
       result.aborted = true;
-      result.error = makeError('cancelled', 0, '已取消', false);
+      result.error = makeError('cancelled', 0, 'Cancelled', false);
       result.durationMs = elapsed();
       return result;
     }
     if (e instanceof IoLikeError) {
       if (timedOut) {
-        result.error = makeError('request_failed', 0, '请求模型 API 失败：timeout after ' + Math.round(timeoutMs / 1000) + 's', true);
+        result.error = makeError('request_failed', 0, 'Model API request failed: timeout after ' + Math.round(timeoutMs / 1000) + 's', true);
       } else {
-        result.error = makeError('request_failed', 0, '请求模型 API 失败：' + e.message, true);
+        result.error = makeError('request_failed', 0, 'Model API request failed: ' + e.message, true);
       }
       result.durationMs = elapsed();
       return result;
@@ -1668,7 +1668,7 @@ function pushReasoning(result, listener, delta, started) {
 
 function streamError(ev) {
   const err = ev.error;
-  let msg = '流返回错误';
+  let msg = 'Stream returned an error';
   if (isPlainObject(err)) {
     msg = optString(err, 'message', optString(err, 'code', msg));
   } else if (typeof err === 'string') {
@@ -1796,9 +1796,9 @@ function applyStreamEvent(protocol, ev, listener, result, started) {
       const err = resp && isPlainObject(resp.error) ? resp.error
         : (isPlainObject(ev.error) ? ev.error : null);
       let msg;
-      if (err) msg = optString(err, 'message', 'Responses 流返回错误');
+      if (err) msg = optString(err, 'message', 'Responses stream returned an error');
       else if (typeof ev.error === 'string' && ev.error) msg = ev.error;
-      else msg = optString(ev, 'message', 'Responses 流返回错误');
+      else msg = optString(ev, 'message', 'Responses stream returned an error');
       result.error = makeError('stream_error', 0, msg, false);
     }
     return;
@@ -1934,7 +1934,7 @@ function applyStreamEvent(protocol, ev, listener, result, started) {
       mergeUsage(result, 'anthropic-messages', isPlainObject(ev.usage) ? ev.usage : null);
     } else if (type === 'error') {
       const err = isPlainObject(ev.error) ? ev.error : null;
-      result.error = makeError('stream_error', 0, err ? optString(err, 'message', 'Anthropic 流返回错误') : 'Anthropic 流返回错误', false);
+      result.error = makeError('stream_error', 0, err ? optString(err, 'message', 'Anthropic stream returned an error') : 'Anthropic stream returned an error', false);
     }
     return;
   }
@@ -1942,7 +1942,7 @@ function applyStreamEvent(protocol, ev, listener, result, started) {
   if (protocol === 'google-generative') {
     if (Object.prototype.hasOwnProperty.call(ev, 'error') && ev.error !== null && ev.error !== undefined) {
       const err = isPlainObject(ev.error) ? ev.error : null;
-      result.error = makeError('stream_error', 0, err ? optString(err, 'message', 'Gemini 流返回错误') : 'Gemini 流返回错误', false);
+      result.error = makeError('stream_error', 0, err ? optString(err, 'message', 'Gemini stream returned an error') : 'Gemini stream returned an error', false);
       return;
     }
     mergeUsage(result, 'google-generative', isPlainObject(ev.usageMetadata) ? ev.usageMetadata : null);
@@ -1956,7 +1956,7 @@ function applyStreamEvent(protocol, ev, listener, result, started) {
 }
 
 function parseNonStream(protocol, json, result) {
-  if (!isPlainObject(json)) throw new IoLikeError('响应不是有效 JSON');
+  if (!isPlainObject(json)) throw new IoLikeError('Response is not valid JSON');
   if (Object.prototype.hasOwnProperty.call(json, 'error') && json.error !== null && json.error !== undefined) {
     const err = json.error;
     let message;
@@ -1968,11 +1968,11 @@ function parseNonStream(protocol, json, result) {
   if (protocol === 'openai-chat') {
     mergeUsage(result, protocol, isPlainObject(json.usage) ? json.usage : null);
     const choices = Array.isArray(json.choices) ? json.choices : null;
-    if (!choices || choices.length === 0) throw new IoLikeError('模型没有返回 choice');
+    if (!choices || choices.length === 0) throw new IoLikeError('Model returned no choice');
     const choice = isPlainObject(choices[0]) ? choices[0] : null;
     let msg = choice && isPlainObject(choice.message) ? choice.message : null;
     if (!msg && choice && isPlainObject(choice.delta)) msg = choice.delta;
-    if (!msg) throw new IoLikeError('模型没有返回 message');
+    if (!msg) throw new IoLikeError('Model returned no message');
     result.text = contentText(msg.content);
     result.reasoning = stringValue(msg, 'reasoning_content');
     if (!result.reasoning) result.reasoning = stringValue(msg, 'reasoning');
@@ -2239,19 +2239,19 @@ function finalizeStreamMetrics(result) {
 }
 
 function streamStepMessage(st) {
-  if (!st || st.firstTextMs < 0) return '流结束但未收到正文文本增量（仅有思考内容或空响应）';
-  let sb = '首字 ' + fmtFirstMs(st.firstTextMs);
+  if (!st || st.firstTextMs < 0) return 'Stream ended without any text delta (reasoning only or empty response)';
+  let sb = 'First token ' + fmtFirstMs(st.firstTextMs);
   if (st.tokensPerSecond > 0) {
-    sb += ' · ' + (st.estimated ? '约 ' : '') + trimNumber(st.tokensPerSecond)
-      + ' tok/s' + (st.estimated ? '（估算）' : '');
+    sb += ' · ' + (st.estimated ? '~' : '') + trimNumber(st.tokensPerSecond)
+      + ' tok/s' + (st.estimated ? ' (estimated)' : '');
   } else {
-    sb += ' · tok/s 未提供（上游未返回 usage）';
+    sb += ' · tok/s unavailable (upstream returned no usage)';
   }
   if (st.textTokens >= 0) {
-    sb += ' · 输出 ' + st.textTokens + ' tokens';
-    if (st.reasoningTokens > 0) sb += '（另思考 ' + st.reasoningTokens + ' tokens）';
+    sb += ' · Output ' + st.textTokens + ' tokens';
+    if (st.reasoningTokens > 0) sb += ' (plus ' + st.reasoningTokens + ' reasoning tokens)';
   }
-  if (st.textChars > 0) sb += ' · ' + st.textChars + ' 字符';
+  if (st.textChars > 0) sb += ' · ' + st.textChars + ' chars';
   return sb;
 }
 
@@ -2277,7 +2277,7 @@ async function discover(cfg) {
     }
     if (!hasKey(cfg) && !cfg.keyOptional) {
       out.ok = false;
-      out.error = errorToJson(makeError('missing_key', 0, '缺少 API Key', false));
+      out.error = errorToJson(makeError('missing_key', 0, 'Missing API Key', false));
       return out;
     }
     const url = modelsUrlFor(cfg.baseURL, cfg.protocol);
@@ -2297,7 +2297,7 @@ async function discover(cfg) {
       } catch (fe) {
         if (fe && fe.name === 'AbortError') {
           out.ok = false;
-          out.error = errorToJson(makeError('request_failed', 0, '请求模型 API 失败：timeout after ' + Math.round(timeoutMs / 1000) + 's', true));
+          out.error = errorToJson(makeError('request_failed', 0, 'Model API request failed: timeout after ' + Math.round(timeoutMs / 1000) + 's', true));
           return out;
         }
         out.ok = false;
@@ -2313,9 +2313,9 @@ async function discover(cfg) {
           const err = json.error;
           if (isPlainObject(err)) {
             const msg = optString(err, 'message', optString(err, 'msg', 'HTTP ' + status));
-            e.message = msg + '（HTTP ' + status + '）';
+            e.message = msg + ' (HTTP ' + status + ')';
           } else if (typeof err === 'string') {
-            e.message = err + '（HTTP ' + status + '）';
+            e.message = err + ' (HTTP ' + status + ')';
           }
         }
         out.ok = false;
@@ -2355,7 +2355,7 @@ async function discover(cfg) {
     try {
       out.ok = false;
       out.error = errorToJson(makeError('request_failed', 0,
-        error && error.message ? error.message : '模型发现失败', true));
+        error && error.message ? error.message : 'Model discovery failed', true));
     } catch (e) { /* ignore */ }
     return out;
   }
@@ -2366,12 +2366,12 @@ async function discover(cfg) {
 // ---------------------------------------------------------------------------
 
 function engineStepTitle(id) {
-  if (id === 'endpoint') return '接口连接';
-  if (id === 'auth') return '密钥认证';
-  if (id === 'model') return '模型调用';
-  if (id === 'stream') return '流式输出';
-  if (id === 'tools') return '工具调用';
-  if (id === 'vision') return '视觉识别';
+  if (id === 'endpoint') return 'Endpoint Connection';
+  if (id === 'auth') return 'Key Authentication';
+  if (id === 'model') return 'Model Call';
+  if (id === 'stream') return 'Streaming Output';
+  if (id === 'tools') return 'Tool Calling';
+  if (id === 'vision') return 'Vision Recognition';
   return id;
 }
 
@@ -2388,17 +2388,17 @@ function makeStep(id, status, latencyMs, message, code) {
 }
 
 function engineErrorJson(error, timeoutSec) {
-  if (!error) return errorToJson(makeError('request_failed', 0, '请求失败', false));
+  if (!error) return errorToJson(makeError('request_failed', 0, 'Request failed', false));
   const message = error.message || '';
   const lower = message.toLowerCase();
   if (lower.includes('timeout') || lower.includes('timed out')) {
-    return errorToJson(makeError('timeout', 0, '请求超时（超过 ' + timeoutSec + ' 秒）', false));
+    return errorToJson(makeError('timeout', 0, 'Request timed out (after ' + timeoutSec + 's)', false));
   }
   return errorToJson(error);
 }
 
 function displayError(error, timeoutSec) {
-  return engineErrorJson(error, timeoutSec).message || '请求失败';
+  return engineErrorJson(error, timeoutSec).message || 'Request failed';
 }
 
 function putNullableLong(obj, key, value) {
@@ -2478,7 +2478,7 @@ function capsInclude(caps, cap) {
 
 function skipRemaining(steps, planned, from) {
   for (let i = from; i < planned.length; i += 1) {
-    steps.push(makeStep(planned[i], 'skip', null, '未执行', null));
+    steps.push(makeStep(planned[i], 'skip', null, 'Not run', null));
   }
 }
 
@@ -2570,10 +2570,10 @@ function finalizeTest(ok, steps, raw, streamMetrics, cfg, providerId, providerNa
     const code = failedError && failedError.code ? failedError.code : 'step_failed';
     const msg = failedError ? (failedError.message || '') : '';
     const title = failedStep ? (failedStep.title || '') : '';
-    const desc = (title ? title + '未通过：' + msg : '验证未通过')
-      + ' · 总耗时 ' + fixed2(total / 1000) + 's';
+    const desc = (title ? title + ' failed: ' + msg : 'Verification failed')
+      + ' · Total time ' + fixed2(total / 1000) + 's';
     const suggestionError = makeError(code, failedError ? failedError.status : 0, msg, false);
-    result.title = '连接失败';
+    result.title = 'Connection failed';
     result.desc = desc;
     result.suggestion = suggest(suggestionError);
     result.code = code;
@@ -2581,30 +2581,30 @@ function finalizeTest(ok, steps, raw, streamMetrics, cfg, providerId, providerNa
     const bits = [];
     if (modelName) bits.push(modelName);
     if (streamMetrics && Object.prototype.hasOwnProperty.call(streamMetrics, 'firstTextMs') && streamMetrics.firstTextMs !== null) {
-      let seg = '首字 ' + fmtFirstMs(optLong(streamMetrics, 'firstTextMs', -1));
+      let seg = 'First token ' + fmtFirstMs(optLong(streamMetrics, 'firstTextMs', -1));
       if (Object.prototype.hasOwnProperty.call(streamMetrics, 'tokensPerSecond') && streamMetrics.tokensPerSecond !== null) {
         seg += ' · ' + trimNumber(optNumber(streamMetrics, 'tokensPerSecond', 0)) + ' tok/s';
       }
       bits.push(seg);
     }
     if (streamMetrics && Object.prototype.hasOwnProperty.call(streamMetrics, 'textTokens') && streamMetrics.textTokens !== null) {
-      let seg = '输出 ' + optLong(streamMetrics, 'textTokens', 0) + ' tokens';
+      let seg = 'Output ' + optLong(streamMetrics, 'textTokens', 0) + ' tokens';
       const rt = optLong(streamMetrics, 'reasoningTokens', 0);
-      if (streamMetrics.reasoningTokens !== null && rt > 0) seg += '（另思考 ' + rt + ' tokens）';
+      if (streamMetrics.reasoningTokens !== null && rt > 0) seg += ' (plus ' + rt + ' reasoning tokens)';
       bits.push(seg);
     } else if (rawGen && isPlainObject(rawGen.usage)) {
       const rt = rawGen.usage.totalTokens;
       if (rt !== undefined && rt !== null) bits.push(optLong(rawGen.usage, 'totalTokens', 0) + ' tokens');
     }
-    bits.push('YAH 内置直连运行时');
-    bits.push('总耗时 ' + fixed2(total / 1000) + 's');
+    bits.push('YAH built-in direct runtime');
+    bits.push('Total time ' + fixed2(total / 1000) + 's');
     const skipped = [];
     for (const s of steps) {
       if (s && s.status === 'skip' && s.id !== 'auth') skipped.push(s.title || '');
     }
-    result.title = '连接成功';
+    result.title = 'Connection successful';
     result.desc = bits.join(' · ');
-    result.suggestion = skipped.length > 0 ? '已跳过：' + skipped.join('、') : '';
+    result.suggestion = skipped.length > 0 ? 'Skipped: ' + skipped.join(', ') : '';
     result.code = null;
   }
   out.result = result;
@@ -2656,7 +2656,7 @@ async function runConnectionTest(input, ctx) {
   // Endpoint validation before any network I/O.
   let endpointError = null;
   if (!cfg.protocol || !supportedProtocol(cfg.protocol)) {
-    endpointError = makeError('unsupported_protocol', 0, '不支持的协议：' + cfg.protocol, false);
+    endpointError = makeError('unsupported_protocol', 0, 'Unsupported protocol: ' + cfg.protocol, false);
   } else {
     const base = cfg.baseURL == null ? '' : String(cfg.baseURL).trim();
     if (base.includes('${')) {
@@ -2666,13 +2666,13 @@ async function runConnectionTest(input, ctx) {
       while ((m = re.exec(base)) !== null) {
         if (!missing.includes(m[1])) missing.push(m[1]);
       }
-      endpointError = makeError('missing_env', 0, '缺少环境变量：' + missing.join('、'), false);
+      endpointError = makeError('missing_env', 0, 'Missing environment variables: ' + missing.join(', '), false);
     } else if (!base) {
-      endpointError = makeError('missing_base_url', 0, '缺少 Base URL', false);
+      endpointError = makeError('missing_base_url', 0, 'Missing Base URL', false);
     } else if (!/^https?:\/\/[^\s]+$/i.test(base)) {
-      endpointError = makeError('missing_base_url', 0, '请填写以 http:// 或 https:// 开头的 Base URL', false);
+      endpointError = makeError('missing_base_url', 0, 'Please enter a Base URL starting with http:// or https://', false);
     } else if (!cfg.modelId || !String(cfg.modelId).trim()) {
-      endpointError = makeError('model_failed', 0, '缺少模型 ID', false);
+      endpointError = makeError('model_failed', 0, 'Missing model ID', false);
     }
   }
   if (endpointError) {
@@ -2682,11 +2682,11 @@ async function runConnectionTest(input, ctx) {
   }
 
   steps.push(makeStep('endpoint', 'pass', 0,
-    cfg.protocol + ' · YAH 内置直连运行时 · ' + (cfg.baseURL ? cfg.baseURL : '—'), null));
+    cfg.protocol + ' · YAH built-in direct runtime · ' + (cfg.baseURL ? cfg.baseURL : '—'), null));
 
   if (!key && !keyOptional) {
-    const missingKey = makeError('missing_key', 0, '缺少 API Key', false);
-    steps.push(makeStep('auth', 'fail', null, '缺少 API Key', 'missing_key'));
+    const missingKey = makeError('missing_key', 0, 'Missing API Key', false);
+    steps.push(makeStep('auth', 'fail', null, 'Missing API Key', 'missing_key'));
     skipRemaining(steps, planned, 2);
     return finish(false, missingKey, null);
   }
@@ -2697,7 +2697,7 @@ async function runConnectionTest(input, ctx) {
   const gen = await generate(cfg, pingMessages, null, 64, false, null, null, null, 0);
   const genDuration = Math.max(0, Date.now() - t0);
   if (!gen.ok) {
-    const err = gen.error || makeError('model_failed', 0, '模型请求失败', false);
+    const err = gen.error || makeError('model_failed', 0, 'Model request failed', false);
     raw.gen = {
       ok: false,
       error: engineErrorJson(err, cfg.timeoutSec),
@@ -2711,7 +2711,7 @@ async function runConnectionTest(input, ctx) {
       if (err.status > 0 && !authMsg.includes('HTTP ')) authMsg = 'HTTP ' + err.status + ' · ' + authMsg;
       steps.push(makeStep('auth', 'fail', 0, authMsg, err.code || 'auth_invalid'));
     } else {
-      steps.push(makeStep('auth', 'skip', null, localNoKey ? '无需密钥' : '模型请求失败：' + message, null));
+      steps.push(makeStep('auth', 'skip', null, localNoKey ? 'No key required' : 'Model request failed: ' + message, null));
     }
     steps.push(makeStep('model', 'fail', 0, message, err.code || 'model_failed'));
     skipRemaining(steps, planned, 3);
@@ -2731,16 +2731,16 @@ async function runConnectionTest(input, ctx) {
     attempts: Math.max(1, gen.attempts),
   };
   steps.push(makeStep('auth', localNoKey ? 'skip' : 'pass', localNoKey ? null : genDuration,
-    localNoKey ? '无需密钥' : '凭据有效', null));
+    localNoKey ? 'No key required' : 'Credentials valid', null));
   let preview = collapseWs(gen.text);
   if (preview.length > 60) preview = preview.slice(0, 60);
-  let modelMsg = '返回 "';
+  let modelMsg = 'Returned "';
   if (preview) modelMsg += preview;
   else if (gen.toolCalls.length > 0) modelMsg += '[tool_calls]';
-  else modelMsg += '(空)';
+  else modelMsg += '(empty)';
   modelMsg += '"';
   if (genUsage && genUsage.totalTokens !== null) modelMsg += ' · ' + genUsage.totalTokens + ' tokens';
-  if (gen.attempts > 1) modelMsg += ' · 重试 ' + (gen.attempts - 1) + ' 次';
+  if (gen.attempts > 1) modelMsg += ' · Retries: ' + (gen.attempts - 1);
   steps.push(makeStep('model', 'pass', genDuration, modelMsg, null));
 
   // 2. streaming long-text benchmark (single attempt)
@@ -2753,12 +2753,12 @@ async function runConnectionTest(input, ctx) {
       copyStreamMetrics(streamMetrics, st);
       if (st.firstTextMs < 0) {
         steps.push(makeStep('stream', 'fail', st.durationMs,
-          '流已结束但未收到正文文本增量（仅有思考内容或空响应）', 'stream_empty'));
+          'Stream ended without any text delta (reasoning only or empty response)', 'stream_empty'));
       } else {
         steps.push(makeStep('stream', 'pass', st.durationMs, streamStepMessage(st), null));
       }
     } else {
-      const err = st.error || makeError('stream_failed', 0, '流式请求失败', false);
+      const err = st.error || makeError('stream_failed', 0, 'Streaming request failed', false);
       steps.push(makeStep('stream', 'fail', st.durationMs, displayError(err, cfg.timeoutSec), err.code || 'stream_failed'));
     }
   }
@@ -2766,7 +2766,7 @@ async function runConnectionTest(input, ctx) {
   // 3. tools
   if (optTools) {
     if (!capsInclude(caps, 'tools')) {
-      steps.push(makeStep('tools', 'skip', null, '当前模型未声明工具能力', null));
+      steps.push(makeStep('tools', 'skip', null, 'The current model does not declare tool support', null));
     } else {
       const toolMsgs = [{ role: 'user', content: 'Call ping_tool with ok="yes". Do not answer with text.' }];
       const toolDefs = [{
@@ -2799,11 +2799,11 @@ async function runConnectionTest(input, ctx) {
       }
       if (tcOk && tc.toolCalls.length > 0) {
         steps.push(makeStep('tools', 'pass', dur,
-          '模型返回 tool_calls：' + tc.toolCalls.map((c) => c.name).join(', '), null));
+          'Model returned tool_calls: ' + tc.toolCalls.map((c) => c.name).join(', '), null));
       } else if (tcOk) {
-        steps.push(makeStep('tools', 'skip', dur, '模型未调用工具，无法确认工具能力', null));
+        steps.push(makeStep('tools', 'skip', dur, 'Model did not call the tool; tool support could not be confirmed', null));
       } else {
-        const err = tc.error || makeError('tools_failed', 0, '工具调用失败', false);
+        const err = tc.error || makeError('tools_failed', 0, 'Tool call failed', false);
         steps.push(makeStep('tools', 'fail', dur, displayError(err, cfg.timeoutSec), err.code || 'tools_failed'));
       }
     }
@@ -2812,7 +2812,7 @@ async function runConnectionTest(input, ctx) {
   // 4. vision
   if (optVision) {
     if (!capsInclude(caps, 'vision')) {
-      steps.push(makeStep('vision', 'skip', null, '当前模型未声明视觉输入能力', null));
+      steps.push(makeStep('vision', 'skip', null, 'The current model does not declare vision input support', null));
     } else {
       const visionMsgs = [{
         role: 'user',
@@ -2835,9 +2835,9 @@ async function runConnectionTest(input, ctx) {
         };
         let t = collapseWs(vc.text);
         if (t.length > 40) t = t.slice(0, 40);
-        steps.push(makeStep('vision', 'pass', dur, '模型读取图片并返回：' + (t || '(空)'), null));
+        steps.push(makeStep('vision', 'pass', dur, 'Model read the image and returned: ' + (t || '(empty)'), null));
       } else {
-        const err = vc.error || makeError('vision_failed', 0, '视觉识别失败', false);
+        const err = vc.error || makeError('vision_failed', 0, 'Vision recognition failed', false);
         raw.vision = { ok: false, error: engineErrorJson(err, cfg.timeoutSec), durationMs: dur };
         steps.push(makeStep('vision', 'fail', dur, displayError(err, cfg.timeoutSec), err.code || 'vision_failed'));
       }
@@ -2865,8 +2865,8 @@ function connectionTestCrashReport(err) {
     raw: {},
     meta: {},
     result: {
-      title: '连接失败',
-      desc: err && err.message ? err.message : '测试异常',
+      title: 'Connection failed',
+      desc: err && err.message ? err.message : 'Test error',
       suggestion: '',
       code: 'internal_error',
     },
@@ -2895,7 +2895,7 @@ async function chatStream(input, handle, sink, ctx) {
   const cfg = prepareConfig(inp, ctx);
   const timeoutSec = cfg.timeoutSec <= 0 ? 300 : cfg.timeoutSec;
   if (!cfg.protocol || !supportedProtocol(cfg.protocol)) {
-    emitChatError(sink, makeError('unsupported_protocol', 0, '不支持的协议：' + cfg.protocol, false),
+    emitChatError(sink, makeError('unsupported_protocol', 0, 'Unsupported protocol: ' + cfg.protocol, false),
       timeoutSec, 0, cfg.protocol, cfg.baseURL);
     return;
   }
@@ -2909,21 +2909,21 @@ async function chatStream(input, handle, sink, ctx) {
       while ((m = re.exec(base)) !== null) {
         if (!missing.includes(m[1])) missing.push(m[1]);
       }
-      err = makeError('missing_env', 0, '缺少环境变量：' + missing.join('、'), false);
+      err = makeError('missing_env', 0, 'Missing environment variables: ' + missing.join(', '), false);
     } else if (!base) {
-      err = makeError('missing_base_url', 0, '缺少 Base URL', false);
+      err = makeError('missing_base_url', 0, 'Missing Base URL', false);
     } else {
-      err = makeError('missing_base_url', 0, '请填写以 http:// 或 https:// 开头的 Base URL', false);
+      err = makeError('missing_base_url', 0, 'Please enter a Base URL starting with http:// or https://', false);
     }
     emitChatError(sink, err, timeoutSec, 0, cfg.protocol, cfg.baseURL);
     return;
   }
   if (!cfg.modelId || !String(cfg.modelId).trim()) {
-    emitChatError(sink, makeError('model_failed', 0, '缺少模型 ID', false), timeoutSec, 0, cfg.protocol, cfg.baseURL);
+    emitChatError(sink, makeError('model_failed', 0, 'Missing model ID', false), timeoutSec, 0, cfg.protocol, cfg.baseURL);
     return;
   }
   if (!hasKey(cfg) && !cfg.keyOptional) {
-    emitChatError(sink, makeError('missing_key', 0, '缺少 API Key', false), timeoutSec, 0, cfg.protocol, cfg.baseURL);
+    emitChatError(sink, makeError('missing_key', 0, 'Missing API Key', false), timeoutSec, 0, cfg.protocol, cfg.baseURL);
     return;
   }
 
@@ -2991,7 +2991,7 @@ async function chatStream(input, handle, sink, ctx) {
         meta,
       });
     } else {
-      const err = result.error || makeError('request_failed', 0, '请求失败', false);
+      const err = result.error || makeError('request_failed', 0, 'Request failed', false);
       emitChatError(sink, err, timeoutSec, result.durationMs > 0 ? result.durationMs : durationMs,
         cfg.protocol, cfg.baseURL);
     }
@@ -3009,7 +3009,7 @@ function writeGatewayError(res, status, type, message, code) {
   }
   writeJson(res, status, {
     error: {
-      message: message || '请求失败',
+      message: message || 'Request failed',
       type: type || 'upstream_error',
       code: code || type || 'error',
     },
@@ -3119,7 +3119,7 @@ async function handleGatewayChat(req, res, body, ctx) {
   const active = ctx.activeConfig();
   if (!active || !active.usable) {
     writeGatewayError(res, 400, 'invalid_request_error',
-      '未配置可用的模型服务，请在模型设置中启用提供商与模型并填写 API Key', 'provider_not_configured');
+      'No usable model service is configured. Enable a provider and model in model settings and enter an API key.', 'provider_not_configured');
     return;
   }
   const model = active.modelId || requestedModel || '';
@@ -3150,13 +3150,13 @@ async function handleGatewayChat(req, res, body, ctx) {
       cfg.retries = active.retries;
       const result = await generate(cfg, body.messages, tools, maxTokens, false, null, handle, null, temperature);
       if (result.aborted) {
-        writeGatewayError(res, 499, 'request_aborted', '请求已取消', 'cancelled');
+        writeGatewayError(res, 499, 'request_aborted', 'Request cancelled', 'cancelled');
         return;
       }
       if (!result.ok) {
-        const err = result.error || makeError('request_failed', 0, '请求失败', false);
+        const err = result.error || makeError('request_failed', 0, 'Request failed', false);
         writeGatewayError(res, gatewayErrorStatus(err), 'upstream_error',
-          err.message || '模型请求失败', err.code || 'upstream_error');
+          err.message || 'Model request failed', err.code || 'upstream_error');
         return;
       }
       writeJson(res, 200, buildOpenAiCompletion(result, model, active.protocol));
@@ -3228,7 +3228,7 @@ async function handleGatewayChat(req, res, body, ctx) {
       if (clientClosed) break;
       result = await generate(cfg, body.messages, tools, maxTokens, true, listener, handle, null, temperature);
       if (clientClosed || result.aborted || result.ok) break;
-      const failure = result.error || makeError('request_failed', 0, '请求失败', false);
+      const failure = result.error || makeError('request_failed', 0, 'Request failed', false);
       const canRetry = !headersStarted && failure.retryable && attempt <= retryLimit;
       if (!canRetry) break;
       await sleep(Math.min(8000, 1000 * (2 ** (attempt - 1))));
@@ -3240,11 +3240,11 @@ async function handleGatewayChat(req, res, body, ctx) {
       return;
     }
     if (!result.ok) {
-      const err = result.error || makeError('request_failed', 0, '请求失败', false);
+      const err = result.error || makeError('request_failed', 0, 'Request failed', false);
       if (!headersStarted) {
         // Nothing was streamed yet: report a clean HTTP error to the Rust client.
         writeGatewayError(res, gatewayErrorStatus(err), 'upstream_error',
-          err.message || '模型请求失败', err.code || 'upstream_error');
+          err.message || 'Model request failed', err.code || 'upstream_error');
       } else {
         // Mid-stream failure: OpenAI-style error payload; Rust ChatStreamChunk
         // reads `error` and fails the request with this message.
@@ -3252,7 +3252,7 @@ async function handleGatewayChat(req, res, body, ctx) {
           if (!res.writableEnded) {
             res.write('data: ' + JSON.stringify({
               error: {
-                message: err.message || '模型请求失败',
+                message: err.message || 'Model request failed',
                 type: 'upstream_error',
                 code: err.code || 'upstream_error',
                 status: err.status || null,
@@ -3305,7 +3305,7 @@ async function handleGatewayChat(req, res, body, ctx) {
     }
   } catch (e) {
     if (!res.headersSent) {
-      writeGatewayError(res, 502, 'upstream_error', e && e.message ? e.message : '请求失败', 'internal_error');
+      writeGatewayError(res, 502, 'upstream_error', e && e.message ? e.message : 'Request failed', 'internal_error');
     } else if (!res.writableEnded) {
       try { res.end(); } catch (e2) { /* ignore */ }
     }
@@ -3325,7 +3325,7 @@ function parseJsonObjectBody(raw) {
   const text = raw && raw.length ? raw.toString('utf8').trim() : '';
   if (!text) return {};
   const val = JSON.parse(text);
-  if (!isPlainObject(val)) throw new Error('无效 JSON');
+  if (!isPlainObject(val)) throw new Error('Invalid JSON');
   return val;
 }
 
@@ -3337,7 +3337,7 @@ function readRequestBody(req, limit) {
     const declared = Number(req.headers['content-length']);
     const declaredTooLarge = Number.isFinite(declared) && declared > limit;
     if (Number.isFinite(declared) && declared > hardCap) {
-      const err = new Error('请求体过大');
+      const err = new Error('Request body too large');
       err.code = 'TOO_LARGE';
       reject(err);
       return;
@@ -3355,7 +3355,7 @@ function readRequestBody(req, limit) {
       if (settled) return;
       size += chunk.length;
       if (size > hardCap) {
-        const err = new Error('请求体过大');
+        const err = new Error('Request body too large');
         err.code = 'TOO_LARGE';
         finish(reject, err);
         try { req.destroy(); } catch (e) { /* ignore */ }
@@ -3371,7 +3371,7 @@ function readRequestBody(req, limit) {
     });
     req.on('end', () => {
       if (over) {
-        const err = new Error('请求体过大');
+        const err = new Error('Request body too large');
         err.code = 'TOO_LARGE';
         finish(reject, err);
         return;
@@ -3379,7 +3379,7 @@ function readRequestBody(req, limit) {
       finish(resolve, Buffer.concat(chunks));
     });
     req.on('error', (err) => finish(reject, err));
-    req.on('aborted', () => finish(reject, new Error('请求已中断')));
+    req.on('aborted', () => finish(reject, new Error('Request aborted')));
   });
 }
 
@@ -3425,7 +3425,7 @@ function writeSseError(res, code, message) {
     });
     const ev = {
       type: 'error',
-      error: { code: code || 'bad_request', message: message == null ? '请求失败' : message },
+      error: { code: code || 'bad_request', message: message == null ? 'Request failed' : message },
       suggestion: '',
       durationMs: 0,
     };
@@ -3524,7 +3524,7 @@ async function handleChatRoute(req, res, body, ctx) {
     try {
       sink.emit({
         type: 'error',
-        error: { message: e && e.message ? e.message : '请求失败', code: 'internal_error' },
+        error: { message: e && e.message ? e.message : 'Request failed', code: 'internal_error' },
         suggestion: '',
         durationMs: 0,
       });
@@ -3612,12 +3612,12 @@ async function handleHttpRequest(req, res, ctx) {
     } catch (e) {
       if (e && e.code === 'TOO_LARGE') {
         try { req.resume(); } catch (e2) { /* ignore */ }
-        writeJson(res, 413, { ok: false, error: { message: '请求体过大', code: 'too_large' } }, false, { Connection: 'close' });
+        writeJson(res, 413, { ok: false, error: { message: 'Request body too large', code: 'too_large' } }, false, { Connection: 'close' });
         return;
       }
       writeJson(res, 400, {
         ok: false,
-        error: { message: e && e.message ? e.message : '无效 JSON', code: 'bad_request' },
+        error: { message: e && e.message ? e.message : 'Invalid JSON', code: 'bad_request' },
       });
       return;
     }
@@ -3627,7 +3627,7 @@ async function handleHttpRequest(req, res, ctx) {
       try {
         body = parseJsonObjectBody(raw);
       } catch (e) {
-        writeSseError(res, 'bad_request', e && e.message ? e.message : '无效 JSON');
+        writeSseError(res, 'bad_request', e && e.message ? e.message : 'Invalid JSON');
         return;
       }
       await handleChatRoute(req, res, body, ctx);
@@ -3640,7 +3640,7 @@ async function handleHttpRequest(req, res, ctx) {
     } catch (e) {
       writeJson(res, 400, {
         ok: false,
-        error: { message: e && e.message ? e.message : '无效 JSON', code: 'bad_request' },
+        error: { message: e && e.message ? e.message : 'Invalid JSON', code: 'bad_request' },
       });
       return;
     }
@@ -3655,7 +3655,7 @@ async function handleHttpRequest(req, res, ctx) {
       } catch (e) {
         writeJson(res, 500, {
           ok: false,
-          error: { message: e && e.message ? e.message : '保存失败', code: 'internal_error' },
+          error: { message: e && e.message ? e.message : 'Save failed', code: 'internal_error' },
         });
         return;
       }
@@ -3686,7 +3686,7 @@ async function handleHttpRequest(req, res, ctx) {
       } catch (e) {
         result = {
           ok: false,
-          error: { message: e && e.message ? e.message : '模型发现失败', code: 'internal_error' },
+          error: { message: e && e.message ? e.message : 'Model discovery failed', code: 'internal_error' },
         };
       }
       writeJson(res, 200, result);

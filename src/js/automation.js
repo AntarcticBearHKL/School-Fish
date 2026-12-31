@@ -79,15 +79,15 @@
     const value = Number(ts) || 0;
     if (!value) return '';
     const diff = Date.now() - value;
-    if (diff < 60000) return '刚刚';
-    if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前`;
-    if (diff < 86400000) return `${Math.floor(diff / 3600000)} 小时前`;
+    if (diff < 60000) return 'just now';
+    if (diff < 3600000) return `${Math.floor(diff / 60000)} min ago`;
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)} hr ago`;
     return formatTime(value);
   }
 
   function scopeLabel(scope) {
-    if (!scope || scope === 'global') return '全局';
-    return (YAH.state.state.projects || []).find(project => project.id === scope)?.name || '项目';
+    if (!scope || scope === 'global') return 'Global';
+    return (YAH.state.state.projects || []).find(project => project.id === scope)?.name || 'Project';
   }
 
   function conditionText(auto) {
@@ -164,7 +164,7 @@
       if (active && !(editing && tab === 'tasks')) render();
       if (showLoading && !active) render();
     } catch (error) {
-      callbacks.onToast?.(error.message || '读取自动化失败', 'error');
+      callbacks.onToast?.(error.message || 'Failed to load automations', 'error');
     } finally {
       loading = false;
       if (reloadQueued) {
@@ -225,23 +225,23 @@
         `<code class="auto-cond">${esc(conditionText(auto))}</code>`,
         `<span class="auto-dot"></span><span>→ ${esc(scope)}</span>`,
       ];
-      if (auto.triggerCount) metaParts.push(`<span class="auto-dot"></span><span>已触发 ${auto.triggerCount} 次</span>`);
+      if (auto.triggerCount) metaParts.push(`<span class="auto-dot"></span><span>Triggered ${auto.triggerCount} times</span>`);
       if (auto.lastTriggeredAt) metaParts.push(`<span class="auto-dot"></span><span>${esc(timeAgo(auto.lastTriggeredAt))}</span>`);
       return `<div class="auto-row${auto.enabled ? '' : ' off'}" data-auto-id="${esc(auto.id)}">
-        <button class="auto-switch${auto.enabled ? ' on' : ''}" type="button" data-auto-toggle="${esc(auto.id)}" title="${auto.enabled ? '停用' : '启用'}" aria-label="${auto.enabled ? '停用' : '启用'}" aria-pressed="${auto.enabled ? 'true' : 'false'}"><i></i></button>
+        <button class="auto-switch${auto.enabled ? ' on' : ''}" type="button" data-auto-toggle="${esc(auto.id)}" title="${auto.enabled ? 'Disable' : 'Enable'}" aria-label="${auto.enabled ? 'Disable' : 'Enable'}" aria-pressed="${auto.enabled ? 'true' : 'false'}"><i></i></button>
         <button class="auto-row-main" type="button" data-auto-edit="${esc(auto.id)}">
           <span class="auto-row-name">${esc(auto.name)}</span>
           <span class="auto-row-meta">${metaParts.join('')}</span>
         </button>
-        <button class="auto-row-btn" type="button" data-auto-run="${esc(auto.id)}" title="立即运行" aria-label="立即运行">${ICON_PLAY}</button>
-        <button class="auto-row-btn danger" type="button" data-auto-delete="${esc(auto.id)}" title="删除" aria-label="删除">${ICON_X}</button>
+        <button class="auto-row-btn" type="button" data-auto-run="${esc(auto.id)}" title="Run now" aria-label="Run now">${ICON_PLAY}</button>
+        <button class="auto-row-btn danger" type="button" data-auto-delete="${esc(auto.id)}" title="Delete" aria-label="Delete">${ICON_X}</button>
       </div>`;
     }).join('');
     const listHtml = rowsHtml || '<div class="auto-empty">EMPTY</div>';
     const runsHtml = runs.length
-      ? `<div class="auto-section-label">最近触发</div><div class="auto-runs">${runs.slice(0, 12).map(run => `<button class="auto-run-row" type="button" data-auto-open-conv="${esc(run.conversationId || '')}"${run.conversationId ? '' : ' disabled'}>
+      ? `<div class="auto-section-label">Recent Triggers</div><div class="auto-runs">${runs.slice(0, 12).map(run => `<button class="auto-run-row" type="button" data-auto-open-conv="${esc(run.conversationId || '')}"${run.conversationId ? '' : ' disabled'}>
           <span class="auto-run-dot${run.status === 'error' ? ' error' : ''}"></span>
-          <span class="auto-run-name">${esc(run.automationName || '自动化')}</span>
+          <span class="auto-run-name">${esc(run.automationName || 'Automation')}</span>
           <span class="auto-run-scope">${esc(scopeLabel(run.scope))}</span>
           <span class="auto-run-time">${esc(formatTime(run.createdAt))}</span>
         </button>`).join('')}</div>`
@@ -257,28 +257,28 @@
     const operatorOptions = operators.map(op => `<option value="${esc(op.id)}"${op.id === draft.operator ? ' selected' : ''}>${esc(op.label)}</option>`).join('');
     const projects = normalProjects();
     const scopeOptions = [
-      `<option value="global"${draft.scope === 'global' ? ' selected' : ''}>全局</option>`,
+      `<option value="global"${draft.scope === 'global' ? ' selected' : ''}>Global</option>`,
       ...projects.map(project => `<option value="${esc(project.id)}"${draft.scope === project.id ? ' selected' : ''}>${esc(project.name)}</option>`),
     ].join('');
     tasksPane.innerHTML = `<div class="auto-editor">
-      <div class="auto-editor-head">${isNew ? '新建自动化' : '编辑自动化'}</div>
-      <label class="auto-field"><span>名称</span><input id="auto-f-name" type="text" maxlength="80" value="${esc(draft.name || '')}" autocomplete="off" spellcheck="false" /></label>
-      <div class="auto-field"><span>触发条件</span>
+      <div class="auto-editor-head">${isNew ? 'New Automation' : 'Edit Automation'}</div>
+      <label class="auto-field"><span>Name</span><input id="auto-f-name" type="text" maxlength="80" value="${esc(draft.name || '')}" autocomplete="off" spellcheck="false" /></label>
+      <div class="auto-field"><span>Trigger Condition</span>
         <div class="auto-cond-row">
           <select id="auto-f-metric">${metricOptions}</select>
           <select id="auto-f-op" class="auto-op">${operatorOptions}</select>
           <input id="auto-f-threshold" type="number" step="any" value="${esc(String(draft.threshold ?? 1))}" />
         </div>
       </div>
-      <label class="auto-field"><span>输出到</span><select id="auto-f-scope">${scopeOptions}</select></label>
-      <label class="auto-field"><span>提示词</span><textarea id="auto-f-prompt" rows="6" spellcheck="false">${esc(draft.prompt || '')}</textarea></label>
+      <label class="auto-field"><span>Output to</span><select id="auto-f-scope">${scopeOptions}</select></label>
+      <label class="auto-field"><span>Prompt</span><textarea id="auto-f-prompt" rows="6" spellcheck="false">${esc(draft.prompt || '')}</textarea></label>
       <div class="auto-field-row">
-        <label class="auto-field auto-field-inline"><span>冷却（分钟）</span><input id="auto-f-cooldown" type="number" min="0" max="10080" step="1" value="${esc(String(draft.cooldownMinutes ?? 30))}" /></label>
-        <label class="auto-check"><input id="auto-f-enabled" type="checkbox"${draft.enabled !== false ? ' checked' : ''} /><span>启用</span></label>
+        <label class="auto-field auto-field-inline"><span>Cooldown (minutes)</span><input id="auto-f-cooldown" type="number" min="0" max="10080" step="1" value="${esc(String(draft.cooldownMinutes ?? 30))}" /></label>
+        <label class="auto-check"><input id="auto-f-enabled" type="checkbox"${draft.enabled !== false ? ' checked' : ''} /><span>Enabled</span></label>
       </div>
       <div class="auto-editor-foot">
-        <button class="auto-foot-btn" type="button" id="auto-edit-cancel">取消</button>
-        <button class="auto-foot-btn primary" type="button" id="auto-edit-save">保存</button>
+        <button class="auto-foot-btn" type="button" id="auto-edit-cancel">Cancel</button>
+        <button class="auto-foot-btn primary" type="button" id="auto-edit-save">Save</button>
       </div>
     </div>`;
     const nameEl = document.getElementById('auto-f-name');
@@ -287,17 +287,17 @@
 
   function renderStats() {
     if (!statsPane) return;
-    if (!stats) { statsPane.innerHTML = '<div class="auto-empty">读取中…</div>'; return; }
+    if (!stats) { statsPane.innerHTML = '<div class="auto-empty">Loading…</div>'; return; }
     const m = stats.metrics || {};
     const cards = [
-      { label: '任务总数', value: m.tasks_total, sub: `今日 +${m.tasks_today || 0}` },
-      { label: '进行中', value: m.tasks_doing, sub: `异常 ${m.tasks_review || 0}` },
-      { label: '需求总数', value: m.requirements_total, sub: `今日 +${m.requirements_today || 0}` },
-      { label: 'Block 总数', value: m.blocks_total, sub: `今日 +${m.blocks_today || 0}` },
-      { label: '失败 Block', value: m.blocks_error, sub: `运行中 ${m.blocks_running || 0}`, tone: m.blocks_error ? 'warn' : '' },
-      { label: '工具调用', value: m.tool_calls_total, sub: `失败 ${m.tool_failures_total || 0} · ${m.tool_failure_rate || 0}%`, tone: m.tool_failures_total ? 'warn' : '' },
-      { label: 'Token 用量', value: formatCompact(m.tokens_total), sub: `今日 ${formatCompact(m.tokens_today || 0)}` },
-      { label: '自动触发', value: stats.runs?.total || 0, sub: `今日 ${stats.runs?.today || 0}` },
+      { label: 'Total Tasks', value: m.tasks_total, sub: `Today +${m.tasks_today || 0}` },
+      { label: 'In Progress', value: m.tasks_doing, sub: `Issues ${m.tasks_review || 0}` },
+      { label: 'Total Requirements', value: m.requirements_total, sub: `Today +${m.requirements_today || 0}` },
+      { label: 'Total Blocks', value: m.blocks_total, sub: `Today +${m.blocks_today || 0}` },
+      { label: 'Failed Blocks', value: m.blocks_error, sub: `Running ${m.blocks_running || 0}`, tone: m.blocks_error ? 'warn' : '' },
+      { label: 'Tool Calls', value: m.tool_calls_total, sub: `Failed ${m.tool_failures_total || 0} · ${m.tool_failure_rate || 0}%`, tone: m.tool_failures_total ? 'warn' : '' },
+      { label: 'Token Usage', value: formatCompact(m.tokens_total), sub: `Today ${formatCompact(m.tokens_today || 0)}` },
+      { label: 'Auto Triggers', value: stats.runs?.total || 0, sub: `Today ${stats.runs?.today || 0}` },
     ];
     const cardsHtml = cards.map(card => `<div class="auto-stat${card.tone ? ` ${card.tone}` : ''}">
       <span class="auto-stat-label">${esc(card.label)}</span>
@@ -307,12 +307,12 @@
     const projects = Array.isArray(stats.projects) ? stats.projects : [];
     const projectsHtml = projects.map(project => `<div class="auto-proj-row">
       <span class="auto-proj-name">${esc(project.name)}</span>
-      <span class="auto-proj-meta">任务 ${project.tasks} · Block ${project.blocks} · 失败 ${project.blocksError} · 工具 ${project.toolCalls}/${project.toolFailures} · Token ${formatCompact(project.tokens)}</span>
+      <span class="auto-proj-meta">Tasks ${project.tasks} · Blocks ${project.blocks} · Failed ${project.blocksError} · Tools ${project.toolCalls}/${project.toolFailures} · Tokens ${formatCompact(project.tokens)}</span>
     </div>`).join('');
     statsPane.innerHTML = `<div class="auto-stats">
-      <div class="auto-stats-time">更新于 ${esc(formatClock(stats.generatedAt))}</div>
+      <div class="auto-stats-time">Updated at ${esc(formatClock(stats.generatedAt))}</div>
       <div class="auto-stat-grid">${cardsHtml}</div>
-      ${projectsHtml ? `<div class="auto-section-label">按项目</div><div class="auto-proj-list">${projectsHtml}</div>` : ''}
+      ${projectsHtml ? `<div class="auto-section-label">By Project</div><div class="auto-proj-list">${projectsHtml}</div>` : ''}
     </div>`;
   }
 
@@ -322,7 +322,7 @@
     document.querySelectorAll('.auto-pane').forEach(pane => pane.classList.toggle('active', pane.dataset.autoPane === tab));
     if (subCount) subCount.textContent = automations.length ? String(automations.length) : '';
     if (footEl) footEl.hidden = !!(editing && tab === 'tasks');
-    if (footPrimary) footPrimary.textContent = tab === 'stats' ? '刷新统计' : '新建自动化';
+    if (footPrimary) footPrimary.textContent = tab === 'stats' ? 'Refresh Stats' : 'New Automation';
     if (tab === 'tasks') renderTasks();
     else renderStats();
   }
@@ -332,11 +332,11 @@
     const form = readEditorForm();
     if (!form) return;
     const name = String(form.name || '').trim();
-    if (!name) { callbacks.onToast?.('请填写自动化名称', 'error'); return; }
+    if (!name) { callbacks.onToast?.('Please enter an automation name', 'error'); return; }
     const threshold = Number(form.threshold);
-    if (!Number.isFinite(threshold)) { callbacks.onToast?.('阈值必须是数字', 'error'); return; }
+    if (!Number.isFinite(threshold)) { callbacks.onToast?.('Threshold must be a number', 'error'); return; }
     const prompt = String(form.prompt || '').trim();
-    if (!prompt) { callbacks.onToast?.('请填写提示词', 'error'); return; }
+    if (!prompt) { callbacks.onToast?.('Please enter a prompt', 'error'); return; }
     const payload = {
       name,
       metric: form.metric,
@@ -362,10 +362,10 @@
       editing = null;
       updateSidebarCount();
       render();
-      callbacks.onToast?.('已保存', 'success');
+      callbacks.onToast?.('Saved', 'success');
       refreshStats(false);
     } catch (error) {
-      callbacks.onToast?.(error.message || '保存失败', 'error');
+      callbacks.onToast?.(error.message || 'Save failed', 'error');
       if (saveBtn) saveBtn.disabled = false;
     }
   }
@@ -379,7 +379,7 @@
       updateSidebarCount();
       if (!editing) renderTasks();
     } catch (error) {
-      callbacks.onToast?.(error.message || '更新失败', 'error');
+      callbacks.onToast?.(error.message || 'Update failed', 'error');
     }
   }
 
@@ -398,9 +398,9 @@
       updateSidebarCount();
       if (!editing) renderTasks();
       refreshStats(false);
-      callbacks.onToast?.(`已触发到 ${scopeLabel(res.run?.scope || 'global')} RHSI`, 'success');
+      callbacks.onToast?.(`Triggered in ${scopeLabel(res.run?.scope || 'global')} RHSI`, 'success');
     } catch (error) {
-      callbacks.onToast?.(error.message || '运行失败', 'error');
+      callbacks.onToast?.(error.message || 'Run failed', 'error');
     } finally {
       busy = false;
     }
@@ -416,16 +416,16 @@
         runs = runs.filter(run => run.automationId !== id);
         updateSidebarCount();
         render();
-        callbacks.onToast?.('已删除', 'success');
+        callbacks.onToast?.('Deleted', 'success');
       } catch (error) {
-        callbacks.onToast?.(error.message || '删除失败', 'error');
+        callbacks.onToast?.(error.message || 'Delete failed', 'error');
       }
     };
     if (!YAH.modals?.open) { remove(); return; }
     YAH.modals.open({
-      title: '删除自动化',
-      bodyHtml: `<div class="confirm-text">确定删除自动化「${esc(auto.name)}」？</div>`,
-      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn danger-solid" type="button" id="auto-delete-confirm">删除</button>`,
+      title: 'Delete Automation',
+      bodyHtml: `<div class="confirm-text">Delete automation "${esc(auto.name)}"?</div>`,
+      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>Cancel</button><button class="flat-btn danger-solid" type="button" id="auto-delete-confirm">Delete</button>`,
       onMount() {
         document.querySelector('[data-modal-cancel]')?.addEventListener('click', () => YAH.modals.close());
         document.getElementById('auto-delete-confirm')?.addEventListener('click', () => {
@@ -452,9 +452,9 @@
       await refreshStats(false);
       if (!(editing && tab === 'tasks')) render();
       const count = Array.isArray(res.triggered) ? res.triggered.length : 0;
-      callbacks.onToast?.(count ? `已触发 ${count} 个自动化` : '没有满足条件的自动化', 'success');
+      callbacks.onToast?.(count ? `Triggered ${count} automation(s)` : 'No automations met the conditions', 'success');
     } catch (error) {
-      callbacks.onToast?.(error.message || '检查失败', 'error');
+      callbacks.onToast?.(error.message || 'Check failed', 'error');
     } finally {
       busy = false;
     }

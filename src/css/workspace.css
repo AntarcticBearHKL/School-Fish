@@ -561,7 +561,7 @@ body.automation-active .board-panel .background-dock { display: none !important;
   border-bottom: 0;
   background: var(--gv-paper);
 }
-body.electron .goal-view .gv-head { padding-right: 128px; }
+body.electron .goal-view .gv-head { padding-right: 34px; }
 .goal-view .gv-title-wrap { min-width: 0; }
 .goal-view .gv-eyebrow {
   margin-bottom: 7px;
@@ -961,7 +961,7 @@ body.electron .goal-view .gv-head { padding-right: 128px; }
   gap: 20px;
   background: #ffffff;
 }
-body.electron .background-view .bgv-head { padding-right: 128px; }
+body.electron .background-view .bgv-head { padding-right: 34px; }
 .background-view .bgv-title-wrap { min-width: 0; }
 .background-view .bgv-eyebrow {
   margin-bottom: 7px;
@@ -1189,7 +1189,7 @@ body.electron .background-view .bgv-head { padding-right: 128px; }
 }
 .workspace .space-overlay .space-input-row {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 10px;
   padding: 11px 11px 11px 15px;
   border: 1px solid rgba(20, 24, 31, 0.14);

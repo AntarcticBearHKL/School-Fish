@@ -215,7 +215,7 @@ function sendNote(itemId) {
     parentBlockId,
     input: text,
     agentId: 'orch',
-    sender: { kind: 'user', name: '用户' },
+    sender: { kind: 'user', name: 'User' },
     inputMeta: { requirement: true, question: text },
   });
   const nextData = { ...data, conversationId, sent: true, sentBlockId: block.id, sentAt: Date.now() };

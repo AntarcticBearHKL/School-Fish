@@ -75,8 +75,8 @@
       status: 'loading',
       skills: [],
       tools: [],
-      sender: { kind: 'user', name: '用户' },
-      inputMeta: { optimistic: true, requirement: true, question: text, title: YAH.nodeCard.firstLine(text, 32) || '处理中' },
+      sender: { kind: 'user', name: 'User' },
+      inputMeta: { optimistic: true, requirement: true, question: text, title: YAH.nodeCard.firstLine(text, 32) || 'Processing' },
     };
   }
   function removeOptimisticBlock(id) {
@@ -105,8 +105,8 @@
     countEl.hidden = count === 0;
     countEl.textContent = count > 99 ? '99+' : String(count);
     btn.classList.toggle('has-pending', count > 0);
-    const label = count > 0 ? `${count} 项等待人工处理` : '没有等待人工处理的内容';
-    btn.title = count > 0 ? `${label} · 点击打开通知中心` : `${label} · 点击打开通知中心`;
+    const label = count > 0 ? `${count} waiting for human action` : 'No items waiting for human action';
+    btn.title = count > 0 ? `${label} · Click to open notification center` : `${label} · Click to open notification center`;
     btn.setAttribute('aria-label', label);
   }
 
@@ -131,26 +131,26 @@
 
   function decisionLabel(item) {
     const allow = item.decision === 'allow';
-    if (item.timeout) return allow ? '继续等待' : '终止工具';
-    return allow ? '允许执行' : '拒绝执行';
+    if (item.timeout) return allow ? 'Keep waiting' : 'Terminate tool';
+    return allow ? 'Allow' : 'Deny';
   }
 
   function renderNotificationCenter() {
     if (!notifyBody) return;
     const parts = [];
     if (pendingItems.length) {
-      parts.push(`<div class="notify-section-title">等待人工处理 <em>${pendingItems.length}</em></div><div class="notify-pending-list">${pendingItems.map((item, index) => {
-        const kind = item.type === 'approval' ? '工具审批' : (item.type === 'question' ? '提问' : '等待');
+      parts.push(`<div class="notify-section-title">Waiting for human action <em>${pendingItems.length}</em></div><div class="notify-pending-list">${pendingItems.map((item, index) => {
+        const kind = item.type === 'approval' ? 'Tool approval' : (item.type === 'question' ? 'Question' : 'Waiting');
         const sub = [item.projectName, item.conversationTitle, formatNotifyTime(item.createdAt)].filter(Boolean).join(' · ');
         return `<button class="notify-pending-item" type="button" data-notify-pending="${index}"><span class="notify-pending-main"><span class="notify-pending-title">${dom.esc(item.title || item.blockId || '')}</span><span class="notify-pending-sub">${dom.esc(sub)}</span></span><span class="notify-pending-kind">${dom.esc(kind)}</span></button>`;
       }).join('')}</div>`);
     }
     const approvals = notificationItems.filter(item => item && item.type === 'approval');
-    parts.push(`<div class="notify-section-title">审批过的命令 <em>${approvals.length}</em></div>`);
+    parts.push(`<div class="notify-section-title">Approved commands <em>${approvals.length}</em></div>`);
     if (!notificationsLoaded && notificationsLoading) {
-      parts.push('<div class="notify-empty">读取中…</div>');
+      parts.push('<div class="notify-empty">Loading…</div>');
     } else if (!approvals.length) {
-      parts.push('<div class="notify-empty">暂无审批记录</div>');
+      parts.push('<div class="notify-empty">No approval history</div>');
     } else {
       parts.push(`<div class="notify-approval-list">${approvals.map(item => {
         const decision = decisionLabel(item);
@@ -162,7 +162,7 @@
             <span class="notify-time">${dom.esc(formatNotifyTime(item.createdAt))}</span>
           </div>
           ${target ? `<div class="notify-approval-target" title="${dom.esc(target)}">${dom.esc(target)}</div>` : ''}
-          <pre class="notify-command">${dom.esc(item.command || '（无参数）')}</pre>
+          <pre class="notify-command">${dom.esc(item.command || '(no arguments)')}</pre>
         </div>`;
       }).join('')}</div>`);
     }
@@ -332,7 +332,7 @@
       });
     } catch (error) {
       if (seq !== conversationSelectSeq) return;
-      toast(error.message || '加载工作区失败');
+      toast(error.message || 'Failed to load workspace');
     }
   }
 
@@ -369,7 +369,7 @@
     YAH.questionDrawer.render();
     syncGoalView();
     if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
-    toast('已创建分叉任务', 'success');
+    toast('Forked workspace created', 'success');
   }
 
   function handleNoteSent(res) {
@@ -442,36 +442,36 @@
     if (!blockId) return;
     if (window.yah?.openWorktreeFolder) {
       const res = await window.yah.openWorktreeFolder({ blockId }).catch(error => ({ ok: false, error: error?.message || String(error) }));
-      if (res && res.ok === false) toast(res.error || '打开链 worktree 文件夹失败');
+      if (res && res.ok === false) toast(res.error || 'Failed to open chain worktree folder');
       return;
     }
     try {
       const res = await api.getBlockWorktree(blockId);
       if (res?.path) toast(res.path, 'success');
     } catch (error) {
-      toast(error.message || '打开链 worktree 文件夹失败');
+      toast(error.message || 'Failed to open chain worktree folder');
     }
   }
 
   async function openWorkspaceFolder(conversationId) {
     if (!conversationId) return;
     const matched = findRootInProjects(conversationId);
-    if (!matched) { toast('找不到工作区'); return; }
-    if (matched.project?.kind === 'rhsi') { toast('RHSI 项目没有工作区目录'); return; }
+    if (!matched) { toast('Workspace not found'); return; }
+    if (matched.project?.kind === 'rhsi') { toast('RHSI project has no workspace directory'); return; }
     let path = String(matched.root?.workspaceDir || '');
     if (!path) {
       try {
         const res = await api.getConversationWorkspace(conversationId);
         path = String(res?.path || '');
       } catch (error) {
-        toast(error.message || '读取工作区目录失败');
+        toast(error.message || 'Failed to read workspace directory');
         return;
       }
     }
-    if (!path) { toast('读取工作区目录失败'); return; }
+    if (!path) { toast('Failed to read workspace directory'); return; }
     if (window.yah?.openWorktreePath) {
       const res = await window.yah.openWorktreePath({ path }).catch(error => ({ ok: false, error: error?.message || String(error) }));
-      if (res && res.ok === false) toast(res.error || '打开工作区文件夹失败');
+      if (res && res.ok === false) toast(res.error || 'Failed to open workspace folder');
       return;
     }
     toast(path, 'success');
@@ -551,7 +551,7 @@
   /* ---------- workspaces + chains + Space dock ---------- */
   async function createTask(projectId, agentId = '', agentName = '') {
     const pid = projectId || currentProjectId();
-    if (!pid) { toast('请先创建或选择一个项目'); return; }
+    if (!pid) { toast('Create or select a project first'); return; }
     const seq = ++conversationSelectSeq;
     closeAutomationView();
     try {
@@ -568,10 +568,10 @@
       YAH.canvas.render();
       YAH.questionDrawer.render();
       syncGoalView();
-      if (agentName) toast(`${agentName} 已创建新链`, 'success');
-      else toast(`已创建 ${res.conversation.title || '工作区'}`, 'success');
+      if (agentName) toast(`${agentName} created a new chain`, 'success');
+      else toast(`Created ${res.conversation.title || 'workspace'}`, 'success');
     } catch (error) {
-      toast(error.message || '创建工作区失败');
+      toast(error.message || 'Failed to create workspace');
     }
   }
 
@@ -580,7 +580,7 @@
   // yet, create a workspace together with its first Orchestrator chain.
   async function createChain() {
     const pid = currentProjectId();
-    if (!pid) { toast('请先创建或选择一个项目'); return; }
+    if (!pid) { toast('Create or select a project first'); return; }
     const conv = S.conversation;
     if (!conv) {
       await createTask(pid, 'orch');
@@ -601,9 +601,9 @@
       YAH.canvas.render();
       YAH.questionDrawer.render();
       if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true }));
-      toast('已创建新链', 'success');
+      toast('New chain created', 'success');
     } catch (error) {
-      toast(error.message || '创建链失败');
+      toast(error.message || 'Failed to create chain');
     }
   }
 
@@ -626,9 +626,9 @@
       YAH.canvas.render();
       YAH.questionDrawer.render();
       if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true }));
-      toast(`${agentName || 'Agent'} 节点已添加到当前画布`, 'success');
+      toast(`${agentName || 'Agent'} node added to the current canvas`, 'success');
     } catch (error) {
-      toast(error.message || '添加 Agent 节点失败');
+      toast(error.message || 'Failed to add Agent node');
     }
   }
 
@@ -642,7 +642,7 @@
   }
 
   function focusComposer() {
-    if (!currentProjectId()) { toast('请先创建或选择一个项目'); return; }
+    if (!currentProjectId()) { toast('Create or select a project first'); return; }
     autoGrowSpace();
     requestAnimationFrame(() => spaceInput.focus());
   }
@@ -657,7 +657,7 @@
     if (!text) { spaceInput.focus(); return; }
     const activeConv = S.conversation;
     const projectId = activeConv?.projectId || currentProjectId();
-    if (!projectId) { spaceError.textContent = '请先创建或选择一个项目'; return; }
+    if (!projectId) { spaceError.textContent = 'Create or select a project first'; return; }
     conversationSelectSeq += 1;
     closeAutomationView();
     spaceSubmitting = true;
@@ -682,12 +682,12 @@
         YAH.questionDrawer.render();
         if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: false }));
       }
-      toast('需求已提交到目标板', 'success');
+      toast('Requirement submitted to goal board', 'success');
       syncGoalView();
     } catch (error) {
       spaceInput.value = text;
       autoGrowSpace();
-      spaceError.textContent = error.message || '提交失败';
+      spaceError.textContent = error.message || 'Submission failed';
     } finally {
       spaceSubmitting = false;
       requestAnimationFrame(() => spaceInput.focus());
@@ -723,7 +723,7 @@
         if (S.conversation && res.conversation.id === S.conversation.id) replaceConversation(res.conversation);
       }
     } catch (error) {
-      toast(error.message || '提交失败');
+      toast(error.message || 'Submission failed');
       throw error;
     }
   }
@@ -760,9 +760,9 @@
       const res = await api.deleteBlock(blockId);
       await applyBlockDeletion(res);
       const count = Array.isArray(res.blockIds) ? res.blockIds.length : 1;
-      toast(`已删除 ${count} 个节点`, 'success');
+      toast(`Deleted ${count} nodes`, 'success');
     } catch (error) {
-      toast(error.message || '删除失败');
+      toast(error.message || 'Delete failed');
     }
   }
 
@@ -772,7 +772,7 @@
       const res = await api.stopBackgroundBlock(blockId);
       await applyBlockDeletion(res);
     } catch (error) {
-      toast(error.message || '中止后台任务失败');
+      toast(error.message || 'Failed to stop background task');
     }
   }
 
@@ -784,7 +784,7 @@
       else if (action === 'terminate') await api.terminateBlock(blockId);
       else if (action === 'redispatch') await api.redispatchBlock(blockId);
     } catch (error) {
-      const label = action === 'pause' ? '暂停失败' : action === 'terminate' ? '终止失败' : action === 'redispatch' ? '再次分派失败' : '重启失败';
+      const label = action === 'pause' ? 'Pause failed' : action === 'terminate' ? 'Terminate failed' : action === 'redispatch' ? 'Redispatch failed' : 'Restart failed';
       toast(error.message || label);
     }
   }
@@ -794,7 +794,7 @@
     if (!block || block.kind === 'agent') return;
     YAH.contextmenu.open([
       {
-        label: '删除',
+        label: 'Delete',
         icon: dom.ICONS.trash,
         danger: true,
         action: () => deleteNode(nodeId),
@@ -828,7 +828,7 @@
       }
       if (event.type === 'report') {
         const report = event.report || {};
-        toast(`收到完成报告：${report.title || '需求完成报告'}`, 'success');
+        toast(`Completion report received: ${report.title || 'Requirement completion report'}`, 'success');
         YAH.goalView?.onEvent?.(event);
         return;
       }
@@ -897,9 +897,9 @@
         if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
       } else if (event.type === 'approval-reminder') {
         refreshPending();
-        const tool = event.tool || '工具';
+        const tool = event.tool || 'Tool';
         const minutes = Math.max(1, Math.round((Number(event.elapsedMs) || 0) / 60000));
-        toast(`工具「${tool}」仍在等待你的决定（已等待 ${minutes} 分钟）：继续等待或终止工具`, 'warning');
+        toast(`Tool "${tool}" is still waiting for your decision (waited ${minutes} min): keep waiting or terminate the tool`, 'warning');
         YAH.questionDrawer?.render?.();
       }
     });
@@ -921,18 +921,18 @@
         YAH.canvas.render();
         YAH.questionDrawer.render();
         syncGoalView();
-        toast(`项目「${project.name}」已创建`, 'success');
+        toast(`Project "${project.name}" created`, 'success');
       } catch (error) { toast(error.message); }
     },
     onConversationRenamed: async conversation => {
       if (S.conversation && S.conversation.id === conversation.id) S.conversation.title = conversation.title;
       await refreshProjects();
-      toast('已重命名', 'success');
+      toast('Renamed', 'success');
     },
     onConversationPublished: async res => {
       await refreshProjects();
       const target = res?.targetBranch || '';
-      toast(res?.changed ? `工作区已发布到 ${target}` : `目标分支 ${target} 已是最新`, 'success');
+      toast(res?.changed ? `Workspace published to ${target}` : `Target branch ${target} is already up to date`, 'success');
     },
     onConversationDeleted: async conversationId => {
       const wasActive = S.activeConversationId === conversationId;
@@ -952,11 +952,11 @@
           YAH.canvas.render();
         }
       }
-      toast('工作区已删除', 'success');
+      toast('Workspace deleted', 'success');
     },
     onProjectRenamed: async project => {
       await refreshProjects();
-      toast(`项目已重命名为「${project.name}」`, 'success');
+      toast(`Project renamed to "${project.name}"`, 'success');
     },
     onProjectDeleted: async projectId => {
       const activeDeleted = S.activeProjectId === projectId;
@@ -979,7 +979,7 @@
           YAH.canvas.render();
         }
       }
-      toast('项目已删除', 'success');
+      toast('Project deleted', 'success');
     },
   });
 
@@ -997,20 +997,20 @@
       const matched = findRootInProjects(conversationId);
       const isRhsi = matched?.project?.kind === 'rhsi';
       const items = [
-        { label: '发布分支…', icon: dom.ICONS.publish, action: () => YAH.modals.openPublishConversation(conversationId) },
+        { label: 'Publish branch…', icon: dom.ICONS.publish, action: () => YAH.modals.openPublishConversation(conversationId) },
       ];
       if (!isRhsi) {
-        items.push({ label: '打开工作区目录', icon: dom.ICONS.folder, action: () => openWorkspaceFolder(conversationId) });
+        items.push({ label: 'Open workspace folder', icon: dom.ICONS.folder, action: () => openWorkspaceFolder(conversationId) });
       } else {
-        items.push({ label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameConversation(conversationId) });
+        items.push({ label: 'Rename', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameConversation(conversationId) });
       }
-      items.push({ label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteConversation(conversationId) });
+      items.push({ label: 'Delete', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteConversation(conversationId) });
       YAH.contextmenu.open(items, x, y);
     },
     onProjectContextMenu: (projectId, x, y) => {
       YAH.contextmenu.open([
-        { label: '重命名', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameProject(projectId) },
-        { label: '删除', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteProject(projectId) },
+        { label: 'Rename', icon: dom.ICONS.edit, action: () => YAH.modals.openRenameProject(projectId) },
+        { label: 'Delete', icon: dom.ICONS.trash, danger: true, action: () => YAH.modals.openDeleteProject(projectId) },
       ], x, y);
     },
     onOpenProjectAgent: projectId => openAgentConfigWindow('worker', projectId),
@@ -1179,7 +1179,7 @@
       finishBootPerf();
     } catch (error) {
       console.error(error);
-      toast(error.message || '启动失败');
+      toast(error.message || 'Failed to start');
     }
   }
 

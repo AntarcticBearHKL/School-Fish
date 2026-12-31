@@ -4,7 +4,7 @@ const { getDb, now, newId, parseArray, parseObject } = require('./connection');
 
 function parseSender(raw) {
   const value = parseObject(raw, {});
-  return Object.keys(value).length ? value : { kind: 'user', name: '用户' };
+  return Object.keys(value).length ? value : { kind: 'user', name: 'User' };
 }
 
 function normalizeCompactSkills(rows) {
@@ -16,7 +16,7 @@ function normalizeCompactSkills(rows) {
     const index = out.length + 1;
     out.push({
       id: String(row.id || newId('csk')),
-      name: String(row.name || row.title || `压缩 ${index}`).slice(0, 120),
+      name: String(row.name || row.title || `Compact ${index}`).slice(0, 120),
       content,
       sourceBlockIds: Array.isArray(row.sourceBlockIds) ? row.sourceBlockIds.map(String).filter(Boolean) : [],
       createdAt: Number(row.createdAt) || now(),
@@ -145,7 +145,7 @@ function createBlock(data = {}) {
   const skills = Array.isArray(data.skills) ? data.skills : [];
   const tools = Array.isArray(data.tools) ? data.tools.map(String) : [];
   const input = String(data.input ?? '');
-  const sender = data.sender && typeof data.sender === 'object' ? data.sender : { kind: 'user', name: '用户' };
+  const sender = data.sender && typeof data.sender === 'object' ? data.sender : { kind: 'user', name: 'User' };
   const inputMeta = data.inputMeta && typeof data.inputMeta === 'object' ? data.inputMeta : {};
   const kind = data.kind === 'compact' ? 'compact'
     : data.kind === 'agent' ? 'agent'

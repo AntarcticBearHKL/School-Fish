@@ -41,11 +41,11 @@ function validateEnv(input) {
     const rawKey = String(item.key ?? item.name ?? '').trim();
     const rawValue = String(item.value ?? '').trim();
     if (!rawKey && !rawValue) continue;
-    if (!rawKey) throw Object.assign(new Error('变量名不能为空'), { status: 400 });
+    if (!rawKey) throw Object.assign(new Error('Variable name cannot be empty'), { status: 400 });
     if (!/^[A-Za-z0-9_.-]{1,64}$/.test(rawKey)) {
-      throw Object.assign(new Error(`变量名只能包含字母、数字、下划线、点或短横线：${rawKey}`), { status: 400 });
+      throw Object.assign(new Error(`Variable name may only contain letters, digits, underscores, dots, or hyphens: ${rawKey}`), { status: 400 });
     }
-    if (seen.has(rawKey)) throw Object.assign(new Error(`变量名重复：${rawKey}`), { status: 400 });
+    if (seen.has(rawKey)) throw Object.assign(new Error(`Duplicate variable name: ${rawKey}`), { status: 400 });
     seen.add(rawKey);
     out.push({ key: rawKey, value: rawValue.slice(0, 8000) });
   }
@@ -58,7 +58,7 @@ function defaultEnvForProject(project) {
     .filter(Boolean);
   const existing = dirs.find(isDirectory);
   const workspace = existing ? path.resolve(existing) : process.cwd();
-  const dirsText = dirs.length ? dirs.join('；') : workspace;
+  const dirsText = dirs.length ? dirs.join('; ') : workspace;
   return [
     { key: 'project_name', value: String(project?.name || '') },
     { key: 'project_dirs', value: dirsText },

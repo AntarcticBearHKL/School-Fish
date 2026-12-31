@@ -193,7 +193,7 @@
     nodeEls.clear();
     nodesEl.innerHTML = '';
     edgesEl.innerHTML = '';
-    emptyEl.textContent = message || '暂无被压缩的节点';
+    emptyEl.textContent = message || 'No compact nodes';
     emptyEl.classList.remove('hidden');
     world.style.width = '0px';
     world.style.height = '0px';
@@ -204,8 +204,8 @@
     edgesEl.innerHTML = '';
     if (!blocks.length) {
       const count = Array.isArray(compact?.compactSkills) ? compact.compactSkills.length : 0;
-      captionEl.textContent = compact ? `压缩节点 · ${count} 条压缩 Skill · 0 个压缩节点` : '';
-      showEmpty('暂无被压缩的节点');
+      captionEl.textContent = compact ? `Compact nodes · ${count} Compact Skills · 0 compact nodes` : '';
+      showEmpty('No compact nodes');
       return;
     }
     emptyEl.classList.add('hidden');
@@ -234,8 +234,8 @@
     drawEdges();
     const count = Array.isArray(compact?.compactSkills) ? compact.compactSkills.length : 0;
     const names = (compact?.compactSkills || []).map(row => row.name).filter(Boolean);
-    const nameText = names.length ? `（${names.slice(0, 2).join(' / ')}${names.length > 2 ? ` 等 ${names.length} 条` : ''}）` : '';
-    captionEl.textContent = `压缩节点 · ${count} 条压缩 Skill${nameText} · ${blocks.length} 个压缩节点`;
+    const nameText = names.length ? ` (${names.slice(0, 2).join(' / ')}${names.length > 2 ? ` +${names.length - 2} more` : ''})` : '';
+    captionEl.textContent = `Compact nodes · ${count} Compact Skills${nameText} · ${blocks.length} compact nodes`;
     fitView();
   }
   async function load() {
@@ -244,10 +244,10 @@
       const res = await api.getCompactedBlocks(blockId);
       compact = res.compact || null;
       blocks = Array.isArray(res.blocks) ? res.blocks : [];
-      document.title = '压缩节点';
+      document.title = 'Compact Nodes';
       render();
     } catch (error) {
-      showEmpty(error?.message || '加载失败');
+      showEmpty(error?.message || 'Failed to load');
     }
   }
 
@@ -272,7 +272,7 @@
     else if (event.type === 'blocks.archived' && event.compactId === blockId) load();
     else if (event.type === 'blocks.deleted' && (event.blockIds || []).includes(blockId)) {
       compact = null;
-      showEmpty('压缩节点已删除');
+      showEmpty('Compact node deleted');
       captionEl.textContent = '';
     }
   });

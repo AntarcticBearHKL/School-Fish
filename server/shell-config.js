@@ -85,7 +85,7 @@ function gitBashStatus() {
       root,
       path: '',
       version: '',
-      error: '内置 Git Bash 仅在 Windows 版本中使用',
+      error: 'Bundled Git Bash is only used on Windows',
     };
   }
   const exe = bundledGitBashPath();
@@ -97,7 +97,7 @@ function gitBashStatus() {
       root,
       path: '',
       version: '',
-      error: `未找到内置 Git Bash：${root}`,
+      error: `Bundled Git Bash not found: ${root}`,
     };
   }
   const version = readGitBashVersion();
@@ -173,7 +173,7 @@ async function checkGitBashLatest(options = {}) {
         };
       })
       .filter(item => item.parsed && item.hasPortable);
-    if (!candidates.length) throw new Error('未找到官方 Git Bash 发布包');
+    if (!candidates.length) throw new Error('Official Git Bash release package not found');
     candidates.sort((a, b) => compareVersions(b.parsed, a.parsed));
     const latest = candidates[0];
     const currentParsed = parseGitBashVersion(current.version);
@@ -201,8 +201,8 @@ async function checkGitBashLatest(options = {}) {
     };
   } catch (error) {
     const message = error?.name === 'AbortError'
-      ? '检查更新超时，请稍后重试'
-      : String(error?.message || error || '检查更新失败');
+      ? 'Update check timed out; please try again later'
+      : String(error?.message || error || 'Update check failed');
     return {
       ok: false,
       checkedAt: Date.now(),
@@ -234,7 +234,7 @@ function resolveShell() {
       return {
         ok: false,
         type: 'git-bash',
-        error: `未找到内置 Git Bash：请恢复 ${BUNDLED_GIT_ROOT}`,
+        error: `Bundled Git Bash not found: please restore ${BUNDLED_GIT_ROOT}`,
       };
     }
     return { ok: true, type: 'git-bash', mode: 'posix', path: exe, label: 'Git Bash', bundled: true };

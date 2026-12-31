@@ -67,14 +67,14 @@ function createRawRequirement(input = {}) {
       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`).run(
     id, projectId, conversationId, String(input.sourceBlockId || ''), clip(text, 20000), ts, ts
   );
-  // Every requirement immediately gets one open "分析需求" goal under it so
+  // Every requirement immediately gets one open "Analyze Requirement" goal under it so
   // any chain can claim it and decompose the requirement into more goals.
   createGoal({
     projectId,
     conversationId,
     rawRequirementId: id,
-    title: '分析需求',
-    description: '阅读这条原始需求，把它拆解为清晰的解耦目标并用 add_goals 写回目标板；完成后用 complete_goal 完成本目标。',
+    title: 'Analyze Requirement',
+    description: 'Read this raw requirement, break it down into clear, decoupled goals, and write them back to the goal board with add_goals; when done, complete this goal with complete_goal.',
     sourceBlockId: String(input.sourceBlockId || ''),
   });
   return getRawRequirement(id);
@@ -140,7 +140,7 @@ function syncRequirementStatus(rawRequirementId) {
     if (raw.status === 'done') return raw;
     return updateRawRequirement(raw.id, {
       status: 'done',
-      completionNote: raw.completionNote || `需求下的 ${rows.length} 个目标已全部完成`,
+      completionNote: raw.completionNote || `All ${rows.length} goals under this requirement are complete`,
     });
   }
   if (raw.status === 'cancelled') return raw;
@@ -230,12 +230,12 @@ function claimGoal(goalId, input = {}) {
   const conversationId = String(input.conversationId || '').trim();
   const blockId = String(input.blockId || '').trim();
   if (!chainId) throw new Error('chainId is required to claim a goal');
-  if (current.status === 'done') throw new Error('目标已完成，不能认领');
+  if (current.status === 'done') throw new Error('Goal is already done and cannot be claimed');
   if (current.status === 'cancelled' || current.status === 'blocked') {
-    throw new Error(`目标当前状态为 ${current.status}，不能认领`);
+    throw new Error(`Goal is in status ${current.status} and cannot be claimed`);
   }
   if (current.status === 'doing' && current.claimedByChainId && current.claimedByChainId !== chainId) {
-    throw new Error(`目标已被其他链认领（${current.claimedByChainId}）`);
+    throw new Error(`Goal is already claimed by another chain (${current.claimedByChainId})`);
   }
   const ts = now();
   const leaseMs = Math.max(60000, Number(input.leaseMs) || DEFAULT_CLAIM_LEASE_MS);
@@ -262,10 +262,10 @@ function claimGoal(goalId, input = {}) {
 function releaseGoal(goalId, input = {}) {
   const current = getGoal(goalId);
   if (!current) throw Object.assign(new Error('goal not found'), { status: 404 });
-  if (current.status === 'done') throw new Error('目标已完成，不能释放');
+  if (current.status === 'done') throw new Error('Goal is already done and cannot be released');
   const chainId = String(input.chainId || '').trim();
   if (current.status === 'doing' && current.claimedByChainId && chainId && current.claimedByChainId !== chainId) {
-    throw new Error(`目标不属于当前链（认领链：${current.claimedByChainId}）`);
+    throw new Error(`Goal does not belong to the current chain (claimed by chain: ${current.claimedByChainId})`);
   }
   const ts = now();
   getDb().prepare(`UPDATE goals SET
@@ -281,7 +281,7 @@ function completeGoal(goalId, input = {}) {
   if (current.status === 'done') return current;
   const chainId = String(input.chainId || '').trim();
   if (current.status === 'doing' && current.claimedByChainId && chainId && current.claimedByChainId !== chainId) {
-    throw new Error(`目标由其他链认领（${current.claimedByChainId}），不能由当前链完成`);
+    throw new Error(`Goal is claimed by another chain (${current.claimedByChainId}) and cannot be completed by the current chain`);
   }
   const ts = now();
   const progressNote = input.note !== undefined

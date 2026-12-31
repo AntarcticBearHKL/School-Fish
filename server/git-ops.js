@@ -174,14 +174,14 @@ function fastForwardMain(workspace, branch, targetOid, expectedOld) {
     const res = run(workspace, [...identityArgs(workspace), 'merge', '--ff-only', targetOid], { timeout: 90000 });
     const after = revParse(workspace, `refs/heads/${branch}`);
     if (!res.ok || after !== targetOid) {
-      return { ok: false, moved: false, mainBefore: before, mainAfter: after, error: res.text || '主分支所在工作区无法快进（可能有未提交改动）' };
+      return { ok: false, moved: false, mainBefore: before, mainAfter: after, error: res.text || 'Workspace containing the main branch cannot fast-forward (it may have uncommitted changes)' };
     }
     return { ok: true, mainBefore: before, mainAfter: after, checkedOut: true };
   }
   const res = run(workspace, ['update-ref', `refs/heads/${branch}`, targetOid, before]);
   const after = revParse(workspace, `refs/heads/${branch}`);
   if (!res.ok || after !== targetOid) {
-    return { ok: false, moved: after !== before, mainBefore: before, mainAfter: after, error: res.text || '主分支更新失败（可能被其他操作改动）' };
+    return { ok: false, moved: after !== before, mainBefore: before, mainAfter: after, error: res.text || 'Failed to update the main branch (it may have been changed by another operation)' };
   }
   return { ok: true, mainBefore: before, mainAfter: after, checkedOut: false };
 }

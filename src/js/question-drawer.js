@@ -39,7 +39,7 @@
       }).filter(Boolean) : [];
       return { question: String(source.question || source.text || ''), options };
     }).filter(item => item.question);
-    return questions.length ? questions : [{ question: '请补充信息', options: [] }];
+    return questions.length ? questions : [{ question: 'Please provide more information', options: [] }];
   }
 
   // The canvas drawer handles both pending types with the same bottom-sheet
@@ -146,43 +146,43 @@
     textEl.textContent = question.question || '';
     answerEl.style.display = '';
     answerEl.value = custom ? answer : '';
-    answerEl.placeholder = hasOptions ? '或输入自定义回答…' : '输入回答…';
+    answerEl.placeholder = hasOptions ? 'Or type a custom answer…' : 'Type your answer…';
     renderOptions(question, mode === 'option' ? answer : '', custom);
     errorEl.textContent = '';
     updateDots();
-    refuseBtn.textContent = '拒绝回答';
-    prevBtn.textContent = '上一题';
+    refuseBtn.textContent = 'Decline to Answer';
+    prevBtn.textContent = 'Previous';
     prevBtn.style.visibility = questions.length > 1 ? 'visible' : 'hidden';
-    nextBtn.textContent = draft.index >= questions.length - 1 ? '提交回答' : '下一题';
+    nextBtn.textContent = draft.index >= questions.length - 1 ? 'Submit Answers' : 'Next';
     setBusy(false);
   }
 
   function renderApproval() {
     if (!active) return;
     const pending = active.pending;
-    const tool = String(pending?.payload?.tool || '工具');
+    const tool = String(pending?.payload?.tool || 'tool');
     const args = pending?.payload?.arguments ?? {};
     const timeout = pending?.payload?.timeout;
     let argsText;
     try { argsText = JSON.stringify(args, null, 2); } catch (_) { argsText = String(args); }
-    if (argsText === '{}' || argsText === 'undefined' || argsText === 'null') argsText = '（无参数）';
+    if (argsText === '{}' || argsText === 'undefined' || argsText === 'null') argsText = '(No arguments)';
     if (timeout) {
       const seconds = Math.max(1, Math.round((Number(timeout.ms) || 0) / 1000));
-      progressEl.textContent = '执行超时';
-      textEl.textContent = `工具「${tool}」已运行超过 ${seconds} 秒仍未结束，是否继续等待？`;
+      progressEl.textContent = 'Execution Timed Out';
+      textEl.textContent = `Tool "${tool}" has been running for over ${seconds} seconds without finishing. Keep waiting?`;
     } else {
-      progressEl.textContent = '工具审核';
-      textEl.textContent = `允许执行工具「${tool}」吗？`;
+      progressEl.textContent = 'Tool Review';
+      textEl.textContent = `Allow tool "${tool}" to run?`;
     }
     optionsEl.style.display = '';
-    optionsEl.innerHTML = `<div class="approval-box"><div class="approval-head"><span class="approval-label">工具</span><span class="approval-name">${esc(tool)}</span></div><pre class="approval-args">${esc(argsText)}</pre></div>`;
+    optionsEl.innerHTML = `<div class="approval-box"><div class="approval-head"><span class="approval-label">Tool</span><span class="approval-name">${esc(tool)}</span></div><pre class="approval-args">${esc(argsText)}</pre></div>`;
     answerEl.style.display = 'none';
     answerEl.value = '';
     errorEl.textContent = '';
     dotsEl.innerHTML = '';
-    refuseBtn.textContent = timeout ? '终止工具' : '拒绝';
+    refuseBtn.textContent = timeout ? 'Stop Tool' : 'Deny';
     prevBtn.style.visibility = 'hidden';
-    nextBtn.textContent = timeout ? '继续等待' : '允许执行';
+    nextBtn.textContent = timeout ? 'Keep Waiting' : 'Allow';
     setBusy(false);
   }
 
@@ -232,7 +232,7 @@
     active.draft.answers[draftIndex] = option.label;
     active.draft.modes[draftIndex] = 'option';
     answerEl.value = '';
-    answerEl.placeholder = Array.isArray(question.options) && question.options.length ? '或输入自定义回答…' : '输入回答…';
+    answerEl.placeholder = Array.isArray(question.options) && question.options.length ? 'Or type a custom answer…' : 'Type your answer…';
     renderOptions(question, option.label, false);
     updateDots();
     errorEl.textContent = '';
@@ -245,12 +245,12 @@
       if (!String(draft.answers[i] || '').trim()) {
         draft.index = i;
         renderPage();
-        errorEl.textContent = '请先回答所有问题。';
+        errorEl.textContent = 'Please answer all questions first.';
         answerEl.focus();
         return;
       }
     }
-    const answer = questions.map((item, index) => `${item.question || `问题 ${index + 1}`}：${String(draft.answers[index]).trim()}`).join('\n');
+    const answer = questions.map((item, index) => `${item.question || `Question ${index + 1}`}: ${String(draft.answers[index]).trim()}`).join('\n');
     submitted.set(pending.id, block.id);
     setBusy(true);
     errorEl.textContent = '';
@@ -262,7 +262,7 @@
     } catch (error) {
       submitted.delete(pending.id);
       setBusy(false);
-      errorEl.textContent = error.message || '提交回答失败';
+      errorEl.textContent = error.message || 'Failed to submit answer';
     }
   }
 
@@ -284,8 +284,8 @@
       setBusy(false);
       const timedOut = !!pending.payload?.timeout;
       errorEl.textContent = error.message || (decision === 'allow'
-        ? (timedOut ? '继续等待失败' : '允许执行失败')
-        : (timedOut ? '终止工具失败' : '拒绝执行失败'));
+        ? (timedOut ? 'Failed to keep waiting' : 'Failed to allow execution')
+        : (timedOut ? 'Failed to stop tool' : 'Failed to deny execution'));
     }
   }
 
@@ -297,14 +297,14 @@
     setBusy(true);
     errorEl.textContent = '';
     try {
-      await callbacks.onResolve?.(block.id, { pendingId: pending.id, answer: '用户拒绝回答' });
+      await callbacks.onResolve?.(block.id, { pendingId: pending.id, answer: 'User declined to answer' });
       drafts.delete(key);
       close();
       render();
     } catch (error) {
       submitted.delete(pending.id);
       setBusy(false);
-      errorEl.textContent = error.message || '提交失败';
+      errorEl.textContent = error.message || 'Submission failed';
     }
   }
 
@@ -342,7 +342,7 @@
     saveCurrentAnswer();
     const current = String(active.draft.answers[active.draft.index] || '').trim();
     if (!current) {
-      errorEl.textContent = '请先回答当前问题。';
+      errorEl.textContent = 'Please answer the current question first.';
       if (active.draft.modes[active.draft.index] !== 'option') answerEl.focus();
       return;
     }

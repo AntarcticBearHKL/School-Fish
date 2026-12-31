@@ -164,8 +164,8 @@ function prepareThreadDependencies(block) {
     const merged = gitOps.mergeInto(targetPath, depBranch, { message: `YAH: merge prerequisite ${depId} into ${block.id}` });
     if (!merged.ok) {
       try { gitOps.abortMerge(targetPath); } catch (_) {}
-      const reason = merged.error || (Array.isArray(merged.files) && merged.files.length ? `冲突文件：${merged.files.join('、')}` : 'merge failed');
-      return `前置任务 ${depId} 的分支 ${depBranch} 无法合入当前任务：${reason}`;
+      const reason = merged.error || (Array.isArray(merged.files) && merged.files.length ? `Conflicting files: ${merged.files.join(', ')}` : 'merge failed');
+      return `Branch ${depBranch} of prerequisite task ${depId} cannot be merged into the current task: ${reason}`;
     }
   }
   return '';
@@ -211,7 +211,7 @@ function wakeThreadDependents(block) {
     if (states.some(state => state === 'failed' || state === 'paused')) {
       const failed = store.updateBlock(sibling.id, {
         status: 'error',
-        error: `前置任务未成功完成（${deps.join('、')}），依赖任务无法启动`,
+        error: `Prerequisite tasks did not complete successfully (${deps.join(', ')}); dependent task cannot start`,
         endedAt: Date.now(),
       });
       if (failed) {
@@ -349,7 +349,7 @@ async function resumeBlock(blockId, pending, resolution) {
 
 // A timed-out tool keeps running while the timeout approval is shown. If it
 // settles before the user answers, the real outcome takes priority over the
-// review: automatically resume the waiting Block (equivalent to 继续等待) and
+// review: automatically resume the waiting Block (equivalent to "Continue Waiting") and
 // clear the pending prompt. The brief retry covers the tiny gap between the
 // tool settling and the Block record being persisted as waiting.
 function autoResumeTimedOutCall(blockId, pendingId, callId) {
@@ -469,7 +469,7 @@ function scheduleTimeoutReminder(block, pending) {
         timeoutReminders.delete(blockId);
         return;
       }
-      const tool = String(pending.payload?.tool || '工具');
+      const tool = String(pending.payload?.tool || 'Tool');
       const convRow = store.getConversationRow(fresh.conversationId);
       const project = convRow ? store.getProject(convRow.project_id) : null;
       events.publish({
@@ -854,14 +854,14 @@ async function redispatchBlock(blockId) {
     throw Object.assign(new Error('only Orchestrator blocks can redispatch'), { status: 400 });
   }
   if (block.status !== 'done' || block.inputMeta?.terminated) {
-    throw Object.assign(new Error('只有已完成的 Orchestrator 可以再次分派并行任务'), { status: 409 });
+    throw Object.assign(new Error('Only a completed Orchestrator can dispatch parallel tasks again'), { status: 409 });
   }
   const meta = { ...(block.inputMeta || {}) };
   const currentGroupId = String(meta.dispatchGroupId || '').trim();
-  if (currentGroupId) throw Object.assign(new Error('该 Orchestrator 已分派过后续并行任务'), { status: 409 });
+  if (currentGroupId) throw Object.assign(new Error('This Orchestrator has already dispatched follow-up parallel tasks'), { status: 409 });
   const childGroup = store.listBlocks(block.conversationId, { compact: true })
     .find(item => item && item.kind === 'group' && item.parentBlockId === block.id);
-  if (childGroup) throw Object.assign(new Error('该 Orchestrator 已分派过后续并行任务'), { status: 409 });
+  if (childGroup) throw Object.assign(new Error('This Orchestrator has already dispatched follow-up parallel tasks'), { status: 409 });
   delete meta.pausedAt;
   delete meta.pauseRequestedAt;
   delete meta.restartPending;
@@ -872,7 +872,7 @@ async function redispatchBlock(blockId) {
   store.updateBlock(blockId, { inputMeta: meta, pending: null, error: null, endedAt: null });
   blockRunner.publishBlock(store.getBlock(blockId));
   publishProjects();
-  const message = '请基于当前分支的最新状态，再次调用 dispatch_tasks 分派下一轮并行任务。';
+  const message = 'Based on the latest state of the current branch, call dispatch_tasks again to dispatch the next round of parallel tasks.';
   const run = continueBlock(blockId, message);
   if (run && typeof run.catch === 'function') run.catch(error => console.error('redispatch continuation failed:', error?.message || error));
   await new Promise(resolve => setImmediate(resolve));

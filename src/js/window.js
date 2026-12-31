@@ -163,8 +163,8 @@
     function formatTiming(ms, totalMs) {
       const value = Math.max(0, Number(ms) || 0);
       const seconds = formatSeconds(value);
-      const amount = value >= 60000 ? `${dom.formatDuration(value)}（${seconds}）` : seconds;
-      return `${amount}，${formatPercent(value, totalMs)}`;
+      const amount = value >= 60000 ? `${dom.formatDuration(value)} (${seconds})` : seconds;
+      return `${amount}, ${formatPercent(value, totalMs)}`;
     }
 
     function formatDateTime(ts) {
@@ -248,14 +248,14 @@
     function rowMetaHtml(info) {
       const data = info || {};
       const cells = [
-        ['输入 token', data.inputTokens == null ? '—' : formatNumber(data.inputTokens)],
-        ['输出 token', data.outputTokens == null ? '—' : formatNumber(data.outputTokens)],
-        ['命中 token', data.cacheHitTokens == null ? '—' : formatNumber(data.cacheHitTokens)],
-        ['命中率', data.hitRate == null ? '—' : `${data.hitRate}%`],
-        ['首字延迟', data.firstTokenMs == null ? '—' : dom.formatDuration(data.firstTokenMs)],
-        ['速度', formatSpeed(data.speed)],
+        ['Input tokens', data.inputTokens == null ? '—' : formatNumber(data.inputTokens)],
+        ['Output tokens', data.outputTokens == null ? '—' : formatNumber(data.outputTokens)],
+        ['Cached tokens', data.cacheHitTokens == null ? '—' : formatNumber(data.cacheHitTokens)],
+        ['Cache hit rate', data.hitRate == null ? '—' : `${data.hitRate}%`],
+        ['Time to first token', data.firstTokenMs == null ? '—' : dom.formatDuration(data.firstTokenMs)],
+        ['Speed', formatSpeed(data.speed)],
       ];
-      return `<div class="row-meta"><div class="row-meta-head"><span>本行信息</span></div><div class="row-meta-grid">${cells.map(([label, value]) => `<div class="row-meta-cell"><span class="row-meta-label">${esc(label)}</span><span class="row-meta-value">${esc(value)}</span></div>`).join('')}</div></div>`;
+      return `<div class="row-meta"><div class="row-meta-head"><span>Row info</span></div><div class="row-meta-grid">${cells.map(([label, value]) => `<div class="row-meta-cell"><span class="row-meta-label">${esc(label)}</span><span class="row-meta-value">${esc(value)}</span></div>`).join('')}</div></div>`;
     }
 
     function nodeTabHtml(target) {
@@ -264,40 +264,40 @@
       const allCalls = Array.isArray(calls) ? calls : [];
       const phaseCalls = phase => allCalls.filter(call => (call.phase || 'work') === phase).length;
       const rows = [
-        ['节点 ID', target.id],
-        ['父节点', target.parentBlockId || '—'],
-        ['对话 ID', target.conversationId || '—'],
-        ['类型 / 状态', `${target.kind || 'task'} · ${dom.statusLabel(target.status, target)}`],
-        ['循环调用（工作）', `${Number(stats.rounds) || phaseCalls('work')} 轮`],
-        ['创建时间', formatDateTime(target.createdAt)],
-        ['开始时间', formatDateTime(target.startedAt)],
-        ['结束时间', formatDateTime(target.endedAt)],
-        ['耗时', formatTiming(info.durationMs, info.durationMs)],
-        ['模型耗时', formatTiming(info.modelDurationMs, info.durationMs)],
-        ['首字延迟合计', formatTiming(info.firstTokenTotalMs, info.durationMs)],
-        ['模型输出文字耗时', formatTiming(info.outputDurationMs, info.durationMs)],
+        ['Node ID', target.id],
+        ['Parent node', target.parentBlockId || '—'],
+        ['Conversation ID', target.conversationId || '—'],
+        ['Type / Status', `${target.kind || 'task'} · ${dom.statusLabel(target.status, target)}`],
+        ['Loop calls (work)', `${Number(stats.rounds) || phaseCalls('work')} rounds`],
+        ['Created', formatDateTime(target.createdAt)],
+        ['Started', formatDateTime(target.startedAt)],
+        ['Ended', formatDateTime(target.endedAt)],
+        ['Duration', formatTiming(info.durationMs, info.durationMs)],
+        ['Model time', formatTiming(info.modelDurationMs, info.durationMs)],
+        ['Total time to first token', formatTiming(info.firstTokenTotalMs, info.durationMs)],
+        ['Model output time', formatTiming(info.outputDurationMs, info.durationMs)],
         ['Tool call time', formatTiming(info.toolDurationMs, info.durationMs)],
-        ['模型轮次', String(info.rounds)],
-        ['Tool calls', `${info.toolCalls} 次（失败 ${info.toolFailures}）`],
-        ['输入 token', `${formatNumber(info.inputTokens)}（命中 ${formatNumber(info.inputHit)} / 未命中 ${formatNumber(info.inputMiss)}）`],
-        ['输出 token', `${formatNumber(info.outputTokens)}（推理 ${formatNumber(info.reasoningTokens)}）`],
-        ['命中 token', formatNumber(info.cacheHitTokens)],
-        ['命中率', info.hitRate == null ? '—' : `${info.hitRate}%`],
-        ['平均首字延迟', info.firstTokenMs == null ? '—' : dom.formatDuration(info.firstTokenMs)],
-        ['平均速度', formatSpeed(info.speed)],
+        ['Model rounds', String(info.rounds)],
+        ['Tool calls', `${info.toolCalls} (${info.toolFailures} failed)`],
+        ['Input tokens', `${formatNumber(info.inputTokens)} (cached ${formatNumber(info.inputHit)} / uncached ${formatNumber(info.inputMiss)})`],
+        ['Output tokens', `${formatNumber(info.outputTokens)} (reasoning ${formatNumber(info.reasoningTokens)})`],
+        ['Cached tokens', formatNumber(info.cacheHitTokens)],
+        ['Cache hit rate', info.hitRate == null ? '—' : `${info.hitRate}%`],
+        ['Avg. time to first token', info.firstTokenMs == null ? '—' : dom.formatDuration(info.firstTokenMs)],
+        ['Avg. speed', formatSpeed(info.speed)],
       ];
       const contextTokens = Number(stats.contextTokens) || 0;
       const contextPct = (contextTokens / 1000000) * 100;
-      rows.push(['当前上下文 / 1M', `${formatNumber(contextTokens)}（${contextPct > 0 && contextPct < 10 ? contextPct.toFixed(1) : Math.round(contextPct)}%）`]);
+      rows.push(['Current context / 1M', `${formatNumber(contextTokens)} (${contextPct > 0 && contextPct < 10 ? contextPct.toFixed(1) : Math.round(contextPct)}%)`]);
       const meta = target.inputMeta || {};
-      if (meta.title) rows.push(['节点标题', meta.title]);
+      if (meta.title) rows.push(['Node title', meta.title]);
       if (meta.worktreeId) rows.push(['Worktree', `${meta.worktreeId}${meta.worktreeBranch ? ` · ${meta.worktreeBranch}` : ''}`]);
       if (target.kind === 'task') {
         const state = target.summaryStatus === 'ready' ? 'ready' : target.summaryStatus === 'pending' ? 'generating' : target.summaryStatus === 'failed' ? 'failed' : '—';
         const tokenText = Number(target.summaryTokens) > 0 ? ` · ${formatNumber(target.summaryTokens)} tokens${target.summaryTokensEstimated ? ' (estimated)' : ''}` : '';
         rows.push(['Summary', `${state}${tokenText}${target.summaryModel ? ` · ${target.summaryModel}` : ''}`]);
-        rows.push(['审查', `${target.reviewed ? '已审查' : '未审查'} · ${Number(target.reviewCount) || 0} 次`]);
-        if (target.archivedAt) rows.push(['归档', `${formatDateTime(target.archivedAt)}${target.archiveGroupId ? ` · ${target.archiveGroupId}` : ''}`]);
+        rows.push(['Review', `${target.reviewed ? 'Reviewed' : 'Not reviewed'} · ${Number(target.reviewCount) || 0}×`]);
+        if (target.archivedAt) rows.push(['Archived', `${formatDateTime(target.archivedAt)}${target.archiveGroupId ? ` · ${target.archiveGroupId}` : ''}`]);
       }
       return `<div class="node-info">${rows.map(([label, value]) => `<div class="node-info-row"><span class="node-info-label">${esc(label)}</span><span class="node-info-value">${esc(value)}</span></div>`).join('')}</div>`;
     }
@@ -371,7 +371,7 @@
       const promptDocs = Array.isArray(promptPreview?.docs) ? promptPreview.docs : null;
       if (promptDocs && promptDocs.length) {
         promptDocs.forEach((doc, index) => {
-          const name = String(doc.name || doc.id || '提示词');
+          const name = String(doc.name || doc.id || 'Prompt');
           out.push(lazyTabHtml({
             key: `prompt:${doc.id || index}:${index}`,
             label: name,
@@ -393,7 +393,7 @@
         });
         if (block.kind === 'compact') {
           (Array.isArray(block.compactSkills) ? block.compactSkills : []).forEach((row, index) => {
-            const name = String(row?.name || '压缩 Skill');
+            const name = String(row?.name || 'Compact Skill');
             out.push(lazyTabHtml({
               key: `compact-skill:${block.id}:${index}`,
               label: name,
@@ -407,15 +407,15 @@
         ? block.inputMeta.groupInputs.filter(item => item && String(item.text || '').trim())
         : [];
       if (groupInputs.length) {
-        // One parallel result = one independent 输入 tab in the rail, in order.
+        // One parallel result = one independent Input tab in the rail, in order.
         groupInputs.forEach((item, index) => {
           const number = String(item.index || index + 1);
           const title = String(item.title || item.blockId || '');
-          out.push(lazyTabHtml({ key: `input:${index}`, label: `输入 ${number}`, info: overviewInfo }, () =>
-            `<div class="pane-rich group-input-lines"><div class="group-input-line"><div class="group-input-line-head">输入 ${esc(number)}${title ? ` · ${esc(title)}` : ''}</div><div class="group-input-line-body">${dom.rich(String(item.text || ''))}</div></div></div>`));
+          out.push(lazyTabHtml({ key: `input:${index}`, label: `Input ${number}`, info: overviewInfo }, () =>
+            `<div class="pane-rich group-input-lines"><div class="group-input-line"><div class="group-input-line-head">Input ${esc(number)}${title ? ` · ${esc(title)}` : ''}</div><div class="group-input-line-body">${dom.rich(String(item.text || ''))}</div></div></div>`));
         });
       } else if (String(block.input || '').trim()) {
-        out.push(lazyTabHtml({ key: 'input', label: '输入', info: overviewInfo }, () => `<div class="pane-rich">${dom.rich(block.input)}</div>`));
+        out.push(lazyTabHtml({ key: 'input', label: 'Input', info: overviewInfo }, () => `<div class="pane-rich">${dom.rich(block.input)}</div>`));
       }
 
       const pendingBlock = block.status === 'waiting' && block.pending ? block : null;
@@ -435,7 +435,7 @@
           const item = list[pi];
           if (!item) continue;
           if (item.kind === 'thinking') {
-            out.push(lazyTabHtml({ key: `${keyPrefix}thinking:${pi}`, label: '思考', streaming: !!item.streaming, info: infoForRound(item.round, block) }, () => (
+            out.push(lazyTabHtml({ key: `${keyPrefix}thinking:${pi}`, label: 'Thinking', streaming: !!item.streaming, info: infoForRound(item.round, block) }, () => (
               item.streaming
                 ? `<div class="pane-text">${esc(item.text || '')}<span class="caret" aria-hidden="true"></span></div>`
                 : `<div class="pane-text">${esc(item.text || '')}</div>`
@@ -443,13 +443,13 @@
           } else if (item.kind === 'feedback') {
             const text = String(item.text || '').trim();
             if (!text) continue;
-            out.push(lazyTabHtml({ key: `${keyPrefix}feedback:${pi}`, label: '系统反馈', info: infoForRound(item.round, block) }, () => `<div class="pane-rich">${dom.rich(text)}</div>`));
+            out.push(lazyTabHtml({ key: `${keyPrefix}feedback:${pi}`, label: 'System feedback', info: infoForRound(item.round, block) }, () => `<div class="pane-rich">${dom.rich(text)}</div>`));
           } else if (item.kind === 'text') {
             const text = String(item.text || '').trim();
             if (!text) continue;
             if (!keyPrefix && block.status === 'done' && text === resultPlain) continue;
             if (skipText && text === String(skipText).trim()) continue;
-            out.push(lazyTabHtml({ key: `${keyPrefix}text:${pi}`, label: '自言自语', streaming: !!item.streaming, info: infoForRound(item.round, block) }, () => (
+            out.push(lazyTabHtml({ key: `${keyPrefix}text:${pi}`, label: 'Monologue', streaming: !!item.streaming, info: infoForRound(item.round, block) }, () => (
               item.streaming
                 ? `<div class="pane-text">${esc(item.text || '')}<span class="caret" aria-hidden="true"></span></div>`
                 : `<div class="pane-rich">${dom.rich(item.text || '')}</div>`
@@ -511,22 +511,22 @@
             : '<div class="pane-empty">Waiting for answer</div>'
         )));
       }
-      if (out.length > workStartIndex) out[workStartIndex].groupTitle = '工作 loop';
+      if (out.length > workStartIndex) out[workStartIndex].groupTitle = 'Work loop';
 
       // Work result comes after the work loop tabs.
       if (block.status === 'done' && block.result) {
-        out.push(lazyTabHtml({ key: 'result', label: '结果', info: overviewInfo }, () => `<div class="pane-rich">${dom.rich(block.result)}</div>`));
+        out.push(lazyTabHtml({ key: 'result', label: 'Result', info: overviewInfo }, () => `<div class="pane-rich">${dom.rich(block.result)}</div>`));
       } else if (block.status === 'done' && block.inputMeta?.terminated) {
-        out.push({ key: 'result', label: '结果', html: '<div class="pane-empty">已终止，输出为空</div>', info: overviewInfo });
+        out.push({ key: 'result', label: 'Result', html: '<div class="pane-empty">Terminated with no output</div>', info: overviewInfo });
       } else if (block.status === 'error') {
-        out.push({ key: 'result', label: '结果', html: `<div class="pane-text tool-error">失败原因：${esc(dom.errorText(block.error))}</div>`, info: overviewInfo });
+        out.push({ key: 'result', label: 'Result', html: `<div class="pane-text tool-error">Failure reason: ${esc(dom.errorText(block.error))}</div>`, info: overviewInfo });
       } else if (block.status === 'cancelled') {
-        out.push({ key: 'result', label: '结果', html: '<div class="pane-empty">已取消</div>', info: overviewInfo });
+        out.push({ key: 'result', label: 'Result', html: '<div class="pane-empty">Cancelled</div>', info: overviewInfo });
       }
 
       if (!out.length) {
-        const stateText = { queued: '排队中', running: '运行中', waiting: '等待中', error: '失败', cancelled: '已取消', done: '—' }[block.status] || '—';
-        out.push({ key: 'state', label: '状态', html: `<div class="pane-empty">${esc(stateText)}</div>`, info: overviewInfo });
+        const stateText = { queued: 'Queued', running: 'Running', waiting: 'Waiting', error: 'Failed', cancelled: 'Cancelled', done: '—' }[block.status] || '—';
+        out.push({ key: 'state', label: 'Status', html: `<div class="pane-empty">${esc(stateText)}</div>`, info: overviewInfo });
       }
       return out;
     }
@@ -736,7 +736,7 @@
       } else if (event.type === 'blocks.deleted' && (event.blockIds || []).includes(blockId)) {
         block = null;
         conv = null;
-        renderEmpty('已删除');
+        renderEmpty('Deleted');
         document.title = 'Block';
       }
     });
@@ -771,7 +771,7 @@
     }
     let readySignaled = false;
     const markReady = () => { if (!readySignaled) { readySignaled = true; signalWindowReady(); } };
-    document.title = '长期记忆';
+    document.title = 'Long-term Memory';
 
     const ICON_SEARCH = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/></svg>';
     const ICON_CHECK = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5.2l2 2 4-4.4"/></svg>';
@@ -779,17 +779,17 @@
     const ICON_ARCHIVE = '<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="2.5" width="10" height="3" rx="0.8"/><path d="M3 5.5v5.2c0 .4.3.8.8.8h6.4c.5 0 .8-.4.8-.8V5.5M5.7 8h2.6"/></svg>';
     const ICON_RESTORE = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7a4.5 4.5 0 1 0 1.3-3.2"/><path d="M2.5 3v3.2h3.2"/></svg>';
     const ICON_BACK = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4"/></svg>';
-    const DETAIL_TABS = [['summary', '总结'], ['facts', '事实'], ['keywords', '关键字'], ['result', '回复'], ['ask', '提问']];
+    const DETAIL_TABS = [['summary', 'Summary'], ['facts', 'Facts'], ['keywords', 'Keywords'], ['result', 'Reply'], ['ask', 'Ask']];
 
     subcontent.innerHTML = `<div class="lm-window">
       <div class="lm-top" data-window-drag>
         <div class="lm-titlebar">
-          <span class="lm-title">长期记忆</span>
+          <span class="lm-title">Long-term Memory</span>
           <span class="lm-proj" id="lm-proj" hidden></span>
         </div>
         <div class="lm-tabs" id="lm-tabs" role="tablist">
-          <button type="button" role="tab" data-lm-tab="search" class="on">搜索</button>
-          <button type="button" role="tab" data-lm-tab="db">数据库</button>
+          <button type="button" role="tab" data-lm-tab="search" class="on">Search</button>
+          <button type="button" role="tab" data-lm-tab="db">Database</button>
         </div>
       </div>
       <div class="lm-notice" id="lm-notice" hidden></div>
@@ -798,19 +798,19 @@
           <form class="lm-searchbar" id="lm-search-form">
             <label class="lm-search">
               ${ICON_SEARCH}
-              <input id="lm-q" type="text" placeholder="搜索" autocomplete="off" spellcheck="false">
-              <button class="lm-clear" type="button" data-lm-action="clear-query" aria-label="清空" hidden>×</button>
+              <input id="lm-q" type="text" placeholder="Search" autocomplete="off" spellcheck="false">
+              <button class="lm-clear" type="button" data-lm-action="clear-query" aria-label="Clear" hidden>×</button>
             </label>
-            <button class="lm-search-btn" type="submit">搜索</button>
+            <button class="lm-search-btn" type="submit">Search</button>
             <label class="lm-check">
               <input type="checkbox" id="lm-arch" checked>
               <span class="lm-box">${ICON_CHECK}</span>
-              <span>含归档</span>
+              <span>Include archived</span>
             </label>
           </form>
           <div class="lm-split">
             <aside class="lm-results">
-              <div class="lm-col-head"><span>结果</span><b id="lm-result-count">0</b></div>
+              <div class="lm-col-head"><span>Results</span><b id="lm-result-count">0</b></div>
               <div class="lm-rlist" id="lm-result-list"></div>
             </aside>
             <main class="lm-detail" id="lm-search-detail"></main>
@@ -818,15 +818,15 @@
         </section>
         <section class="lm-view lm-view-db" id="lm-view-db">
           <div class="lm-db-wrap" id="lm-db-list-wrap">
-            <div class="lm-db-head"><span>节点</span><b id="lm-db-count">0</b></div>
+            <div class="lm-db-head"><span>Nodes</span><b id="lm-db-count">0</b></div>
             <div class="lm-db-scroll">
-              <div class="lm-db-grid lm-db-th"><span>节点</span><span>状态</span><span>分支</span><span>审查</span><span>引用</span><span>更新时间</span></div>
+              <div class="lm-db-grid lm-db-th"><span>Node</span><span>Status</span><span>Branch</span><span>Review</span><span>References</span><span>Updated</span></div>
               <div id="lm-db-rows"></div>
             </div>
           </div>
           <div class="lm-db-wrap" id="lm-db-detail-wrap" hidden>
             <div class="lm-db-backbar">
-              <button class="lm-ghost" type="button" data-lm-action="db-back">${ICON_BACK}<span>数据库</span></button>
+              <button class="lm-ghost" type="button" data-lm-action="db-back">${ICON_BACK}<span>Database</span></button>
             </div>
             <div class="lm-detail lm-db-detail" id="lm-db-detail"></div>
           </div>
@@ -894,17 +894,17 @@
       const n = Number(ts);
       if (!n) return '—';
       const diff = Date.now() - n;
-      if (diff >= 0 && diff < 60 * 1000) return '刚刚';
-      if (diff >= 0 && diff < 3600 * 1000) return `${Math.max(1, Math.round(diff / 60000))} 分钟前`;
-      if (diff >= 0 && diff < 86400 * 1000) return `${Math.max(1, Math.round(diff / 3600000))} 小时前`;
-      if (diff >= 0 && diff < 2 * 86400 * 1000) return '昨天';
+      if (diff >= 0 && diff < 60 * 1000) return 'Just now';
+      if (diff >= 0 && diff < 3600 * 1000) return `${Math.max(1, Math.round(diff / 60000))} min ago`;
+      if (diff >= 0 && diff < 86400 * 1000) return `${Math.max(1, Math.round(diff / 3600000))} hr ago`;
+      if (diff >= 0 && diff < 2 * 86400 * 1000) return 'Yesterday';
       const d = new Date(n);
       if (Number.isNaN(d.getTime())) return '—';
       return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
     }
     function itemTime(item) { return Number(item?.updatedAt || item?.createdAt) || 0; }
     function statusLabel(item) {
-      return ({ done: '完成', error: '失败', cancelled: '取消', running: '进行中', queued: '排队', waiting: '等待' })[item?.status] || item?.status || '—';
+      return ({ done: 'Done', error: 'Failed', cancelled: 'Cancelled', running: 'In progress', queued: 'Queued', waiting: 'Waiting' })[item?.status] || item?.status || '—';
     }
     function statusDotClass(item) {
       if (item?.archived) return ' arch';
@@ -919,11 +919,11 @@
     }
     function reviewLabel(item) {
       const count = Number(item?.reviewCount) || 0;
-      const past = count > 0 ? ` · 已审查 ${count} 次` : '';
-      if (item?.summaryStatus === 'pending') return `审查中${past}`;
-      if (item?.summaryStatus === 'failed') return `审查失败${past}`;
-      if (item?.reviewed) return count > 0 ? `已审查 ${count} 次` : '已审查';
-      return '未审查';
+      const past = count > 0 ? ` · reviewed ${count}×` : '';
+      if (item?.summaryStatus === 'pending') return `Reviewing${past}`;
+      if (item?.summaryStatus === 'failed') return `Review failed${past}`;
+      if (item?.reviewed) return count > 0 ? `Reviewed ${count}×` : 'Reviewed';
+      return 'Not reviewed';
     }
     function reviewClass(item) {
       if (item?.summaryStatus === 'pending') return ' doing';
@@ -974,23 +974,23 @@
 
     function askMeta(trace) {
       const parts = [];
-      if (trace.model) parts.push(`模型 ${trace.model}`);
+      if (trace.model) parts.push(`Model ${trace.model}`);
       const inputTokens = trace.usage ? Number(trace.usage.inputTokens) || 0 : Number(trace.inputTokens) || 0;
       const outputTokens = trace.usage ? Number(trace.usage.outputTokens) || 0 : Number(trace.outputTokens) || 0;
       if (inputTokens || outputTokens) {
-        parts.push(`输入 ${inputTokens} tokens`);
-        parts.push(`输出 ${outputTokens} tokens`);
+        parts.push(`Input ${inputTokens} tokens`);
+        parts.push(`Output ${outputTokens} tokens`);
       }
-      parts.push(`耗时 ${Number(trace.durationMs) || 0}ms`);
-      if (trace.customPrompt) parts.push('自定义提示词');
+      parts.push(`Duration ${Number(trace.durationMs) || 0}ms`);
+      if (trace.customPrompt) parts.push('Custom prompt');
       return parts.join(' · ');
     }
 
     function askSubtabsHtml() {
       const askOn = detailMode === 'ask';
       return `<div class="lm-subtabs" role="tablist">
-          <button type="button" role="tab" data-lm-action="ask-view" data-lm-view="ask"${askOn ? ' class="on"' : ''}>问答</button>
-          <button type="button" role="tab" data-lm-action="ask-view" data-lm-view="process"${detailMode === 'process' ? ' class="on"' : ''}>原始过程</button>
+          <button type="button" role="tab" data-lm-action="ask-view" data-lm-view="ask"${askOn ? ' class="on"' : ''}>Ask</button>
+          <button type="button" role="tab" data-lm-action="ask-view" data-lm-view="process"${detailMode === 'process' ? ' class="on"' : ''}>Raw process</button>
         </div>`;
     }
 
@@ -1001,7 +1001,7 @@
           <div class="lm-ask-qlist">${questions.map((question, index) => `<div class="lm-ask-q"><span class="lm-ask-qnum">${index + 1}</span><span>${esc(question)}</span></div>`).join('')}</div>
           <div class="lm-rich lm-ask-a">${dom.rich(ask.output || '—')}</div>
           <div class="lm-ask-meta">${esc(time + askMeta(ask))}</div>
-          ${ask.prompt ? `<details class="lm-ask-detail"><summary>提示词</summary><pre class="lm-code">${esc(ask.prompt)}</pre></details>` : ''}
+          ${ask.prompt ? `<details class="lm-ask-detail"><summary>Prompt</summary><pre class="lm-code">${esc(ask.prompt)}</pre></details>` : ''}
         </article>`;
     }
 
@@ -1011,41 +1011,41 @@
       const trace = askTrace && askTrace.blockId === item?.blockId ? askTrace : null;
       const traceHtml = trace ? `
         <section class="lm-section">
-          <div class="lm-section-title">提示词</div>
+          <div class="lm-section-title">Prompt</div>
           <pre class="lm-code">${esc(trace.systemPrompt || '')}</pre>
         </section>
         <section class="lm-section">
-          <div class="lm-section-title">问题 <em>${(trace.questions || []).length}</em></div>
+          <div class="lm-section-title">Questions <em>${(trace.questions || []).length}</em></div>
           <pre class="lm-code">${esc((trace.questions || []).map((question, index) => `${index + 1}. ${question}`).join('\n'))}</pre>
         </section>
         <section class="lm-section">
-          <div class="lm-section-title">输入</div>
+          <div class="lm-section-title">Input</div>
           <pre class="lm-code">${esc(trace.input || '')}</pre>
         </section>
         <section class="lm-section">
-          <div class="lm-section-title">输出</div>
+          <div class="lm-section-title">Output</div>
           ${trace.error ? `<div class="lm-error">${esc(trace.error)}</div>` : `<div class="lm-rich">${dom.rich(trace.output || '—')}</div>`}
           <div class="lm-ask-meta">${esc(askMeta(trace))}</div>
         </section>` : '';
       const historyHtml = asksLoading
-        ? '<div class="lm-empty">读取中…</div>'
+        ? '<div class="lm-empty">Loading…</div>'
         : asksError
           ? `<div class="lm-error">${esc(asksError)}</div>`
           : asks.length
             ? asks.map(askCardHtml).join('')
-            : '<div class="lm-empty">暂无提问记录</div>';
+            : '<div class="lm-empty">No ask history yet</div>';
       return `${askSubtabsHtml()}
-        <p class="lm-hint">对当前 Block 的完整内容（输入、过程、结果）提问，答案会作为「提问」层长期保存。</p>
-        <label class="lm-label" for="lm-ask-prompt">提示词</label>
+        <p class="lm-hint">Ask about the full content of this Block (input, process, result). Answers are saved under the Ask tab as part of Long-term Memory.</p>
+        <label class="lm-label" for="lm-ask-prompt">Prompt</label>
         <textarea class="lm-field" id="lm-ask-prompt" rows="5" spellcheck="false"${disabled}>${esc(promptValue)}</textarea>
-        <label class="lm-label" for="lm-ask-questions">问题</label>
-        <textarea class="lm-field" id="lm-ask-questions" rows="4" placeholder="一行一个" spellcheck="false"${disabled}>${esc(askQuestions)}</textarea>
+        <label class="lm-label" for="lm-ask-questions">Questions</label>
+        <textarea class="lm-field" id="lm-ask-questions" rows="4" placeholder="One per line" spellcheck="false"${disabled}>${esc(askQuestions)}</textarea>
         <div class="lm-ask-row">
-          <button class="lm-ghost" type="button" data-lm-action="reset-prompt"${disabled}>默认提示词</button>
-          <button class="lm-run" type="button" data-lm-action="run-ask"${disabled}>${askRunning ? '运行中…' : '运行'}</button>
+          <button class="lm-ghost" type="button" data-lm-action="reset-prompt"${disabled}>Default prompt</button>
+          <button class="lm-run" type="button" data-lm-action="run-ask"${disabled}>${askRunning ? 'Running…' : 'Run'}</button>
         </div>${traceHtml}
         <section class="lm-section">
-          <div class="lm-section-title">提问记录 <em>${asks.length}</em></div>
+          <div class="lm-section-title">Ask history <em>${asks.length}</em></div>
           <div class="lm-ask-history">${historyHtml}</div>
         </section>`;
     }
@@ -1054,7 +1054,7 @@
       const src = (detail && detail.mode === 'facts' && detail.info) || {};
       const facts = Array.isArray(src.facts) && src.facts.length ? src.facts : (Array.isArray(item?.facts) ? item.facts : []);
       if (detailError && !facts.length) return `<div class="lm-error">${esc(detailError)}</div>`;
-      if (!facts.length) return `<div class="lm-empty">${detailLoading ? '读取中…' : '暂无事实条目'}</div>`;
+      if (!facts.length) return `<div class="lm-empty">${detailLoading ? 'Loading…' : 'No facts'}</div>`;
       return `<ol class="lm-fact-list">${facts.map(fact => `<li>${esc(fact)}</li>`).join('')}</ol>`;
     }
 
@@ -1062,24 +1062,24 @@
       const src = (detail && detail.mode === 'keywords' && detail.info) || {};
       const keywords = Array.isArray(src.keywords) && src.keywords.length ? src.keywords : (Array.isArray(item?.keywords) ? item.keywords : []);
       if (detailError && !keywords.length) return `<div class="lm-error">${esc(detailError)}</div>`;
-      if (!keywords.length) return `<div class="lm-empty">${detailLoading ? '读取中…' : '暂无关键字'}</div>`;
-      return `<div class="lm-keywords">${keywords.map(keyword => `<button type="button" class="lm-kw" data-lm-action="search-keyword" data-lm-keyword="${esc(keyword)}" title="在当前项目内搜索：${esc(keyword)}">${esc(keyword)}</button>`).join('')}</div>`;
+      if (!keywords.length) return `<div class="lm-empty">${detailLoading ? 'Loading…' : 'No keywords'}</div>`;
+      return `<div class="lm-keywords">${keywords.map(keyword => `<button type="button" class="lm-kw" data-lm-action="search-keyword" data-lm-keyword="${esc(keyword)}" title="Search this project: ${esc(keyword)}">${esc(keyword)}</button>`).join('')}</div>`;
     }
 
     function relationsHtml(info) {
       const rel = info?.relations;
       if (!rel || typeof rel !== 'object') return '';
       const groups = [
-        ['supersedes', '取代'],
-        ['conflicts', '冲突'],
-        ['extends', '扩展'],
-        ['depends', '依赖'],
-        ['duplicates', '重复'],
-        ['supersededBy', '被取代'],
-        ['conflictedBy', '被冲突'],
-        ['extendedBy', '被扩展'],
-        ['dependedOnBy', '被依赖'],
-        ['duplicatedBy', '被重复'],
+        ['supersedes', 'Supersedes'],
+        ['conflicts', 'Conflicts'],
+        ['extends', 'Extends'],
+        ['depends', 'Depends on'],
+        ['duplicates', 'Duplicates'],
+        ['supersededBy', 'Superseded by'],
+        ['conflictedBy', 'Conflicted by'],
+        ['extendedBy', 'Extended by'],
+        ['dependedOnBy', 'Depended on by'],
+        ['duplicatedBy', 'Duplicated by'],
       ];
       const rows = [];
       for (const [key, label] of groups) {
@@ -1088,7 +1088,7 @@
         }
       }
       if (!rows.length) return '';
-      return `<section class="lm-section"><div class="lm-section-title">知识关系 <em>${rows.length}</em></div><div class="lm-relations">${rows.join('')}</div></section>`;
+      return `<section class="lm-section"><div class="lm-section-title">Relations <em>${rows.length}</em></div><div class="lm-relations">${rows.join('')}</div></section>`;
     }
 
     function renderDetailBody(item) {
@@ -1096,17 +1096,17 @@
       if (detailMode === 'facts') return renderFactsHtml(item);
       if (detailMode === 'keywords') return renderKeywordsHtml(item);
       if (detailMode === 'process') {
-        if (detailLoading) return `${askSubtabsHtml()}<div class="lm-empty">读取中…</div>`;
+        if (detailLoading) return `${askSubtabsHtml()}<div class="lm-empty">Loading…</div>`;
         if (detailError) return `${askSubtabsHtml()}<div class="lm-error">${esc(detailError)}</div>`;
         if (!detail || detail.mode !== 'process') return `${askSubtabsHtml()}<div class="lm-empty">—</div>`;
         const content = String(detail.content || '');
-        const pageInfo = `第 ${fmtNumber(detail.cursor)}–${fmtNumber(detail.cursor + content.length)} / ${fmtNumber(detail.totalChars)} 字符`;
+        const pageInfo = `Chars ${fmtNumber(detail.cursor)}–${fmtNumber(detail.cursor + content.length)} / ${fmtNumber(detail.totalChars)}`;
         const more = detail.nextCursor != null
-          ? `<button class="lm-ghost" type="button" data-lm-action="more"${moreLoading ? ' disabled' : ''}>${moreLoading ? '…' : '更多'}</button>`
+          ? `<button class="lm-ghost" type="button" data-lm-action="more"${moreLoading ? ' disabled' : ''}>${moreLoading ? '…' : 'More'}</button>`
           : '';
         return `${askSubtabsHtml()}<pre class="lm-process">${esc(content || '—')}</pre><div class="lm-pager"><span>${esc(pageInfo)}</span>${more}</div>`;
       }
-      if (detailLoading) return '<div class="lm-empty">读取中…</div>';
+      if (detailLoading) return '<div class="lm-empty">Loading…</div>';
       if (detailError) return `<div class="lm-error">${esc(detailError)}</div>`;
       if (!detail || detail.mode !== detailMode) return '<div class="lm-empty">—</div>';
       const content = String(detail.content || '').trim();
@@ -1124,19 +1124,19 @@
       if (agentName) meta.push(`<span>${esc(agentName)}</span>`);
       meta.push(`<span class="lm-review${reviewClass(item)}">${esc(reviewLabel(item))}</span>`);
       if (Number(item.summaryTokens) > 0) meta.push(`<span>${fmtNumber(item.summaryTokens)}${item.summaryTokensEstimated ? '≈' : ''} tokens</span>`);
-      meta.push(`<span>${Number(item.refCount) || 0} 次引用</span>`);
-      meta.push(`<span title="知识时间（用于新旧知识排序）">知识 ${esc(fmtFull(item.knowledgeTime || itemTime(item)))}</span>`);
+      meta.push(`<span>${Number(item.refCount) || 0} references</span>`);
+      meta.push(`<span title="Knowledge time (used to order knowledge by recency)">Knowledge ${esc(fmtFull(item.knowledgeTime || itemTime(item)))}</span>`);
       const reviewing = item.summaryStatus === 'pending';
-      const reviewText = reviewing ? '审查中…' : (item.reviewed ? '重新审查' : '审查');
+      const reviewText = reviewing ? 'Reviewing…' : (item.reviewed ? 'Re-review' : 'Review');
       return `<div class="lm-detail-head">
           <div class="lm-title-row">
             <h1 class="lm-detail-title">${esc(item.title || item.blockId)}</h1>
             <span class="lm-tag${statusTagClass(item)}">${esc(statusLabel(item))}</span>
-            ${item.archived ? '<span class="lm-tag arch">已归档</span>' : ''}
+            ${item.archived ? '<span class="lm-tag arch">Archived</span>' : ''}
             <div class="lm-actions">
-              <button class="lm-ghost" type="button" data-lm-action="review" data-lm-block="${esc(item.blockId)}"${reviewing ? ' disabled' : ''} title="让 LLM 重新审查该 Block 并更新总结/事实/关键字">${ICON_RESTORE}<span>${reviewText}</span></button>
-              <button class="lm-ghost" type="button" data-lm-action="open-block" data-lm-block="${esc(item.blockId)}" data-lm-conv="${esc(item.conversationId || '')}">${ICON_OPEN}<span>打开 Block</span></button>
-              <button class="lm-ghost" type="button" data-lm-action="${item.archived ? 'restore' : 'archive'}" data-lm-block="${esc(item.blockId)}">${item.archived ? ICON_RESTORE : ICON_ARCHIVE}<span>${item.archived ? '恢复' : '归档'}</span></button>
+              <button class="lm-ghost" type="button" data-lm-action="review" data-lm-block="${esc(item.blockId)}"${reviewing ? ' disabled' : ''} title="Have the LLM re-review this Block and update its summary/facts/keywords">${ICON_RESTORE}<span>${reviewText}</span></button>
+              <button class="lm-ghost" type="button" data-lm-action="open-block" data-lm-block="${esc(item.blockId)}" data-lm-conv="${esc(item.conversationId || '')}">${ICON_OPEN}<span>Open Block</span></button>
+              <button class="lm-ghost" type="button" data-lm-action="${item.archived ? 'restore' : 'archive'}" data-lm-block="${esc(item.blockId)}">${item.archived ? ICON_RESTORE : ICON_ARCHIVE}<span>${item.archived ? 'Restore' : 'Archive'}</span></button>
             </div>
           </div>
           <div class="lm-meta">${meta.map(part => part.startsWith('<code>') || part.startsWith('<span') ? part : `<span>${esc(part)}</span>`).join('<span class="lm-sep">/</span>')}</div>
@@ -1157,12 +1157,12 @@
 
     function dbRowHtml(item) {
       const count = Number(item.reviewCount) || 0;
-      const review = item.summaryStatus === 'pending' ? (count > 0 ? `审查中 ${count}` : '审查中')
-        : item.summaryStatus === 'failed' ? '审查失败'
-          : item.reviewed ? `已审查 ${count}` : '未审查';
+      const review = item.summaryStatus === 'pending' ? (count > 0 ? `Reviewing ${count}` : 'Reviewing')
+        : item.summaryStatus === 'failed' ? 'Review failed'
+          : item.reviewed ? `Reviewed ${count}` : 'Not reviewed';
       return `<button type="button" class="lm-db-grid lm-db-row${item.archived ? ' archived' : ''}" data-lm-db="${esc(item.blockId)}">
           <span class="lm-db-node"><span class="lm-dot${statusDotClass(item)}"></span><span class="lm-db-node-text"><span class="lm-db-name">${esc(item.title || item.blockId)}</span><span class="lm-db-id">${esc(item.blockId)}</span></span></span>
-          <span class="lm-db-status">${esc(item.archived ? '已归档' : statusLabel(item))}</span>
+          <span class="lm-db-status">${esc(item.archived ? 'Archived' : statusLabel(item))}</span>
           <span class="lm-db-branch">${esc(item.branch || '—')}</span>
           <span class="lm-db-review${reviewClass(item)}">${esc(review)}</span>
           <span class="lm-db-num">${Number(item.refCount) || 0}</span>
@@ -1236,7 +1236,7 @@
           asks = Array.isArray(res?.asks) ? res.asks : [];
         } catch (error) {
           if (seq === detailSeq && detailBlockId === blockId && detailMode === 'ask') {
-            asksError = String(error?.message || error || '读取提问记录失败');
+            asksError = String(error?.message || error || 'Failed to load ask history');
           }
         } finally {
           if (seq === detailSeq && detailBlockId === blockId && detailMode === 'ask') {
@@ -1263,7 +1263,7 @@
           totalChars: Number(res.totalChars) || 0,
         };
       } catch (error) {
-        if (seq === detailSeq && detailBlockId === blockId) detailError = String(error?.message || error || '读取失败');
+        if (seq === detailSeq && detailBlockId === blockId) detailError = String(error?.message || error || 'Failed to load');
       } finally {
         if (seq === detailSeq && detailBlockId === blockId) {
           detailLoading = false;
@@ -1278,7 +1278,7 @@
       if (!item) return;
       collectAskDraft();
       const questions = String(askQuestions || '').trim();
-      if (!questions) { setNotice('请填写问题', true); renderAll(); return; }
+      if (!questions) { setNotice('Enter a question', true); renderAll(); return; }
       clearNotice();
       askRunning = true;
       askTrace = null;
@@ -1301,7 +1301,7 @@
           questions: String(questions || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean),
           input: '',
           output: '',
-          error: String(error?.message || error || 'LLM 调用失败'),
+          error: String(error?.message || error || 'LLM call failed'),
           durationMs: 0,
         };
       } finally {
@@ -1324,7 +1324,7 @@
         detail.totalChars = Number(res.totalChars) || detail.totalChars;
         detail.info = { ...(detail.info || {}), ...res };
       } catch (error) {
-        if (detailBlockId === blockId) detailError = String(error?.message || error || '读取失败');
+        if (detailBlockId === blockId) detailError = String(error?.message || error || 'Failed to load');
       } finally {
         moreLoading = false;
         renderAll();
@@ -1375,7 +1375,7 @@
         else await api.archiveBlock(blockId, { scope: 'block' });
         await loadList(true);
       } catch (error) {
-        setNotice(`操作失败：${error?.message || error}`, true);
+        setNotice(`Action failed: ${error?.message || error}`, true);
         renderAll();
       }
     }
@@ -1386,10 +1386,10 @@
       clearNotice();
       try {
         await api.retrySummary(blockId);
-        setNotice('已开始重新审查');
+        setNotice('Re-review started');
         await loadList(true);
       } catch (error) {
-        setNotice(`重新审查失败：${error?.message || error}`, true);
+        setNotice(`Re-review failed: ${error?.message || error}`, true);
         renderAll();
       }
     }
@@ -1437,7 +1437,7 @@
         searchResults = [];
         activeId = '';
         resetDetailState();
-        setNotice(`搜索失败：${error?.message || error}`, true);
+        setNotice(`Search failed: ${error?.message || error}`, true);
         renderAll();
       }
     }
@@ -1453,7 +1453,7 @@
             return fresh ? { ...fresh, score: old.score, vectorScore: old.vectorScore, keywordScore: old.keywordScore } : null;
           }).filter(Boolean);
         }
-        document.title = '长期记忆';
+        document.title = 'Long-term Memory';
         let reloadDetail = false;
         if (!keepDetail) {
           resetDetailState();
@@ -1654,7 +1654,7 @@
   /* ================= Final report window ================= */
   function initReportWindow() {
     const blockId = String(params.get('blockId') || '').trim();
-    document.title = '最终结果';
+    document.title = 'Final Result';
     if (!blockId) { renderEmpty('—'); signalWindowReady(); return; }
     let lastRendered = null;
 
@@ -1664,7 +1664,7 @@
       lastRendered = result;
       subcontent.innerHTML = `<div class="report-pane">${result
         ? `<div class="pane-rich report-rich">${dom.rich(result)}</div>`
-        : '<div class="pane-empty">暂无最终结果</div>'}</div>`;
+        : '<div class="pane-empty">No final result</div>'}</div>`;
     }
 
     (async () => {
@@ -1732,10 +1732,10 @@
     function cellMarkup(index, field, value) {
       const isEditing = editing && editing.index === index && editing.field === field;
       if (isEditing) {
-        return `<input class="env-input env-${field === 'key' ? 'key' : 'val'}" data-edit-field="${field}" type="text" placeholder="${field === 'key' ? 'KEY' : '值'}" spellcheck="false" autocomplete="off" value="${esc(value ?? '')}">`;
+        return `<input class="env-input env-${field === 'key' ? 'key' : 'val'}" data-edit-field="${field}" type="text" placeholder="${field === 'key' ? 'KEY' : 'Value'}" spellcheck="false" autocomplete="off" value="${esc(value ?? '')}">`;
       }
       const text = field === 'key' ? esc(value || '') : (value ? esc(value) : '<span class="env-empty">—</span>');
-      return `<div class="env-cell env-${field === 'key' ? 'key-cell' : 'val-cell'}" data-env-edit="${field}" title="双击编辑">${text}</div>`;
+      return `<div class="env-cell env-${field === 'key' ? 'key-cell' : 'val-cell'}" data-env-edit="${field}" title="Double-click to edit">${text}</div>`;
     }
 
     function renderRows() {
@@ -1744,7 +1744,7 @@
         ? rows.map((item, index) => `<div class="env-row${armedIndex === index ? ' armed' : ''}" data-index="${index}">
             ${cellMarkup(index, 'key', item.key)}
             ${cellMarkup(index, 'value', item.value)}
-            <button class="env-del${armedIndex === index ? ' armed' : ''}" type="button" data-env-del="${index}" title="${armedIndex === index ? '再点一次删除' : '删除'}" aria-label="删除">${TRASH}</button>
+            <button class="env-del${armedIndex === index ? ' armed' : ''}" type="button" data-env-del="${index}" title="${armedIndex === index ? 'Click again to delete' : 'Delete'}" aria-label="Delete">${TRASH}</button>
           </div>`).join('')
         : '<div class="pane-empty">—</div>';
 
@@ -1820,19 +1820,19 @@
       if (field === 'key') {
         if (!value) {
           if (isNew) { rows.splice(index, 1); editing = null; renderRows(); return; }
-          setError('变量名不能为空');
+          setError('Variable name cannot be empty');
           editing = null;
           renderRows();
           return;
         }
         if (!/^[A-Za-z0-9_.-]{1,64}$/.test(value)) {
-          setError('变量名仅限字母、数字、_ . -');
+          setError('Variable name may only contain letters, digits, _ . -');
           editing = null;
           renderRows();
           return;
         }
         if (rows.some((item, i) => i !== index && String(item.key || '').trim() === value)) {
-          setError('变量名重复');
+          setError('Duplicate variable name');
           editing = null;
           renderRows();
           return;
@@ -1857,9 +1857,9 @@
           const key = String(item?.key || '').trim();
           const value = String(item?.value ?? '').trim();
           if (!key && !value) continue;
-          if (!key) { setError('变量名不能为空'); return; }
-          if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) { setError('变量名仅限字母、数字、_ . -'); return; }
-          if (seen.has(key)) { setError('变量名重复'); return; }
+          if (!key) { setError('Variable name cannot be empty'); return; }
+          if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) { setError('Variable name may only contain letters, digits, _ . -'); return; }
+          if (seen.has(key)) { setError('Duplicate variable name'); return; }
           seen.add(key);
           env.push({ key, value });
         }
@@ -1870,7 +1870,7 @@
           renderRows();
         }
       } catch (error) {
-        setError(error.message || '保存失败');
+        setError(error.message || 'Save failed');
       } finally {
         saving = false;
         if (saveAgain) {
@@ -1890,7 +1890,7 @@
           <div class="env-pane" data-window-drag>
             <div class="env-list" id="env-list"></div>
             <div class="env-actions">
-              <button class="env-add" id="env-add" type="button" title="添加" aria-label="添加">${PLUS}</button>
+              <button class="env-add" id="env-add" type="button" title="Add" aria-label="Add">${PLUS}</button>
               <span class="env-error" id="env-error"></span>
             </div>
           </div>`;
@@ -2029,22 +2029,22 @@
     }
     let settings = data.settings || {};
     const gitBashStateText = gitBash => {
-      if (!gitBash) return '未检测';
-      if (!gitBash.ok) return gitBash.error || '内置 Git Bash 不可用';
-      return `内置 Git Bash ${gitBash.version || ''} · ${gitBash.path || ''}`;
+      if (!gitBash) return 'Not detected';
+      if (!gitBash.ok) return gitBash.error || 'Bundled Git Bash unavailable';
+      return `Bundled Git Bash ${gitBash.version || ''} · ${gitBash.path || ''}`;
     };
     const formatReleaseTime = value => {
       const time = Date.parse(value || '');
       if (!Number.isFinite(time)) return '';
-      return new Date(time).toLocaleDateString('zh-CN');
+      return new Date(time).toLocaleDateString('en-US');
     };
     const tokenStateText = current => {
       if (current.hasGithubToken) {
         return current.githubTokenSource === 'env'
-          ? '已配置（来自环境变量 GITHUB_TOKEN / GH_TOKEN）'
-          : '已配置（保存在本机 Setting）';
+          ? 'Configured (from GITHUB_TOKEN / GH_TOKEN environment variables)'
+          : 'Configured (saved in local Setting)';
       }
-      return '未配置 — GitHub API 未认证限额：REST 60 次/小时/IP，搜索 10 次/分钟';
+      return 'Not configured — GitHub API unauthenticated limits: REST 60 req/hr/IP, search 10 req/min';
     };
     subcontent.innerHTML = `
       <div class="solo-head compact" data-window-drag>
@@ -2053,34 +2053,34 @@
       <div class="provider-form settings-form" data-window-drag>
         <section class="settings-section">
           <h2 class="settings-section-title">System Agent</h2>
-          <p class="settings-hint">定义所有新项目初始 Worker / Orchestrator 的默认提示词、技能与工具模板。修改只影响之后新建的项目，已有项目各自独立、不受影响。</p>
+          <p class="settings-hint">Define the default prompts, skills, and tool templates for the Worker / Orchestrator in every new project. Changes only affect projects created afterward; existing projects remain independent and unaffected.</p>
           <div class="settings-inline">
-            <button class="flat-btn" id="settings-agent-worker" type="button">Worker 模板</button>
-            <button class="flat-btn" id="settings-agent-orch" type="button">Orchestrator 模板</button>
+            <button class="flat-btn" id="settings-agent-worker" type="button">Worker template</button>
+            <button class="flat-btn" id="settings-agent-orch" type="button">Orchestrator template</button>
           </div>
         </section>
         <section class="settings-section">
           <h2 class="settings-section-title">GitHub</h2>
-          <label class="field"><span class="field-label">GitHub Token</span><input class="text-input" id="settings-github-token" type="password" placeholder="${settings.hasGithubToken ? '已保存（留空保持不变）' : '粘贴 GitHub Token（ghp_… / github_pat_…）'}" autocomplete="new-password" spellcheck="false"></label>
+          <label class="field"><span class="field-label">GitHub Token</span><input class="text-input" id="settings-github-token" type="password" placeholder="${settings.hasGithubToken ? 'Saved (leave blank to keep)' : 'Paste GitHub Token (ghp_… / github_pat_…)'}" autocomplete="new-password" spellcheck="false"></label>
           <div class="settings-inline">
             <span class="settings-state${settings.hasGithubToken ? ' ok' : ''}" id="settings-github-state">${esc(tokenStateText(settings))}</span>
-            <button class="flat-btn" id="settings-clear-github" type="button"${settings.githubTokenSource === 'settings' ? '' : ' hidden'}>清除 Token</button>
+            <button class="flat-btn" id="settings-clear-github" type="button"${settings.githubTokenSource === 'settings' ? '' : ' hidden'}>Clear token</button>
           </div>
-          <p class="settings-hint">仅保存在本机 settings.json，不会发送给模型。webfetch 访问 api.github.com / raw.githubusercontent.com 时自动携带，并注入 shell 的 GITHUB_TOKEN / GH_TOKEN；配置后 GitHub REST 限额从匿名 60 次/小时提升为 5,000 次/小时。</p>
-          <p class="settings-hint">获取：GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens（或 Tokens (classic)）。公开数据只需只读：classic 可不勾选任何 scope；fine-grained 选择公开仓库只读，私有仓库再授予对应仓库 Contents / Metadata 读取权限。<button class="settings-link" id="settings-open-github-token" type="button">打开 GitHub Token 页面</button></p>
+          <p class="settings-hint">Stored only in local settings.json and never sent to models. Automatically attached to webfetch requests to api.github.com / raw.githubusercontent.com, and injected into shells as GITHUB_TOKEN / GH_TOKEN. With a token, GitHub REST limits rise from 60 req/hr anonymous to 5,000 req/hr.</p>
+          <p class="settings-hint">Create one: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens (or Tokens (classic)). Public data only needs read-only access: classic can leave all scopes unchecked; fine-grained should select public repos read-only, and for private repos grant Contents / Metadata read access to those repos.<button class="settings-link" id="settings-open-github-token" type="button">Open GitHub Token page</button></p>
         </section>
         <section class="settings-section">
           <h2 class="settings-section-title">Git Bash</h2>
           <div class="settings-inline">
             <span class="settings-state${settings.gitBash?.ok ? ' ok' : ''}" id="settings-gitbash-state">${esc(gitBashStateText(settings.gitBash))}</span>
-            <button class="flat-btn" id="settings-gitbash-check" type="button">检查更新</button>
+            <button class="flat-btn" id="settings-gitbash-check" type="button">Check for updates</button>
           </div>
-          <p class="settings-hint" id="settings-gitbash-latest">正在检查官方最新版本…</p>
-          <p class="settings-hint">YAH 在 Windows 下固定使用随应用附带的官方 Git Bash（<code>vendor/git-bash</code>），不再读取或配置系统 Git / Shell。</p>
+          <p class="settings-hint" id="settings-gitbash-latest">Checking the latest official version…</p>
+          <p class="settings-hint">On Windows, YAH always uses the official Git Bash bundled with the app (<code>vendor/git-bash</code>) and no longer reads or configures the system Git / shell.</p>
         </section>
         <div class="provider-actions">
           <span class="provider-status" id="settings-status"></span>
-          <button class="flat-btn primary" id="settings-save" type="button">保存</button>
+          <button class="flat-btn primary" id="settings-save" type="button">Save</button>
         </div>
       </div>`;
     const tokenEl = document.getElementById('settings-github-token');
@@ -2121,7 +2121,7 @@
     const applySettings = next => {
       settings = next || settings;
       tokenEl.value = '';
-      tokenEl.placeholder = settings.hasGithubToken ? '已保存（留空保持不变）' : '粘贴 GitHub Token（ghp_… / github_pat_…）';
+      tokenEl.placeholder = settings.hasGithubToken ? 'Saved (leave blank to keep)' : 'Paste GitHub Token (ghp_… / github_pat_…)';
       stateEl.textContent = tokenStateText(settings);
       stateEl.classList.toggle('ok', !!settings.hasGithubToken);
       clearBtn.hidden = settings.githubTokenSource !== 'settings';
@@ -2138,29 +2138,29 @@
       if (gitBashCheckBtn?.disabled) return;
       const seq = ++gitBashCheckSeq;
       if (gitBashCheckBtn) gitBashCheckBtn.disabled = true;
-      setGitBashLatest('正在检查官方最新版本…');
+      setGitBashLatest('Checking the latest official version…');
       try {
         const res = await api.checkGitBash();
         if (seq !== gitBashCheckSeq) return;
         if (!res?.ok) {
-          setGitBashLatest(`检查更新失败：${res?.error || '未知错误'}`, 'warn');
+          setGitBashLatest(`Update check failed: ${res?.error || 'Unknown error'}`, 'warn');
           return;
         }
         const latest = res.latest || {};
-        const latestLabel = `${latest.version || latest.tag || '未知'}${latest.prerelease ? '（预发布）' : ''}`;
+        const latestLabel = `${latest.version || latest.tag || 'Unknown'}${latest.prerelease ? ' (pre-release)' : ''}`;
         const published = formatReleaseTime(latest.publishedAt);
         if (res.updateAvailable) {
-          setGitBashLatest(`发现新版本：官方最新 ${latestLabel}${published ? ` · ${published}` : ''}`, 'warn');
+          setGitBashLatest(`New version available: latest official ${latestLabel}${published ? ` · ${published}` : ''}`, 'warn');
         } else if (res.isLatest) {
-          setGitBashLatest(`已是最新版本 · 官方最新 ${latestLabel}${published ? ` · ${published}` : ''}`, 'ok');
+          setGitBashLatest(`Up to date · latest official ${latestLabel}${published ? ` · ${published}` : ''}`, 'ok');
         } else if (res.aheadOfLatest) {
-          setGitBashLatest(`当前 ${res.current?.version || ''} 新于 GitHub 列表最新 ${latestLabel}`, 'ok');
+          setGitBashLatest(`Current ${res.current?.version || ''} is newer than the latest on GitHub ${latestLabel}`, 'ok');
         } else {
-          setGitBashLatest(`当前 ${res.current?.version || '未检测'} · 官方最新 ${latestLabel}`);
+          setGitBashLatest(`Current ${res.current?.version || 'Not detected'} · latest official ${latestLabel}`);
         }
       } catch (error) {
         if (seq !== gitBashCheckSeq) return;
-        setGitBashLatest(`检查更新失败：${error.message || error}`, 'warn');
+        setGitBashLatest(`Update check failed: ${error.message || error}`, 'warn');
       } finally {
         if (seq === gitBashCheckSeq && gitBashCheckBtn) gitBashCheckBtn.disabled = false;
       }
@@ -2174,9 +2174,9 @@
       try {
         const res = await api.saveSettings(payload);
         applySettings(res.settings || settings);
-        setStatus('已保存');
+        setStatus('Saved');
       } catch (error) {
-        setStatus(error.message || '保存失败', true);
+        setStatus(error.message || 'Save failed', true);
       } finally {
         saveBtn.disabled = false;
       }
@@ -2187,9 +2187,9 @@
       try {
         const res = await api.saveSettings({ githubToken: '' });
         applySettings(res.settings || settings);
-        setStatus('已清除 Token');
+        setStatus('Token cleared');
       } catch (error) {
-        setStatus(error.message || '清除失败', true);
+        setStatus(error.message || 'Clear failed', true);
       } finally {
         clearBtn.disabled = false;
       }
@@ -2207,18 +2207,18 @@
 
   /* ================= Sandbox window ================= */
   async function initSandboxWindow() {
-    document.title = '沙箱';
+    document.title = 'Sandbox';
     const chainId = params.get('chainId') || '';
     const conversationId = params.get('conversationId') || '';
     const projectId = params.get('projectId') || '';
     const SHIELD_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 5 6.5v5.2c0 4.2 2.8 7.6 7 8.8 4.2-1.2 7-4.6 7-8.8V6.5Z"/><path d="M9 12.2l2.1 2.1 4-4.4"/></svg>';
     subcontent.innerHTML = `
       <div class="solo-head compact" data-window-drag>
-        <span class="solo-title">沙箱</span>
-        <span class="sbw-badge" id="sbw-status">读取中</span>
+        <span class="solo-title">Sandbox</span>
+        <span class="sbw-badge" id="sbw-status">Loading</span>
       </div>
       <div class="sbw-body" id="sbw-body">
-        <div class="sbw-loading">正在读取沙箱状态…</div>
+        <div class="sbw-loading">Loading sandbox status…</div>
       </div>`;
     const badgeEl = document.getElementById('sbw-status');
     const bodyEl = document.getElementById('sbw-body');
@@ -2229,7 +2229,7 @@
 
     const formatBytes = bytes => {
       const value = Number(bytes) || 0;
-      if (value <= 0) return '不限';
+      if (value <= 0) return 'Unlimited';
       const gb = value / (1024 * 1024 * 1024);
       if (gb >= 1) return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
       const mb = value / (1024 * 1024);
@@ -2243,7 +2243,7 @@
       const errorText = error || status?.error || '';
       if (badgeEl) {
         badgeEl.className = `sbw-badge ${unavailable ? 'warn' : 'ok'}`;
-        if (status || error) badgeEl.textContent = unavailable ? '不可用' : '已启用';
+        if (status || error) badgeEl.textContent = unavailable ? 'Unavailable' : 'Enabled';
       }
       if (!bodyEl) return;
       if (!status && !error) return;
@@ -2252,50 +2252,50 @@
           <div class="sbw-hero warn">
             <div class="sbw-hero-icon">${SHIELD_SVG}</div>
             <div class="sbw-hero-copy">
-              <div class="sbw-hero-title">沙箱不可用</div>
-              <div class="sbw-hero-desc">无法读取当前链的沙箱状态，任务里的命令可能被拒绝执行。</div>
+              <div class="sbw-hero-title">Sandbox unavailable</div>
+              <div class="sbw-hero-desc">Could not read the sandbox status for this chain. Commands in tasks may be denied.</div>
             </div>
           </div>
-          <div class="sbw-error">${esc(error || '状态读取失败')}</div>`;
+          <div class="sbw-error">${esc(error || 'Failed to load status')}</div>`;
         return;
       }
       const writable = [];
-      if (status.userDir) writable.push(pathRow('用户目录', status.userDir));
-      for (const dir of Array.isArray(status.projectDirs) ? status.projectDirs : []) writable.push(pathRow('当前项目', dir));
-      for (const dir of Array.isArray(status.projectRepoDirs) ? status.projectRepoDirs : []) writable.push(pathRow('项目 repo', dir));
-      for (const dir of Array.isArray(status.extraWritableDirs) ? status.extraWritableDirs : []) writable.push(pathRow('其他授权', dir));
+      if (status.userDir) writable.push(pathRow('User directory', status.userDir));
+      for (const dir of Array.isArray(status.projectDirs) ? status.projectDirs : []) writable.push(pathRow('Current project', dir));
+      for (const dir of Array.isArray(status.projectRepoDirs) ? status.projectRepoDirs : []) writable.push(pathRow('Project repo', dir));
+      for (const dir of Array.isArray(status.extraWritableDirs) ? status.extraWritableDirs : []) writable.push(pathRow('Other allowed', dir));
       const readonly = [];
-      for (const dir of Array.isArray(status.systemDirs) ? status.systemDirs : []) readonly.push(pathRow('系统目录', dir, 'ro'));
-      for (const dir of Array.isArray(status.toolDirs) ? status.toolDirs : []) readonly.push(pathRow('工具链', dir, 'ro'));
-      for (const dir of Array.isArray(status.readonlyPaths) ? status.readonlyPaths : []) readonly.push(pathRow('附加只读', dir, 'ro'));
-      readonly.push('<div class="sbw-row ro note"><span class="sbw-role">其他位置</span><span class="sbw-path">未列出的目录一律不可写</span></div>');
+      for (const dir of Array.isArray(status.systemDirs) ? status.systemDirs : []) readonly.push(pathRow('System directories', dir, 'ro'));
+      for (const dir of Array.isArray(status.toolDirs) ? status.toolDirs : []) readonly.push(pathRow('Toolchain', dir, 'ro'));
+      for (const dir of Array.isArray(status.readonlyPaths) ? status.readonlyPaths : []) readonly.push(pathRow('Extra read-only', dir, 'ro'));
+      readonly.push('<div class="sbw-row ro note"><span class="sbw-role">Other locations</span><span class="sbw-path">All unlisted directories are read-only</span></div>');
       const limits = status.limits || {};
-      const backend = status.platform === 'win32' ? 'Windows 写限制令牌' : status.platform === 'linux' ? 'Linux Landlock' : String(status.platform || '未知');
+      const backend = status.platform === 'win32' ? 'Windows restricted write token' : status.platform === 'linux' ? 'Linux Landlock' : String(status.platform || 'Unknown');
       bodyEl.innerHTML = `
         <div class="sbw-hero${unavailable ? ' warn' : ''}">
           <div class="sbw-hero-icon">${SHIELD_SVG}</div>
           <div class="sbw-hero-copy">
-            <div class="sbw-hero-title">${unavailable ? '沙箱不可用' : '仅限制写入'}</div>
+            <div class="sbw-hero-title">${unavailable ? 'Sandbox unavailable' : 'Write-restricted only'}</div>
             <div class="sbw-hero-desc">${unavailable
-              ? '沙箱 helper 或授权尚未就绪，任务里的命令会被拒绝执行。'
-              : '沙箱里的命令可以读取当前用户能读取的文件，但只能写入下方列出的可写范围；写入其他位置会被系统拒绝。'}</div>
+              ? 'The sandbox helper or permissions are not ready. Commands in tasks will be denied.'
+              : 'Commands in the sandbox can read files the current user can read, but can only write to the writable locations listed below. Writes elsewhere are denied by the system.'}</div>
           </div>
         </div>
         ${unavailable && errorText ? `<div class="sbw-error">${esc(errorText)}</div>` : ''}
         <section class="sbw-section">
-          <div class="sbw-section-head"><h2>可写范围</h2><span>只能修改这些位置</span></div>
+          <div class="sbw-section-head"><h2>Writable locations</h2><span>Only these locations can be modified</span></div>
           <div class="sbw-list">${rowsHtml(writable)}</div>
         </section>
         <section class="sbw-section">
-          <div class="sbw-section-head"><h2>只读与不可写</h2><span>可以读取，写入会被拒绝</span></div>
+          <div class="sbw-section-head"><h2>Read-only and non-writable</h2><span>Readable, writes are denied</span></div>
           <div class="sbw-list">${rowsHtml(readonly)}</div>
         </section>
         <section class="sbw-section">
-          <div class="sbw-section-head"><h2>运行限制</h2></div>
+          <div class="sbw-section-head"><h2>Runtime limits</h2></div>
           <div class="sbw-limits">
-            <div class="sbw-limit"><div class="sbw-limit-label">最大进程数</div><div class="sbw-limit-value">${esc(String(Number(limits.maxProcesses) || 0) || '不限')}</div></div>
-            <div class="sbw-limit"><div class="sbw-limit-label">内存上限</div><div class="sbw-limit-value">${esc(formatBytes(limits.memoryBytes))}</div></div>
-            <div class="sbw-limit"><div class="sbw-limit-label">沙箱后端</div><div class="sbw-limit-value">${esc(backend)}</div></div>
+            <div class="sbw-limit"><div class="sbw-limit-label">Max processes</div><div class="sbw-limit-value">${esc(String(Number(limits.maxProcesses) || 0) || 'Unlimited')}</div></div>
+            <div class="sbw-limit"><div class="sbw-limit-label">Memory limit</div><div class="sbw-limit-value">${esc(formatBytes(limits.memoryBytes))}</div></div>
+            <div class="sbw-limit"><div class="sbw-limit-label">Sandbox backend</div><div class="sbw-limit-value">${esc(backend)}</div></div>
           </div>
         </section>`;
     }
@@ -2303,7 +2303,7 @@
     async function refresh() {
       if (!chainId) {
         status = null;
-        error = '缺少链信息，无法读取沙箱状态。';
+        error = 'Missing chain info; cannot read sandbox status.';
         paint();
         if (!ready) { ready = true; signalWindowReady(); }
         return;
@@ -2317,7 +2317,7 @@
         paint();
       } catch (err) {
         if (mine !== seq) return;
-        error = String(err?.message || err || '状态读取失败');
+        error = String(err?.message || err || 'Failed to load status');
         paint();
       } finally {
         if (mine === seq && !ready) {
@@ -2343,18 +2343,18 @@
     }
     const settings = data.settings || {};
     const provider = data.provider || {};
-    const providerText = next => (next?.ok ? `${next.providerName || next.providerId || ''} · ${next.modelName || next.modelId || ''}` : '未配置');
+    const providerText = next => (next?.ok ? `${next.providerName || next.providerId || ''} · ${next.modelName || next.modelId || ''}` : 'Not configured');
     subcontent.innerHTML = `
       <div class="solo-head compact" data-window-drag>
         <span class="solo-title">Provider</span>
       </div>
       <div class="provider-form" data-window-drag>
         <div class="provider-current" id="provider-current">${esc(providerText(provider))}</div>
-        <label class="field"><span class="field-label">推理强度</span><select class="select-input" id="provider-effort">${['low', 'medium', 'high', 'max'].map(value => `<option value="${value}" ${value === (settings.reasoningEffort || 'low') ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
-        <label class="field"><span class="field-label">API Key</span><input class="text-input" id="provider-key" type="password" placeholder="${settings.hasApiKey ? '已保存（留空保持不变）' : '输入 API Key'}" autocomplete="new-password"></label>
+        <label class="field"><span class="field-label">Reasoning effort</span><select class="select-input" id="provider-effort">${['low', 'medium', 'high', 'max'].map(value => `<option value="${value}" ${value === (settings.reasoningEffort || 'low') ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
+        <label class="field"><span class="field-label">API Key</span><input class="text-input" id="provider-key" type="password" placeholder="${settings.hasApiKey ? 'Saved (leave blank to keep)' : 'Enter API Key'}" autocomplete="new-password"></label>
         <div class="provider-actions">
           <span class="provider-status" id="provider-status"></span>
-          <button class="flat-btn primary" id="provider-save" type="button">保存</button>
+          <button class="flat-btn primary" id="provider-save" type="button">Save</button>
         </div>
       </div>`;
     const currentEl = document.getElementById('provider-current');
@@ -2386,11 +2386,11 @@
         const nextSettings = res.settings || {};
         const nextProvider = res.provider || {};
         keyEl.value = '';
-        keyEl.placeholder = nextSettings.hasApiKey ? '已保存（留空保持不变）' : '输入 API Key';
+        keyEl.placeholder = nextSettings.hasApiKey ? 'Saved (leave blank to keep)' : 'Enter API Key';
         currentEl.textContent = providerText(nextProvider);
-        setStatus('已保存');
+        setStatus('Saved');
       } catch (error) {
-        setStatus(error.message || '保存失败', true);
+        setStatus(error.message || 'Save failed', true);
       } finally {
         saveBtn.disabled = false;
       }
@@ -2408,27 +2408,19 @@
     }
     let readySignaled = false;
     const markReady = () => { if (!readySignaled) { readySignaled = true; signalWindowReady(); } };
-    document.title = '目标板';
+    document.title = 'Goal Board';
     subcontent.innerHTML = `<div class="gbw-window">
       <div class="gbw-head" data-window-drag>
         <div class="gbw-title-wrap">
           <div class="gbw-eyebrow">SHARED GOAL BOARD</div>
           <div class="gbw-title-line">
-            <span class="gbw-title">目标板</span>
+            <span class="gbw-title">Goal Board</span>
             <span class="gbw-proj" id="gbw-proj" hidden></span>
           </div>
         </div>
-        <div class="gbw-top-right">
-          <span class="gbw-stat" id="gbw-stat-req"></span>
-          <span class="gbw-sep"></span>
-          <span class="gbw-stat" id="gbw-stat-goal"></span>
-          <button class="gbw-refresh" id="gbw-refresh" type="button" title="刷新" aria-label="刷新">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
-          </button>
-        </div>
       </div>
       <div class="gbw-notice" id="gbw-notice" hidden></div>
-      <div class="gbw-scroll" id="gbw-scroll"><div class="empty">读取中…</div></div>
+      <div class="gbw-scroll" id="gbw-scroll"><div class="empty">Loading…</div></div>
     </div>`;
     const projEl = document.getElementById('gbw-proj');
     const noticeEl = document.getElementById('gbw-notice');
@@ -2477,10 +2469,10 @@
       return `${d.getMonth() + 1}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     }
     function goalStatusLabel(status) {
-      return ({ open: '待认领', doing: '进行中', done: '完成', blocked: '阻塞', cancelled: '取消' })[status] || status || '待认领';
+      return ({ open: 'Unclaimed', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' })[status] || status || 'Unclaimed';
     }
     function reqStatusLabel(status) {
-      return ({ open: '待认领', doing: '进行中', done: '完成', blocked: '阻塞', cancelled: '取消' })[status] || status || '待认领';
+      return ({ open: 'Unclaimed', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' })[status] || status || 'Unclaimed';
     }
     function convTitle(conversationId) {
       return board.conversations?.[conversationId]?.title || '';
@@ -2504,29 +2496,29 @@
       return `<span class="st ${s}"></span>`;
     }
     function reqStateHtml(status) {
-      if (status === 'done') return '<span class="state done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2"/></svg>完成</span>';
-      if (status === 'doing') return '<span class="state doing"><i class="st doing"><i></i></i>进行中</span>';
+      if (status === 'done') return '<span class="state done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2"/></svg>Done</span>';
+      if (status === 'doing') return '<span class="state doing"><i class="st doing"><i></i></i>In progress</span>';
       return `<span class="state ${esc(status)}">${esc(reqStatusLabel(status))}</span>`;
     }
     function goalNestedMeta(goal) {
       const ws = claimedWorkspace(goal);
-      if (goal.status === 'done') return ws ? `完成 · ${ws}` : '完成';
-      if (goal.status === 'doing') return ws ? `进行中 · ${ws} 认领` : '进行中';
-      if (goal.status === 'open') return '待认领';
+      if (goal.status === 'done') return ws ? `Done · ${ws}` : 'Done';
+      if (goal.status === 'doing') return ws ? `In progress · claimed by ${ws}` : 'In progress';
+      if (goal.status === 'open') return 'Unclaimed';
       return goalStatusLabel(goal.status);
     }
     function goalFlatMeta(goal) {
       const ws = claimedWorkspace(goal);
       const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
-      const taskPart = tasks.length ? ` · ${tasks.length} 个任务` : '';
-      if (goal.status === 'done') return `${ws ? `完成于 ${ws}` : '完成'}${taskPart}`;
-      if (goal.status === 'doing') return `${ws ? `${ws} 认领中` : '进行中'}${taskPart}`;
-      if (goal.status === 'open') return `待认领${taskPart}`;
+      const taskPart = tasks.length ? ` · ${tasks.length} tasks` : '';
+      if (goal.status === 'done') return `${ws ? `Done in ${ws}` : 'Done'}${taskPart}`;
+      if (goal.status === 'doing') return `${ws ? `Claimed by ${ws}` : 'In progress'}${taskPart}`;
+      if (goal.status === 'open') return `Unclaimed${taskPart}`;
       return `${goalStatusLabel(goal.status)}${taskPart}`;
     }
     function reportHtml(report) {
       return `<details class="req-report">
-        <summary><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 1.8h4.2L9 3.6v6.6H3z"/><path d="M7 1.8v2h2"/></svg><span>报告 · ${esc(report.title || '完成报告')}</span><span class="req-report-time">${esc(fmtTime(report.createdAt))}</span></summary>
+        <summary><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 1.8h4.2L9 3.6v6.6H3z"/><path d="M7 1.8v2h2"/></svg><span>Report · ${esc(report.title || 'Completion report')}</span><span class="req-report-time">${esc(fmtTime(report.createdAt))}</span></summary>
         <div class="req-report-body">${dom.rich(report.content || '')}</div>
       </details>`;
     }
@@ -2545,8 +2537,8 @@
       const reqNo = options.reqNo || '';
       const reqTitle = String(options.reqTitle || '').slice(0, 34);
       const rel = reqNo
-        ? `属于 <b>${esc(reqNo)}${reqTitle ? ` · ${esc(reqTitle)}` : ''}</b> · ${esc(goalFlatMeta(goal))}`
-        : `独立目标 · ${esc(goalFlatMeta(goal))}`;
+        ? `Under <b>${esc(reqNo)}${reqTitle ? ` · ${esc(reqTitle)}` : ''}</b> · ${esc(goalFlatMeta(goal))}`
+        : `Standalone goal · ${esc(goalFlatMeta(goal))}`;
       const title = String(goal.description || goal.progressNote || goal.title || '');
       return `<div class="goal-row ${esc(status)}" data-goal-id="${esc(goal.id || '')}" title="${esc(title)}">
         ${goalMarkHtml(status)}
@@ -2576,8 +2568,8 @@
             <p class="req-text">${esc(item.input || '')}</p>
             <div class="req-meta">
               ${reqStateHtml(status)}
-              <span>目标 ${doneCount}/${goals.length}</span>
-              ${origin ? `<span class="dot"></span><span>来自 ${esc(origin)}</span>` : ''}
+              <span>Goals ${doneCount}/${goals.length}</span>
+              ${origin ? `<span class="dot"></span><span>From ${esc(origin)}</span>` : ''}
               ${time ? `<span class="dot"></span><span>${esc(time)}</span>` : ''}
             </div>
           </div>
@@ -2617,7 +2609,7 @@
             const origin = convTitle(item.conversationId);
             const goalRows = linkedGoals.length
               ? linkedGoals.map(goalGrowHtml).join('')
-              : '<div class="empty" style="padding:10px 0 4px">暂无目标</div>';
+              : '<div class="empty" style="padding:10px 0 4px">No goals</div>';
             const completion = item.completionNote ? `<div class="req-note">${esc(item.completionNote)}</div>` : '';
             return `<article class="req ${esc(displayStatus)}">
               <div class="req-row">
@@ -2626,8 +2618,8 @@
                   <p class="req-text">${esc(item.input || '')}</p>
                   <div class="req-meta">
                     ${reqStateHtml(displayStatus)}
-                    <span>目标 ${doneCount}/${linkedGoals.length}</span>
-                    ${origin ? `<span class="dot"></span><span>来自 ${esc(origin)}</span>` : ''}
+                    <span>Goals ${doneCount}/${linkedGoals.length}</span>
+                    ${origin ? `<span class="dot"></span><span>From ${esc(origin)}</span>` : ''}
                   </div>
                 </div>
                 <div class="req-progress"><span>${progress}%</span><span class="bar"><i style="width:${progress}%"></i></span></div>
@@ -2637,14 +2629,14 @@
               ${reports.length ? reports.map(reportHtml).join('') : ''}
             </article>`;
           }).join('')
-        : '<div class="empty">暂无需求</div>';
+        : '<div class="empty">No requirements</div>';
       const archivedHtml = archivedRaws.length
         ? archivedRaws.map((item, index) => archivedRowHtml(item, index)).join('')
-        : (archivedLoading ? '<div class="empty">读取中…</div>' : '<div class="empty">暂无归档需求</div>');
+        : (archivedLoading ? '<div class="empty">Loading…</div>' : '<div class="empty">No archived requirements</div>');
       const archivedTotal = Math.max(Number(board.archivedTotal) || 0, archivedRaws.length);
       const archivedFoot = board.archivedHasMore
-        ? `<div class="archived-foot"><button class="load-more" type="button" data-gv-load-archived${archivedLoading ? ' disabled' : ''}>${archivedLoading ? '加载中…' : '加载更多'}</button></div>`
-        : (archivedTotal > 0 ? `<div class="archived-end">已显示全部 ${archivedTotal} 条</div>` : '');
+        ? `<div class="archived-foot"><button class="load-more" type="button" data-gv-load-archived${archivedLoading ? ' disabled' : ''}>${archivedLoading ? 'Loading…' : 'Load more'}</button></div>`
+        : (archivedTotal > 0 ? `<div class="archived-end">Showing all ${archivedTotal}</div>` : '');
       const statusRank = { open: 0, doing: 1, blocked: 2, done: 3, cancelled: 4 };
       const flatGoals = unfinishedGoals.slice().sort((a, b) => (
         (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9)
@@ -2656,7 +2648,7 @@
             reqNo: reqNoById.get(goal.rawRequirementId) || '',
             reqTitle: reqTitleById.get(goal.rawRequirementId) || '',
           })).join('')
-        : '<div class="empty">暂无未完成目标</div>';
+        : '<div class="empty">No unfinished goals</div>';
       const looseReports = allReports.filter(report => !report.requirementId);
       const looseReportsHtml = looseReports.length
         ? `<div class="goal-loose-reports">${looseReports.map(reportHtml).join('')}</div>`
@@ -2674,17 +2666,17 @@
           <div class="fold-body">${bodyHtml}</div>
         </section>`;
       };
-      return `${foldHtml('requirements', '需求', raws.length, '按归属展开目标', `${rawHtml}${looseReportsHtml}`)}
-        ${foldHtml('archived', 'Archived', archivedTotal, '已完成 · 按时间排序', `${archivedHtml}${archivedFoot}`)}
-        ${foldHtml('goals', '目标', flatGoals.length, '所有链共享 · 自己认领', `<div class="goals-list">${goalsHtml}</div>`)}`;
+      return `${foldHtml('requirements', 'Requirements', raws.length, 'Goals grouped by requirement', `${rawHtml}${looseReportsHtml}`)}
+        ${foldHtml('archived', 'Archived', archivedTotal, 'Completed · sorted by time', `${archivedHtml}${archivedFoot}`)}
+        ${foldHtml('goals', 'Goals', flatGoals.length, 'Shared across all chains · claim your own', `<div class="goals-list">${goalsHtml}</div>`)}`;
     }
     function paint() {
       noticeEl.hidden = !notice;
       noticeEl.textContent = notice;
       const raws = Array.isArray(board.rawRequirements) ? board.rawRequirements : [];
       const goals = Array.isArray(board.goals) ? board.goals : [];
-      if (statReqEl) statReqEl.textContent = `${raws.length} 需求`;
-      if (statGoalEl) statGoalEl.textContent = `${goals.length} 目标`;
+      if (statReqEl) statReqEl.textContent = `${raws.length} requirements`;
+      if (statGoalEl) statGoalEl.textContent = `${goals.length} goals`;
       if (loaded) {
         const previousScroll = scrollEl.scrollTop;
         scrollEl.innerHTML = renderHtml();
@@ -2707,7 +2699,7 @@
         board.conversations = { ...(board.conversations || {}), ...(res?.conversations || {}) };
         notice = '';
       } catch (error) {
-        notice = `归档需求加载失败：${error?.message || error}`;
+        notice = `Failed to load archived requirements: ${error?.message || error}`;
       } finally {
         archivedLoading = false;
         paint();
@@ -2736,7 +2728,7 @@
       } catch (error) {
         if (my !== seq) return;
         if (!loaded) {
-          notice = `目标板读取失败：${error?.message || error}`;
+          notice = `Failed to load Goal Board: ${error?.message || error}`;
           scrollEl.innerHTML = '<div class="empty">—</div>';
         }
       } finally {
@@ -2751,7 +2743,7 @@
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => { load(); }, 220);
     }
-    refreshBtn.addEventListener('click', () => {
+    refreshBtn?.addEventListener('click', () => {
       refreshBtn.classList.add('spin');
       setTimeout(() => refreshBtn.classList.remove('spin'), 360);
       load();

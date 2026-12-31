@@ -2,9 +2,9 @@
 
 // Main-window project goal board view. The board is shared by all workspaces
 // of the project and has three collapsible sections:
-//   - 需求: unfinished requirements with all their goals nested under them;
+//   - Requirements: unfinished requirements with all their goals nested under them;
 //   - Archived: finished requirements sorted by completion time, loaded page by page;
-//   - 目标: all unfinished goals across the project for chains to pick work from.
+//   - Goals: all unfinished goals across the project for chains to pick work from.
 // The layout is flat and card-free; backgrounds are solid pure white.
 (function () {
   const YAH = (window.YAH = window.YAH || {});
@@ -67,10 +67,10 @@
     return `${d.getMonth() + 1}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
   function goalStatusLabel(status) {
-    return ({ open: '待认领', doing: '进行中', done: '完成', blocked: '阻塞', cancelled: '取消' })[status] || status || '待认领';
+    return ({ open: 'Open', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' })[status] || status || 'Open';
   }
   function reqStatusLabel(status) {
-    return ({ open: '待认领', doing: '进行中', done: '完成', blocked: '阻塞', cancelled: '取消' })[status] || status || '待认领';
+    return ({ open: 'Open', doing: 'In progress', done: 'Done', blocked: 'Blocked', cancelled: 'Cancelled' })[status] || status || 'Open';
   }
   function convTitle(conversationId) { return board.conversations?.[conversationId]?.title || ''; }
   function claimedWorkspace(goal) {
@@ -92,29 +92,29 @@
     return `<span class="st ${s}"></span>`;
   }
   function reqStateHtml(status) {
-    if (status === 'done') return '<span class="state done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2"/></svg>完成</span>';
-    if (status === 'doing') return '<span class="state doing"><i class="st doing"><i></i></i>进行中</span>';
+    if (status === 'done') return '<span class="state done"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2"/></svg>Done</span>';
+    if (status === 'doing') return '<span class="state doing"><i class="st doing"><i></i></i>In progress</span>';
     return `<span class="state ${esc(status)}">${esc(reqStatusLabel(status))}</span>`;
   }
   function goalNestedMeta(goal) {
     const ws = claimedWorkspace(goal);
-    if (goal.status === 'done') return ws ? `完成 · ${ws}` : '完成';
-    if (goal.status === 'doing') return ws ? `进行中 · ${ws} 认领` : '进行中';
-    if (goal.status === 'open') return '待认领';
+    if (goal.status === 'done') return ws ? `Done · ${ws}` : 'Done';
+    if (goal.status === 'doing') return ws ? `In progress · claimed by ${ws}` : 'In progress';
+    if (goal.status === 'open') return 'Open';
     return goalStatusLabel(goal.status);
   }
   function goalFlatMeta(goal) {
     const ws = claimedWorkspace(goal);
     const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
-    const taskPart = tasks.length ? ` · ${tasks.length} 个任务` : '';
-    if (goal.status === 'done') return `${ws ? `完成于 ${ws}` : '完成'}${taskPart}`;
-    if (goal.status === 'doing') return `${ws ? `${ws} 认领中` : '进行中'}${taskPart}`;
-    if (goal.status === 'open') return `待认领${taskPart}`;
+    const taskPart = tasks.length ? ` · ${tasks.length} tasks` : '';
+    if (goal.status === 'done') return `${ws ? `Done in ${ws}` : 'Done'}${taskPart}`;
+    if (goal.status === 'doing') return `${ws ? `Claimed by ${ws}` : 'In progress'}${taskPart}`;
+    if (goal.status === 'open') return `Open${taskPart}`;
     return `${goalStatusLabel(goal.status)}${taskPart}`;
   }
   function reportHtml(report) {
     return `<details class="req-report">
-      <summary><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 1.8h4.2L9 3.6v6.6H3z"/><path d="M7 1.8v2h2"/></svg><span>报告 · ${esc(report.title || '完成报告')}</span><span class="req-report-time">${esc(fmtTime(report.createdAt))}</span></summary>
+      <summary><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 1.8h4.2L9 3.6v6.6H3z"/><path d="M7 1.8v2h2"/></svg><span>Report · ${esc(report.title || 'Completion report')}</span><span class="req-report-time">${esc(fmtTime(report.createdAt))}</span></summary>
       <div class="req-report-body">${YAH.dom.rich(report.content || '')}</div>
     </details>`;
   }
@@ -133,8 +133,8 @@
     const reqNo = options.reqNo || '';
     const reqTitle = String(options.reqTitle || '').slice(0, 34);
     const rel = reqNo
-      ? `属于 <b>${esc(reqNo)}${reqTitle ? ` · ${esc(reqTitle)}` : ''}</b> · ${esc(goalFlatMeta(goal))}`
-      : `独立目标 · ${esc(goalFlatMeta(goal))}`;
+      ? `For <b>${esc(reqNo)}${reqTitle ? ` · ${esc(reqTitle)}` : ''}</b> · ${esc(goalFlatMeta(goal))}`
+      : `Standalone goal · ${esc(goalFlatMeta(goal))}`;
     const title = String(goal.description || goal.progressNote || goal.title || '');
     return `<div class="goal-row ${esc(status)}" data-goal-id="${esc(goal.id || '')}" title="${esc(title)}">
       ${goalMarkHtml(status)}
@@ -164,8 +164,8 @@
           <p class="req-text">${esc(item.input || '')}</p>
           <div class="req-meta">
             ${reqStateHtml(status)}
-            <span>目标 ${doneCount}/${goals.length}</span>
-            ${origin ? `<span class="dot"></span><span>来自 ${esc(origin)}</span>` : ''}
+            <span>Goals ${doneCount}/${goals.length}</span>
+            ${origin ? `<span class="dot"></span><span>From ${esc(origin)}</span>` : ''}
             ${time ? `<span class="dot"></span><span>${esc(time)}</span>` : ''}
           </div>
         </div>
@@ -206,7 +206,7 @@
           const origin = convTitle(item.conversationId);
           const goalRows = linkedGoals.length
             ? linkedGoals.map(goalGrowHtml).join('')
-            : '<div class="empty" style="padding:10px 0 4px">暂无目标</div>';
+            : '<div class="empty" style="padding:10px 0 4px">No goals</div>';
           const completion = item.completionNote ? `<div class="req-note">${esc(item.completionNote)}</div>` : '';
           return `<article class="req ${esc(displayStatus)}">
             <div class="req-row">
@@ -215,8 +215,8 @@
                 <p class="req-text">${esc(item.input || '')}</p>
                 <div class="req-meta">
                   ${reqStateHtml(displayStatus)}
-                  <span>目标 ${doneCount}/${linkedGoals.length}</span>
-                  ${origin ? `<span class="dot"></span><span>来自 ${esc(origin)}</span>` : ''}
+                  <span>Goals ${doneCount}/${linkedGoals.length}</span>
+                  ${origin ? `<span class="dot"></span><span>From ${esc(origin)}</span>` : ''}
                 </div>
               </div>
               <div class="req-progress"><span>${progress}%</span><span class="bar"><i style="width:${progress}%"></i></span></div>
@@ -226,15 +226,15 @@
             ${reports.length ? reports.map(reportHtml).join('') : ''}
           </article>`;
         }).join('')
-      : '<div class="empty">暂无需求</div>';
+      : '<div class="empty">No requirements</div>';
 
     const archivedHtml = archivedRaws.length
       ? archivedRaws.map((item, index) => archivedRowHtml(item, index)).join('')
-      : (archivedLoading ? '<div class="empty">读取中…</div>' : '<div class="empty">暂无归档需求</div>');
+      : (archivedLoading ? '<div class="empty">Loading…</div>' : '<div class="empty">No archived requirements</div>');
     const archivedTotal = Math.max(Number(board.archivedTotal) || 0, archivedRaws.length);
     const archivedFoot = board.archivedHasMore
-      ? `<div class="archived-foot"><button class="load-more" type="button" data-gv-load-archived${archivedLoading ? ' disabled' : ''}>${archivedLoading ? '加载中…' : '加载更多'}</button></div>`
-      : (archivedTotal > 0 ? `<div class="archived-end">已显示全部 ${archivedTotal} 条</div>` : '');
+      ? `<div class="archived-foot"><button class="load-more" type="button" data-gv-load-archived${archivedLoading ? ' disabled' : ''}>${archivedLoading ? 'Loading…' : 'Load more'}</button></div>`
+      : (archivedTotal > 0 ? `<div class="archived-end">All ${archivedTotal} loaded</div>` : '');
 
     const statusRank = { open: 0, doing: 1, blocked: 2, done: 3, cancelled: 4 };
     const flatGoals = unfinishedGoals.slice().sort((a, b) => (
@@ -247,7 +247,7 @@
           reqNo: reqNoById.get(goal.rawRequirementId) || '',
           reqTitle: reqTitleById.get(goal.rawRequirementId) || '',
         })).join('')
-      : '<div class="empty">暂无未完成目标</div>';
+      : '<div class="empty">No unfinished goals</div>';
 
     const looseReports = allReports.filter(report => !report.requirementId);
     const looseReportsHtml = looseReports.length
@@ -268,15 +268,15 @@
       </section>`;
     };
 
-    return `${foldHtml('requirements', '需求', raws.length, '按归属展开目标', `${rawHtml}${looseReportsHtml}`)}
-      ${foldHtml('archived', 'Archived', archivedTotal, '已完成 · 按时间排序', `${archivedHtml}${archivedFoot}`)}
-      ${foldHtml('goals', '目标', flatGoals.length, '所有链共享 · 自己认领', `<div class="goals-list">${goalsHtml}</div>`)}`;
+    return `${foldHtml('requirements', 'Requirements', raws.length, 'Grouped by requirement', `${rawHtml}${looseReportsHtml}`)}
+      ${foldHtml('archived', 'Archived', archivedTotal, 'Completed · sorted by time', `${archivedHtml}${archivedFoot}`)}
+      ${foldHtml('goals', 'Goals', flatGoals.length, 'Shared by all chains · self-claim', `<div class="goals-list">${goalsHtml}</div>`)}`;
   }
   function updateStats() {
     const raws = Array.isArray(board.rawRequirements) ? board.rawRequirements : [];
     const goals = Array.isArray(board.goals) ? board.goals : [];
-    if (statReqEl) statReqEl.textContent = `${raws.length} 需求`;
-    if (statGoalEl) statGoalEl.textContent = `${goals.length} 目标`;
+    if (statReqEl) statReqEl.textContent = `${raws.length} requirements`;
+    if (statGoalEl) statGoalEl.textContent = `${goals.length} goals`;
   }
   function paint() {
     if (!viewEl) return;
@@ -313,7 +313,7 @@
       board.conversations = { ...(board.conversations || {}), ...(res?.conversations || {}) };
       notice = '';
     } catch (error) {
-      if (pid === projectId) notice = `归档需求加载失败：${error?.message || error}`;
+      if (pid === projectId) notice = `Failed to load archived requirements: ${error?.message || error}`;
     } finally {
       archivedLoading = false;
       paint();
@@ -337,7 +337,7 @@
       loaded = false;
       archivedLoading = false;
       board = { rawRequirements: [], activeGoals: [], goals: [], archivedRequirements: [], archivedTotal: 0, archivedHasMore: false, reports: [], conversations: {} };
-      if (scrollEl) { scrollEl.scrollTop = 0; scrollEl.innerHTML = '<div class="empty">读取中…</div>'; }
+      if (scrollEl) { scrollEl.scrollTop = 0; scrollEl.innerHTML = '<div class="empty">Loading…</div>'; }
     }
     const my = ++seq;
     loading = true;
@@ -366,7 +366,7 @@
     } catch (error) {
       if (my !== seq) return;
       if (!loaded) {
-        notice = `目标板读取失败：${error?.message || error}`;
+        notice = `Failed to load goal board: ${error?.message || error}`;
         if (scrollEl) scrollEl.innerHTML = '<div class="empty">—</div>';
       }
     } finally {

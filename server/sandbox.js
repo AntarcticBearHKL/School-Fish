@@ -590,7 +590,7 @@ async function spawnSandboxed(command, args = [], options = {}) {
   }
   const policy = policyForContext(ctx);
   if (!helperAvailable()) {
-    throw new Error(`沙箱不可用：sandbox helper not found: ${HELPER}`);
+    throw new Error(`Sandbox unavailable: sandbox helper not found: ${HELPER}`);
   }
   const base = buildBaseSpec(ctx, policy);
   const cwd = normPath(options.cwd) || ctx.projectDirs[0] || userHome();
@@ -609,7 +609,7 @@ async function spawnSandboxed(command, args = [], options = {}) {
       severity: 'error',
       data: { kind, label, cwd, error: message },
     });
-    throw new Error(`沙箱不可用：${message}`);
+    throw new Error(`Sandbox unavailable: ${message}`);
   }
 
   const runEnv = normalizeEnv(options.env || process.env);
@@ -650,7 +650,7 @@ async function spawnSandboxed(command, args = [], options = {}) {
       severity: 'error',
       data: { kind, label, cwd, error: runtime.lastError },
     });
-    throw new Error(`沙箱启动失败：${runtime.lastError}`);
+    throw new Error(`Sandbox failed to start: ${runtime.lastError}`);
   }
   // The helper reads and removes the spec; this timer only cleans up residue
   // if the helper is killed before it gets to read it.
@@ -761,10 +761,10 @@ function status(input = {}) {
 
 function describePathRole(ctx, target) {
   const home = userHome();
-  if (pathKey(target) === pathKey(home)) return '用户目录';
-  if ((ctx.projectDirs || []).some(dir => pathKey(dir) === pathKey(target))) return '当前项目';
-  if ([ctx.rootWorktreePath, ctx.blockWorktreePath, ctx.worktreePath].filter(Boolean).some(dir => pathKey(dir) === pathKey(target))) return '当前 worktree';
-  if (ctx.rootWorkspaceDirs?.some(dir => pathKey(dir) === pathKey(target)) || ctx.workspaceDirs?.some(dir => pathKey(dir) === pathKey(target))) return '当前工作目录';
+  if (pathKey(target) === pathKey(home)) return 'User home';
+  if ((ctx.projectDirs || []).some(dir => pathKey(dir) === pathKey(target))) return 'Current project';
+  if ([ctx.rootWorktreePath, ctx.blockWorktreePath, ctx.worktreePath].filter(Boolean).some(dir => pathKey(dir) === pathKey(target))) return 'Current worktree';
+  if (ctx.rootWorkspaceDirs?.some(dir => pathKey(dir) === pathKey(target)) || ctx.workspaceDirs?.some(dir => pathKey(dir) === pathKey(target))) return 'Current working directory';
   return '';
 }
 
@@ -775,21 +775,21 @@ function addReadonlyPath(input = {}) {
   const raw = String(input.path || '').trim();
   if (!raw) throw Object.assign(new Error('path is required'), { status: 400 });
   const target = normPath(raw);
-  if (!target || !existsDir(target)) throw Object.assign(new Error('目录不存在'), { status: 400 });
+  if (!target || !existsDir(target)) throw Object.assign(new Error('Directory does not exist'), { status: 400 });
   const parsed = path.parse(target);
-  if (parsed.root === target) throw Object.assign(new Error('不能添加整个磁盘为只读路径'), { status: 400 });
+  if (parsed.root === target) throw Object.assign(new Error('Cannot add an entire drive as a read-only path'), { status: 400 });
   const forbiddenRoots = [
     process.env.SystemRoot || process.env.windir || 'C:\\Windows',
     process.env.ProgramFiles || 'C:\\Program Files',
     process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
   ];
   if (forbiddenRoots.some(root => isInsideOrEqual(root, target))) {
-    throw Object.assign(new Error('系统目录已默认只读，无需添加'), { status: 400 });
+    throw Object.assign(new Error('System directories are read-only by default and do not need to be added'), { status: 400 });
   }
   const writable = writableScopeRoots(ctx, { create: false });
   if (writable.some(root => isInsideOrEqual(root, target))) {
-    const role = describePathRole(ctx, target) || '可写范围';
-    throw Object.assign(new Error(`该路径已在可写范围内（${role}）`), { status: 400 });
+    const role = describePathRole(ctx, target) || 'writable scope';
+    throw Object.assign(new Error(`This path is already within the writable scope (${role})`), { status: 400 });
   }
   const before = policyForContext(ctx);
   if (before.readonlyPaths.some(p => pathKey(p) === pathKey(target))) {

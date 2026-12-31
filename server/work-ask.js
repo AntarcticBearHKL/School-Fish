@@ -11,14 +11,14 @@ const workIndex = require('./work-index');
 const { localTranscriptText } = require('./local-transcript');
 
 const WORK_ASK_PROMPT = [
-  '你是 YAH 的工作记忆助手。下面会提供某个历史 Block 的完整工作内容，包括任务输入、工作过程、工具调用与结果、最终结果，以及用户提出的一连串问题。',
-  '请严格只依据提供的 Block 内容回答问题，不要编造、猜测或补充材料中没有的信息。',
-  '要求：',
-  '1. 按问题的顺序逐一回答；一个问题包含多个子问题时分点答清楚。',
-  '2. 保留仍然有用的精确信息：文件路径、符号名、命令、错误原文、URL、ID、分支名、提交号、数值结论。',
-  '3. 回答简洁、信息密度高，优先给结论和依据；不要复述背景或客套话。',
-  '4. 如果材料中找不到答案，明确写“材料中未找到”，不要胡编。',
-  '5. 只输出回答本身，不要重复系统提示词、这些问题列表或这些要求。',
+  'You are the YAH work memory assistant. Below is the complete work content of a historical Block, including the task input, work process, tool calls and results, final result, and a series of questions asked by the user.',
+  'Answer strictly based on the provided Block content only; do not fabricate, guess, or add information not present in the material.',
+  'Requirements:',
+  '1. Answer the questions one by one in order; if a question contains multiple sub-questions, answer each clearly.',
+  '2. Preserve precise information that is still useful: file paths, symbol names, commands, verbatim errors, URLs, IDs, branch names, commit hashes, and numeric conclusions.',
+  '3. Keep answers concise and information-dense, prioritizing conclusions and evidence; do not restate background or add pleasantries.',
+  '4. If the answer cannot be found in the material, explicitly write "Not found in the material" and do not make things up.',
+  '5. Output only the answers themselves; do not repeat the system prompt, this question list, or these requirements.',
 ].join('\n');
 
 function normalizeQuestions(input) {
@@ -31,7 +31,7 @@ function normalizeQuestions(input) {
   } else if (typeof input === 'string') {
     const text = input.trim();
     if (text) {
-      const lines = text.split(/\r?\n/).map(line => line.replace(/^\s*(?:\d+[.)、]|[-*•])\s*/, '').trim()).filter(Boolean);
+      const lines = text.split(/\r?\n/).map(line => line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim()).filter(Boolean);
       list = lines.length ? lines : [text];
     }
   }
@@ -40,16 +40,16 @@ function normalizeQuestions(input) {
 
 function buildUserInput(block, questions) {
   const title = workIndex.titleOf(block);
-  const transcript = localTranscriptText(block) || '（无工作内容记录）';
+  const transcript = localTranscriptText(block) || '(No work content recorded)';
   const questionLines = questions.map((question, index) => `${index + 1}. ${question}`).join('\n');
   return [
-    `# Block：${title}`,
+    `# Block: ${title}`,
     `blockId: ${block.id}`,
     '',
-    '## 问题',
+    '## Questions',
     questionLines,
     '',
-    '## Block 完整内容',
+    '## Full Block Content',
     transcript,
   ].join('\n');
 }

@@ -112,7 +112,7 @@ function normalizeToolOutcome(value, startedAt) {
 const inflightTools = new Map();
 
 async function executeToolDefinition(block, definition, args, signal = null, options = {}) {
-  if (signal?.aborted) return { ok: false, errorKind: 'cancelled', error: '执行已暂停', output: '', durationMs: 0, aborted: true };
+  if (signal?.aborted) return { ok: false, errorKind: 'cancelled', error: 'Execution paused', output: '', durationMs: 0, aborted: true };
   const call = options.call || null;
   const callId = String(options.callId || call?.callId || '').trim();
   const controller = new AbortController();
@@ -244,7 +244,7 @@ function cancelTimedOutCall(callItem) {
     try { entry.cancel?.(); } catch (_) {}
     try { entry.detach?.(); } catch (_) {}
   }
-  return { ok: false, errorKind: 'timeout_cancelled', error: '用户选择终止工具，已停止等待并终止进程', output: '', durationMs: 0 };
+  return { ok: false, errorKind: 'timeout_cancelled', error: 'User chose to terminate the tool; waiting stopped and the process was terminated', output: '', durationMs: 0 };
 }
 
 // The server restarted while a tool was paused on the timeout confirmation:
@@ -263,7 +263,7 @@ function staleTimedOutCall(callItem) {
   return {
     ok: false,
     errorKind: 'timeout_interrupted',
-    error: '服务重启导致原超时工具执行中断，未收到输出；请重新执行该操作。',
+    error: 'The service restart interrupted the timed-out tool execution before any output was received; please run the operation again.',
     output: '',
     durationMs: 0,
   };
@@ -340,7 +340,7 @@ function makeApprovalPending(call, args) {
 
 function makeQuestionPending(call, args) {
   let questions = normalizeQuestions(args);
-  if (!questions.length) questions = [{ question: String(args?.question || args?.text || '请补充信息'), options: [] }];
+  if (!questions.length) questions = [{ question: String(args?.question || args?.text || 'Please provide more information'), options: [] }];
   return {
     id: pendingId(),
     type: 'question',

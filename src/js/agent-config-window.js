@@ -24,8 +24,8 @@
     subcontent.innerHTML = `
       <div class="agentcfg">
         <aside class="agentcfg-side" data-window-drag>
-          <div class="agentcfg-side-title" id="agentcfg-side-title">${isSystem ? 'System Agent' : '项目 Agent'}</div>
-          <div class="agentcfg-scope-name" id="agentcfg-scope-name">${isSystem ? '新项目默认模板' : ''}</div>
+          <div class="agentcfg-side-title" id="agentcfg-side-title">${isSystem ? 'System Agent' : 'Project Agent'}</div>
+          <div class="agentcfg-scope-name" id="agentcfg-scope-name">${isSystem ? 'New project default templates' : ''}</div>
           <div class="agentcfg-agents" id="agentcfg-agents"></div>
         </aside>
         <section class="agentcfg-main">
@@ -98,16 +98,16 @@
       if (YAH.skillsWindow) YAH.skillsWindow.mount(skillsHost, { agentId: activeAgentId });
     }
 
-    const MEMORY_KIND_LABELS = { problem_solving: '解决问题', user_habit: '用户习惯', tool_usage: '工具用法' };
+    const MEMORY_KIND_LABELS = { problem_solving: 'Problem solving', user_habit: 'User habits', tool_usage: 'Tool usage' };
     function memoryRecordText(record) {
       const lines = [
         `[${MEMORY_KIND_LABELS[record.kind] || record.kind}] ${record.title || ''}`,
         '',
         String(record.content || ''),
       ];
-      if (Array.isArray(record.keywords) && record.keywords.length) lines.push('', `关键词：${record.keywords.join(', ')}`);
-      if (record.sourceBlockId) lines.push(`来源 Block：${record.sourceBlockId}`);
-      if (record.updatedAt) lines.push(`更新时间：${new Date(Number(record.updatedAt)).toLocaleString()}`);
+      if (Array.isArray(record.keywords) && record.keywords.length) lines.push('', `Keywords: ${record.keywords.join(', ')}`);
+      if (record.sourceBlockId) lines.push(`Source Block: ${record.sourceBlockId}`);
+      if (record.updatedAt) lines.push(`Updated: ${new Date(Number(record.updatedAt)).toLocaleString()}`);
       return lines.join('\n');
     }
     function renderMemory() {
@@ -120,19 +120,19 @@
         return `<button class="agentcfg-mem-item${key === memoryActive ? ' active' : ''}" type="button" data-mem-record="${esc(record.id)}" title="${esc(record.content || '')}">${esc(label)}</button>`;
       }).join('');
       const list = entries.map(entry => {
-        const label = entry.name || entry.path || '未命名';
+        const label = entry.name || entry.path || 'Untitled';
         const key = `file:${entry.path}`;
         return `<button class="agentcfg-mem-item${key === memoryActive ? ' active' : ''}" type="button" data-mem-path="${esc(entry.path)}" title="${esc(entry.path)}">${esc(label)}</button>`;
       }).join('');
       memoryHost.innerHTML = `
         <div class="agentcfg-split">
           <aside class="agentcfg-subside" data-window-drag>
-            <div class="agentcfg-subsect">Agent 记忆 <em>${records.length}</em></div>
-            <div class="agentcfg-mem-list">${recordList || '<div class="cat-empty">暂无 Agent 记忆</div>'}</div>
-            <div class="agentcfg-subsect">Memory 文件 <em>${entries.length}</em></div>
-            <div class="agentcfg-mem-list">${list || '<div class="cat-empty">暂无记忆文件</div>'}</div>
+            <div class="agentcfg-subsect">Agent Memory <em>${records.length}</em></div>
+            <div class="agentcfg-mem-list">${recordList || '<div class="cat-empty">No Agent memory</div>'}</div>
+            <div class="agentcfg-subsect">Memory files <em>${entries.length}</em></div>
+            <div class="agentcfg-mem-list">${list || '<div class="cat-empty">No memory files</div>'}</div>
           </aside>
-          <div class="agentcfg-submain"><pre class="agentcfg-mem-code" id="agentcfg-mem-code">${memoryLoading ? '读取中…' : esc(memoryActive ? '' : '暂无记忆')}</pre></div>
+          <div class="agentcfg-submain"><pre class="agentcfg-mem-code" id="agentcfg-mem-code">${memoryLoading ? 'Loading…' : esc(memoryActive ? '' : 'No memory')}</pre></div>
         </div>`;
     }
     async function selectMemory(key) {
@@ -145,7 +145,7 @@
       if (requested.startsWith('record:')) {
         const record = memoryRecords.find(item => `record:${item.id}` === requested);
         memoryLoading = false;
-        if (codeEl()) codeEl().textContent = record ? memoryRecordText(record) : '记忆不存在';
+        if (codeEl()) codeEl().textContent = record ? memoryRecordText(record) : 'Memory not found';
         return;
       }
       const filePath = requested.startsWith('file:') ? requested.slice(5) : requested;
@@ -154,7 +154,7 @@
         if (memoryActive !== requested) return;
         if (codeEl()) codeEl().textContent = String(res?.entry?.content ?? '');
       } catch (error) {
-        if (codeEl()) codeEl().textContent = `读取失败：${error?.message || error}`;
+        if (codeEl()) codeEl().textContent = `Failed to load: ${error?.message || error}`;
       }
       memoryLoading = false;
     }
@@ -190,7 +190,7 @@
 
     function renderTools() {
       if (!activeAgentId) return;
-      if (!toolsCache) { toolsHost.innerHTML = '<div class="cat-empty">读取中…</div>'; return; }
+      if (!toolsCache) { toolsHost.innerHTML = '<div class="cat-empty">Loading…</div>'; return; }
       const { tools, groups, activeGroup } = toolsCache;
       const groupList = groups.map(group => `<button class="agentcfg-tool-group${group.id === activeGroup ? ' active' : ''}" type="button" data-tool-group="${esc(group.id)}"><span>${esc(group.label)}</span><em>${group.count}</em></button>`).join('');
       const list = tools.filter(tool => String(tool.group || 'all') === activeGroup).map(tool => {
@@ -214,7 +214,7 @@
     async function ensureTools(force = false) {
       if (!activeAgentId) return;
       if (toolsCache && !force) { renderTools(); return; }
-      toolsHost.innerHTML = '<div class="cat-empty">读取中…</div>';
+      toolsHost.innerHTML = '<div class="cat-empty">Loading…</div>';
       const agentId = activeAgentId;
       try {
         const res = await api.getTools({ agentId });
@@ -241,7 +241,7 @@
         const on = agent.id === activeAgentId;
         return `<button class="agentcfg-agent${on ? ' active' : ''}" type="button" data-agent-id="${esc(agent.id)}">
           <span class="agentcfg-agent-name">${esc(agent.name || agent.id)}</span>
-          <span class="agentcfg-agent-meta">${(agent.skills || []).length} 个提示词 · ${(agent.tools || []).length} 个工具</span>
+          <span class="agentcfg-agent-meta">${(agent.skills || []).length} prompts · ${(agent.tools || []).length} tools</span>
         </button>`;
       }).join('') || '<div class="cat-empty">—</div>';
     }
@@ -250,7 +250,7 @@
       const agent = agents.find(item => item.id === agentId) || agents[0];
       if (!agent) return;
       activeAgentId = agent.id;
-      const scopeLabel = isSystem ? 'System Agent' : (projectName || '项目 Agent');
+      const scopeLabel = isSystem ? 'System Agent' : (projectName || 'Project Agent');
       document.title = `${agent.name || agent.id} · ${scopeLabel}`;
       titleEl.textContent = agent.name || agent.id;
       renderAgents();
@@ -285,7 +285,7 @@
       agents = Array.isArray(res?.agents) ? res.agents : [];
       projectName = String(res?.project?.name || '');
       if (!isSystem) {
-        if (scopeNameEl) scopeNameEl.textContent = projectName || '项目 Agent';
+        if (scopeNameEl) scopeNameEl.textContent = projectName || 'Project Agent';
         if (projectName) document.title = `Agent · ${projectName}`;
       }
       const match = agents.find(agent => agent.id === requestedAgent || agent.role === requestedAgent) || agents[0];

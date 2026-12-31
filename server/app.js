@@ -445,7 +445,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       prompt: body?.prompt ?? '',
     });
     if (trace.ok) {
-      // Successful UI asks become durable "提问" records of the Block.
+      // Successful UI asks become durable "Ask" records of the Block.
       try {
         const block = store.getBlock(blockId);
         const projectId = block ? (store.getConversationRow(block.conversationId)?.project_id || '') : '';
@@ -587,7 +587,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       tools: body.tools,
       forkWorktree: body.forkWorktree,
       inputMeta: body.inputMeta || {},
-      sender: body.sender || { kind: 'user', name: '用户' },
+      sender: body.sender || { kind: 'user', name: 'User' },
     });
     const conv = store.getConversation(block.conversationId);
     return json(res, 201, { block, conversation: conv, projects: store.listProjects() });
@@ -596,7 +596,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (method === 'PATCH') {
       const projectsBefore = store.listProjects();
       const previous = store.getProject(segments[2]);
-      if (rhsi.isRhsi(previous)) throw Object.assign(new Error('RHSI 项目由系统管理，不能修改'), { status: 400 });
+      if (rhsi.isRhsi(previous)) throw Object.assign(new Error('RHSI projects are system-managed and cannot be modified'), { status: 400 });
       const project = store.updateProject(segments[2], body || {});
       if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
       let projects = store.listProjects();
@@ -612,7 +612,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (method === 'DELETE') {
       const project = store.getProject(segments[2]);
       if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-      if (rhsi.isRhsi(project)) throw Object.assign(new Error('RHSI 项目由系统管理，不能删除'), { status: 400 });
+      if (rhsi.isRhsi(project)) throw Object.assign(new Error('RHSI projects are system-managed and cannot be deleted'), { status: 400 });
       const projectsBefore = store.listProjects();
       const summary = projectsBefore.find(item => item.id === project.id);
       for (const root of summary?.roots || []) {
@@ -652,7 +652,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (!existing) throw Object.assign(new Error('conversation not found'), { status: 404 });
     const ownerProject = store.getProject(existing.project_id);
     if (ownerProject && ownerProject.kind !== 'rhsi') {
-      throw Object.assign(new Error('工作区不能重命名'), { status: 403 });
+      throw Object.assign(new Error('Workspace cannot be renamed'), { status: 403 });
     }
     const conversation = store.updateConversationTitle(segments[2], body.title || '');
     engine.publish({ type: 'projects', projects: store.listProjects() });
@@ -694,7 +694,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       skills: body.skills,
       tools: body.tools,
       forkWorktree: body.forkWorktree,
-      sender: body.sender || { kind: 'user', name: '用户' },
+      sender: body.sender || { kind: 'user', name: 'User' },
       inputMeta: body.inputMeta || {},
     });
     return json(res, 201, { block, conversation: store.getConversation(segments[2]) });

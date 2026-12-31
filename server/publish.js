@@ -60,7 +60,7 @@ function canvasInfoForConversation(conversationId) {
   if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
   const agent = (conv.blocks || []).find(block => block && block.kind === 'agent' && !block.parentBlockId && block.inputMeta?.worktreeId)
     || (conv.blocks || []).find(block => block && block.kind === 'agent' && block.inputMeta?.worktreeId);
-  if (!agent) throw Object.assign(new Error('该工作区还没有可发布的分支'), { status: 400 });
+  if (!agent) throw Object.assign(new Error('This workspace has no branch to publish yet'), { status: 400 });
   const worktreeId = String(agent.inputMeta.worktreeId || '');
   const branch = String(agent.inputMeta.worktreeBranch || worktrees.branchNameFor(worktreeId));
   return { conv, agent, worktreeId, branch };
@@ -69,15 +69,15 @@ function canvasInfoForConversation(conversationId) {
 function publishConversation(conversationId, targetBranchInput) {
   const { conv, branch: canvasBranch } = canvasInfoForConversation(conversationId);
   const targetBranch = String(targetBranchInput || '').trim();
-  if (!targetBranch) throw Object.assign(new Error('请选择要发布到的目标分支'), { status: 400 });
-  if (targetBranch === canvasBranch) throw Object.assign(new Error('目标分支不能是当前画布自己的分支'), { status: 400 });
-  if (!internalBranchesFilter(targetBranch)) throw Object.assign(new Error('不能直接发布到 YAH 内部 worktree 分支'), { status: 400 });
+  if (!targetBranch) throw Object.assign(new Error('Please select a target branch to publish to'), { status: 400 });
+  if (targetBranch === canvasBranch) throw Object.assign(new Error('Target branch cannot be the current canvas branch'), { status: 400 });
+  if (!internalBranchesFilter(targetBranch)) throw Object.assign(new Error('Cannot publish directly to a YAH internal worktree branch'), { status: 400 });
   const project = store.getProject(conv.projectId);
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const workspace = projectLayout.workspaceDirFor(project);
-  if (!workspace) throw Object.assign(new Error('项目工作区不存在'), { status: 400 });
-  if (!gitOps.branchExists(workspace, targetBranch)) throw Object.assign(new Error(`目标分支不存在：${targetBranch}`), { status: 400 });
-  if (!gitOps.branchExists(workspace, canvasBranch)) throw Object.assign(new Error(`画布分支不存在：${canvasBranch}`), { status: 400 });
+  if (!workspace) throw Object.assign(new Error('Project workspace does not exist'), { status: 400 });
+  if (!gitOps.branchExists(workspace, targetBranch)) throw Object.assign(new Error(`Target branch does not exist: ${targetBranch}`), { status: 400 });
+  if (!gitOps.branchExists(workspace, canvasBranch)) throw Object.assign(new Error(`Canvas branch does not exist: ${canvasBranch}`), { status: 400 });
   const projects = store.listProjects();
   const listed = gitOps.run(workspace, ['worktree', 'list', '--porcelain']);
   const checkedOut = parseWorktreeList(listed.out).find(item => item.branch === targetBranch) || null;
@@ -89,26 +89,26 @@ function publishConversation(conversationId, targetBranchInput) {
       fs.mkdirSync(folder, { recursive: true });
       tempDir = path.join(folder, `publish-${Date.now().toString(36)}`);
       const added = gitOps.run(workspace, ['worktree', 'add', tempDir, targetBranch], { timeout: 60000 });
-      if (!added.ok || !fs.existsSync(tempDir)) throw new Error(added.text || '无法检出目标分支');
+      if (!added.ok || !fs.existsSync(tempDir)) throw new Error(added.text || 'Unable to check out target branch');
       checkoutPath = tempDir;
     } else {
       const dirty = gitOps.run(checkoutPath, ['status', '--porcelain', '--untracked-files=no']);
       if (dirty.ok && dirty.out) {
-        throw Object.assign(new Error(`目标分支 ${targetBranch} 所在工作区有未提交改动，无法发布`), { status: 409 });
+        throw Object.assign(new Error(`Workspace for target branch ${targetBranch} has uncommitted changes; cannot publish`), { status: 409 });
       }
     }
     const beforeOid = gitOps.revParse(checkoutPath, 'HEAD');
     const merged = gitOps.mergeInto(checkoutPath, canvasBranch, {
-      message: `YAH: 发布工作区 ${conv.title || conv.id} (${canvasBranch}) 到 ${targetBranch}`,
+      message: `YAH: Publish workspace ${conv.title || conv.id} (${canvasBranch}) to ${targetBranch}`,
     });
     if (merged.conflict) {
       try { gitOps.abortMerge(checkoutPath); } catch (_) {}
-      throw Object.assign(new Error(`合并到 ${targetBranch} 发生冲突：${(merged.files || []).join(', ') || '存在未解决冲突'}`), {
+      throw Object.assign(new Error(`Merge into ${targetBranch} conflicted: ${(merged.files || []).join(', ') || 'unresolved conflicts remain'}`), {
         status: 409,
         conflictFiles: merged.files || [],
       });
     }
-    if (!merged.ok) throw new Error(merged.error || '发布合并失败');
+    if (!merged.ok) throw new Error(merged.error || 'Publish merge failed');
     const afterOid = gitOps.revParse(checkoutPath, 'HEAD');
     return {
       ok: true,

@@ -184,11 +184,11 @@ function attachBackgroundBlock(job, context = null) {
       input: job.command || '',
       skills: [],
       tools: [],
-      sender: { kind: 'system', name: '后台任务' },
+      sender: { kind: 'system', name: 'Background Task' },
       status: 'running',
       startedAt: job.startedAt || Date.now(),
       inputMeta: {
-        title: job.note || '后台任务',
+        title: job.note || 'Background Task',
         background: backgroundBlockMeta(job),
         worktreeId: creatorMeta.worktreeId || '',
         worktreeBranch: creatorMeta.worktreeBranch || '',

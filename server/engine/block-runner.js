@@ -312,7 +312,7 @@ async function runWorkLoop(blockId, runtime, signal, saver) {
         && (!current.inputMeta?.groupResultOf || current.inputMeta?.redispatchRequested === true);
       if (needsDispatch && Number(runtime.orchNudgeCount || 0) < 2) {
         runtime.orchNudgeCount = Number(runtime.orchNudgeCount || 0) + 1;
-        const feedback = '系统反馈：需要实现的任务必须由 Orchestrator 先分析拆分并调用 dispatch_tasks 发布至少一个执行任务，不能直接结束；纯规划类任务可以直接结束。请按需调用 dispatch_tasks。';
+        const feedback = 'System feedback: implementation tasks must be analyzed and split by the Orchestrator first, and at least one execution task must be dispatched via dispatch_tasks; you cannot finish directly. Pure planning tasks may finish directly. Please call dispatch_tasks as needed.';
         runtime.process.push({ kind: 'feedback', round, text: feedback, at: Date.now() });
         runtime.working.push({ role: 'assistant', content: finalResult });
         runtime.working.push({ role: 'user', content: feedback });
@@ -347,9 +347,9 @@ function finishDispatch(blockId, groupId, runtime) {
   const gm = group?.inputMeta?.group || {};
   const total = Number(gm.total) || 0;
   const titles = Array.isArray(gm.titles) ? gm.titles.slice(0, 20) : [];
-  const lines = [`已分派 ${total} 个并行任务，并行任务节点：${groupId}。`];
+  const lines = [`Dispatched ${total} parallel tasks. Parallel task node: ${groupId}.`];
   if (titles.length) lines.push(titles.map((title, index) => `${index + 1}. ${title}`).join('\n'));
-  lines.push('子任务正在并行执行；全部完成后结果会打包交给后续 Orchestrator 合并与处理。');
+  lines.push('Subtasks are running in parallel; once all complete, the results will be bundled and handed to the next Orchestrator for merging and handling.');
   const summary = lines.join('\n');
 
   const meta = { ...(block?.inputMeta || {}) };
@@ -544,7 +544,7 @@ async function resumeWaiting(blockId, { pending, resolution, signal } = {}) {
           ? toolRunner.staleTimedOutCall(callItem)
           : toolRunner.cancelTimedOutCall(callItem));
       } else {
-        const denyMessage = resolution?.auto ? '30 秒未确认，已自动拒绝执行该工具' : '用户拒绝执行该工具';
+        const denyMessage = resolution?.auto ? 'No confirmation within 30 seconds; tool execution was automatically denied' : 'User denied tool execution';
         item = toolRunner.failedItem(callItem, 'denied', denyMessage);
       }
     } else if (pending.type === 'question') {

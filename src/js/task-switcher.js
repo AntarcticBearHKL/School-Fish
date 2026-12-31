@@ -21,7 +21,7 @@
       for (const root of project.roots || []) {
         out.push({
           id: root.id,
-          title: root.title || root.requirementInput || '未命名工作区',
+          title: root.title || root.requirementInput || 'Untitled Workspace',
           branch: String(root.branch || ''),
           projectId: project.id,
           projectName: project.name || '',
@@ -48,17 +48,17 @@
   }
 
   function statusLabel(status) {
-    if (status === 'doing') return '进行中';
-    if (status === 'review') return '待确认';
-    if (status === 'inbox') return '收件箱';
-    return '已完成';
+    if (status === 'doing') return 'In Progress';
+    if (status === 'review') return 'Needs Review';
+    if (status === 'inbox') return 'Inbox';
+    return 'Done';
   }
 
   function render() {
     const list = filtered();
     if (selection >= list.length) selection = Math.max(0, list.length - 1);
     if (!list.length) {
-      listEl.innerHTML = '<div class="task-switcher-empty">没有匹配的工作区</div>';
+      listEl.innerHTML = '<div class="task-switcher-empty">No matching workspaces</div>';
       return;
     }
     let lastProject = '';
@@ -75,7 +75,7 @@
           <span class="task-switcher-title">${esc(item.title)}</span>
           <span class="task-switcher-sub"><span>${esc(statusLabel(item.status))}</span><span class="sep">·</span><span class="mono">${esc(item.branch || '—')}</span></span>
         </span>
-        ${item.active ? '<span class="task-switcher-current">当前</span>' : ''}
+        ${item.active ? '<span class="task-switcher-current">Current</span>' : ''}
       </button>`);
     });
     listEl.innerHTML = html.join('');

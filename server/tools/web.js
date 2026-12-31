@@ -165,7 +165,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = SEARCH_TIMEOUT_MS
   try {
     return await fetch(url, { ...options, signal: ctrl.signal });
   } catch (error) {
-    if (error?.name === 'AbortError') throw new Error('请求超时');
+    if (error?.name === 'AbortError') throw new Error('Request timed out');
     throw error;
   } finally {
     clearTimeout(timer);
@@ -371,7 +371,7 @@ async function ddgSearch(query, max) {
       failures.push(`${endpoint.name} ${error?.message || 'network error'}`);
     }
   }
-  throw new Error(failures.join('；'));
+  throw new Error(failures.join('; '));
 }
 
 const webSearch = {

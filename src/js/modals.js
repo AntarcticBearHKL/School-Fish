@@ -61,14 +61,14 @@
     open({
       boxClass: 'new-project',
       bodyHtml: `
-        <input class="text-input project-name-input" id="modal-project-name" type="text" placeholder="项目名称" autocomplete="off">
+        <input class="text-input project-name-input" id="modal-project-name" type="text" placeholder="Project name" autocomplete="off">
         <div class="project-dir-row">
           <input class="text-input" id="modal-project-dir" type="text" autocomplete="off">
-          <button class="flat-btn project-dir-pick" id="modal-pick-dir" type="button">选择目录</button>
+          <button class="flat-btn project-dir-pick" id="modal-pick-dir" type="button">Choose Directories</button>
         </div>
         <div class="modal-error" data-modal-error></div>
       `,
-      footHtml: `<button class="flat-btn primary dialog-btn" type="button" id="modal-project-save">创建</button><button class="flat-btn dialog-btn" type="button" data-modal-cancel>取消</button>`,
+      footHtml: `<button class="flat-btn primary dialog-btn" type="button" id="modal-project-save">Create</button><button class="flat-btn dialog-btn" type="button" data-modal-cancel>Cancel</button>`,
       onMount() {
         const nameInput = document.getElementById('modal-project-name');
         const dirInput = document.getElementById('modal-project-dir');
@@ -84,7 +84,7 @@
         });
         document.getElementById('modal-project-save').addEventListener('click', async () => {
           const name = nameInput.value.trim();
-          if (!name) { errorEl.textContent = '请输入项目名称。'; return; }
+          if (!name) { errorEl.textContent = 'Please enter a project name.'; return; }
           const directories = dirInput.value.split(/[;\n]+/).map(s => s.trim()).filter(Boolean);
           const btn = document.getElementById('modal-project-save');
           btn.disabled = true; errorEl.textContent = '';
@@ -93,7 +93,7 @@
             await callbacks.onProjectCreated?.(res.project);
             close();
           } catch (error) {
-            errorEl.textContent = error.message || '创建失败';
+            errorEl.textContent = error.message || 'Creation failed';
             btn.disabled = false;
           }
         });
@@ -107,37 +107,37 @@
     const projects = YAH.state?.state?.projects || [];
     for (const project of projects) {
       const root = (project.roots || []).find(item => item.id === conversationId);
-      if (root) return { projectId: project.id, title: root.title || '未命名工作区', branch: root.branch || '' };
+      if (root) return { projectId: project.id, title: root.title || 'Untitled Workspace', branch: root.branch || '' };
     }
-    return { projectId: '', title: '未命名工作区', branch: '' };
+    return { projectId: '', title: 'Untitled Workspace', branch: '' };
   }
 
   function openPublishConversation(conversationId) {
     const info = findConversationInfo(conversationId);
     open({
-      title: '发布工作区分支',
+      title: 'Publish Workspace Branch',
       bodyHtml: `
-        <div class="field-hint">工作区「${esc(info.title)}」当前分支：<code>${esc(info.branch || '—')}</code>。发布只会把这个分支合并到你选择的目标分支，不会自动推送远端。</div>
-        <label class="field"><span class="field-label">发布到分支</span>
-          <select class="text-input" id="modal-publish-target" disabled><option value="">加载中…</option></select>
+        <div class="field-hint">Workspace "${esc(info.title)}" is on branch: <code>${esc(info.branch || '—')}</code>. Publishing only merges this branch into the target branch you select; it does not push to the remote automatically.</div>
+        <label class="field"><span class="field-label">Publish to branch</span>
+          <select class="text-input" id="modal-publish-target" disabled><option value="">Loading…</option></select>
         </label>
         <div class="modal-error" data-modal-error></div>
       `,
-      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn primary" type="button" id="modal-publish-confirm" disabled>发布</button>`,
+      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>Cancel</button><button class="flat-btn primary" type="button" id="modal-publish-confirm" disabled>Publish</button>`,
       onMount() {
         const select = document.getElementById('modal-publish-target');
         const errorEl = bodyEl.querySelector('[data-modal-error]');
         const publishBtn = document.getElementById('modal-publish-confirm');
         let loaded = false;
         if (!info.projectId) {
-          errorEl.textContent = '找不到所属项目';
+          errorEl.textContent = 'Project not found';
           return;
         }
         YAH.api.getProjectBranches(info.projectId).then(res => {
           const branches = Array.isArray(res.branches) ? res.branches : [];
           if (!branches.length) {
-            select.innerHTML = '<option value="">没有可用目标分支</option>';
-            errorEl.textContent = '项目仓库里没有可用分支（内部 yah/* 分支不会出现在这里）。';
+            select.innerHTML = '<option value="">No target branches available</option>';
+            errorEl.textContent = 'No branches are available in the project repository (internal yah/* branches are not shown here).';
             return;
           }
           select.innerHTML = branches.map(branch => `<option value="${esc(branch)}">${esc(branch)}</option>`).join('');
@@ -147,12 +147,12 @@
           publishBtn.disabled = false;
           loaded = true;
         }).catch(error => {
-          errorEl.textContent = error.message || '读取分支失败';
+          errorEl.textContent = error.message || 'Failed to load branches';
         });
         publishBtn.addEventListener('click', async () => {
           if (!loaded) return;
           const targetBranch = String(select.value || '').trim();
-          if (!targetBranch) { errorEl.textContent = '请选择目标分支。'; return; }
+          if (!targetBranch) { errorEl.textContent = 'Please select a target branch.'; return; }
           publishBtn.disabled = true;
           select.disabled = true;
           errorEl.textContent = '';
@@ -161,7 +161,7 @@
             await callbacks.onConversationPublished?.(res);
             close();
           } catch (error) {
-            errorEl.textContent = error.message || '发布失败';
+            errorEl.textContent = error.message || 'Publish failed';
             publishBtn.disabled = false;
             select.disabled = false;
           }
@@ -178,18 +178,18 @@
       const root = (project.roots || []).find(item => item.id === conversationId);
       if (root?.title) return root.title;
     }
-    return '未命名工作区';
+    return 'Untitled Workspace';
   }
 
   function openRenameConversation(conversationId) {
     const currentTitle = findConversationTitle(conversationId);
     open({
-      title: '重命名',
+      title: 'Rename',
       bodyHtml: `
         <div class="modal-error" data-modal-error></div>
         <input class="text-input" id="modal-rename-input" type="text" maxlength="200" value="${esc(currentTitle)}" autocomplete="off">
       `,
-      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn primary" type="button" id="modal-rename-save">保存</button>`,
+      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>Cancel</button><button class="flat-btn primary" type="button" id="modal-rename-save">Save</button>`,
       onMount() {
         const input = document.getElementById('modal-rename-input');
         const errorEl = bodyEl.querySelector('[data-modal-error]');
@@ -198,7 +198,7 @@
         input.select();
         const submit = async () => {
           const title = input.value.trim();
-          if (!title) { errorEl.textContent = '请输入标题。'; input.focus(); return; }
+          if (!title) { errorEl.textContent = 'Please enter a title.'; input.focus(); return; }
           saveBtn.disabled = true;
           errorEl.textContent = '';
           try {
@@ -206,7 +206,7 @@
             await callbacks.onConversationRenamed?.(res.conversation);
             close();
           } catch (error) {
-            errorEl.textContent = error.message || '重命名失败';
+            errorEl.textContent = error.message || 'Rename failed';
             saveBtn.disabled = false;
           }
         };
@@ -220,13 +220,13 @@
   function openDeleteConversation(conversationId) {
     const title = findConversationTitle(conversationId);
     open({
-      title: '删除工作区',
+      title: 'Delete Workspace',
       bodyHtml: `
-        <div class="confirm-text">确定删除工作区「${esc(title)}」？</div>
-        <div class="field-hint">工作区中的所有链、Block、工作区目录与调用记录将一并删除，无法恢复。</div>
+        <div class="confirm-text">Delete workspace "${esc(title)}"?</div>
+        <div class="field-hint">All chains, Blocks, workspace directories, and invocation records in this workspace will be deleted. This cannot be undone.</div>
         <div class="modal-error" data-modal-error></div>
       `,
-      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn danger-solid" type="button" id="modal-delete-confirm">删除</button>`,
+      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>Cancel</button><button class="flat-btn danger-solid" type="button" id="modal-delete-confirm">Delete</button>`,
       onMount() {
         const errorEl = bodyEl.querySelector('[data-modal-error]');
         const deleteBtn = document.getElementById('modal-delete-confirm');
@@ -238,7 +238,7 @@
             await callbacks.onConversationDeleted?.(conversationId);
             close();
           } catch (error) {
-            errorEl.textContent = error.message || '删除失败';
+            errorEl.textContent = error.message || 'Deletion failed';
             deleteBtn.disabled = false;
           }
         });
@@ -250,18 +250,18 @@
   /* ---------- project rename / delete ---------- */
   function findProjectName(projectId) {
     const project = (YAH.state.state.projects || []).find(item => item.id === projectId);
-    return project?.name || '未命名项目';
+    return project?.name || 'Untitled Project';
   }
 
   function openRenameProject(projectId) {
     const currentName = findProjectName(projectId);
     open({
-      title: '重命名项目',
+      title: 'Rename Project',
       bodyHtml: `
         <div class="modal-error" data-modal-error></div>
         <input class="text-input" id="modal-project-rename-input" type="text" maxlength="120" value="${esc(currentName)}" autocomplete="off">
       `,
-      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn primary" type="button" id="modal-project-rename-save">保存</button>`,
+      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>Cancel</button><button class="flat-btn primary" type="button" id="modal-project-rename-save">Save</button>`,
       onMount() {
         const input = document.getElementById('modal-project-rename-input');
         const errorEl = bodyEl.querySelector('[data-modal-error]');
@@ -270,7 +270,7 @@
         input.select();
         const submit = async () => {
           const name = input.value.trim();
-          if (!name) { errorEl.textContent = '请输入项目名称。'; input.focus(); return; }
+          if (!name) { errorEl.textContent = 'Please enter a project name.'; input.focus(); return; }
           saveBtn.disabled = true;
           errorEl.textContent = '';
           try {
@@ -278,7 +278,7 @@
             await callbacks.onProjectRenamed?.(res.project);
             close();
           } catch (error) {
-            errorEl.textContent = error.message || '重命名失败';
+            errorEl.textContent = error.message || 'Rename failed';
             saveBtn.disabled = false;
           }
         };
@@ -292,13 +292,13 @@
   function openDeleteProject(projectId) {
     const name = findProjectName(projectId);
     open({
-      title: '删除项目',
+      title: 'Delete Project',
       bodyHtml: `
-        <div class="confirm-text">确定删除项目「${esc(name)}」？</div>
-        <div class="field-hint">项目中的所有工作区、链、Block 与调用记录将一并删除，无法恢复。</div>
+        <div class="confirm-text">Delete project "${esc(name)}"?</div>
+        <div class="field-hint">All workspaces, chains, Blocks, and invocation records in this project will be deleted. This cannot be undone.</div>
         <div class="modal-error" data-modal-error></div>
       `,
-      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>取消</button><button class="flat-btn danger-solid" type="button" id="modal-project-delete-confirm">删除</button>`,
+      footHtml: `<button class="flat-btn" type="button" data-modal-cancel>Cancel</button><button class="flat-btn danger-solid" type="button" id="modal-project-delete-confirm">Delete</button>`,
       onMount() {
         const errorEl = bodyEl.querySelector('[data-modal-error]');
         const deleteBtn = document.getElementById('modal-project-delete-confirm');
@@ -310,7 +310,7 @@
             await callbacks.onProjectDeleted?.(projectId);
             close();
           } catch (error) {
-            errorEl.textContent = error.message || '删除失败';
+            errorEl.textContent = error.message || 'Deletion failed';
             deleteBtn.disabled = false;
           }
         });

@@ -76,15 +76,15 @@ function localTranscriptText(block) {
   const parts = [];
   for (const message of messages) {
     if (message.role === 'user') {
-      parts.push(`【用户 / 系统反馈】\n${message.content}`);
+      parts.push(`[User / System Feedback]\n${message.content}`);
     } else if (message.role === 'assistant') {
-      if (String(message.reasoning || '').trim()) parts.push(`【助手思考】\n${message.reasoning}`);
-      if (String(message.content || '').trim()) parts.push(`【助手】\n${message.content}`);
+      if (String(message.reasoning || '').trim()) parts.push(`[Assistant Reasoning]\n${message.reasoning}`);
+      if (String(message.content || '').trim()) parts.push(`[Assistant]\n${message.content}`);
       for (const call of message.toolCalls || []) {
-        parts.push(`【工具调用 · ${call.name}】\n${call.arguments}`);
+        parts.push(`[Tool Call · ${call.name}]\n${call.arguments}`);
       }
     } else if (message.role === 'tool') {
-      parts.push(`【工具结果 · ${message.name || 'tool'}${message.ok === false ? ' · 失败' : ''}】\n${message.content}`);
+      parts.push(`[Tool Result · ${message.name || 'tool'}${message.ok === false ? ' · Failed' : ''}]\n${message.content}`);
     }
   }
   return parts.join('\n\n');

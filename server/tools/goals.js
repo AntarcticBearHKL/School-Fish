@@ -88,7 +88,7 @@ function goalBoardTool() {
       }
 
       if (action === 'claim_goal') {
-        if (!chainId) throw new Error('无法识别当前链：当前 Block 不在链的 Agent 根节点下');
+        if (!chainId) throw new Error('Unable to identify the current chain: the current Block is not under the chain Agent root node');
         const goalId = String(args?.goalId || args?.id || '').trim();
         if (!goalId) throw new Error('claim_goal requires goalId');
         const goal = findGoal(goalId);
@@ -104,7 +104,7 @@ function goalBoardTool() {
       }
 
       if (action === 'release_goal') {
-        if (!chainId) throw new Error('无法识别当前链：当前 Block 不在链的 Agent 根节点下');
+        if (!chainId) throw new Error('Unable to identify the current chain: the current Block is not under the chain Agent root node');
         let goalId = String(args?.goalId || args?.id || '').trim();
         if (!goalId) {
           const active = defaultClaimedGoal();
@@ -113,9 +113,9 @@ function goalBoardTool() {
         }
         const goal = findGoal(goalId);
         if (!goal) throw new Error('goal not found in this project');
-        if (goal.status === 'done') throw new Error('目标已完成，不能释放');
+        if (goal.status === 'done') throw new Error('Goal is already done and cannot be released');
         if (goal.status === 'doing' && goal.claimedByChainId && goal.claimedByChainId !== chainId) {
-          throw new Error(`目标由其他链认领（${goal.claimedByChainId}），不能释放`);
+          throw new Error(`Goal is claimed by another chain (${goal.claimedByChainId}) and cannot be released`);
         }
         const released = store.releaseGoal(goal.id, { chainId });
         publish();
@@ -124,7 +124,7 @@ function goalBoardTool() {
       }
 
       if (action === 'complete_goal') {
-        if (!chainId) throw new Error('无法识别当前链：当前 Block 不在链的 Agent 根节点下');
+        if (!chainId) throw new Error('Unable to identify the current chain: the current Block is not under the chain Agent root node');
         let goalId = String(args?.goalId || args?.id || '').trim();
         if (!goalId) {
           const active = defaultClaimedGoal();
@@ -136,10 +136,10 @@ function goalBoardTool() {
         if (goal.status === 'done') {
           return { ok: true, goal, alreadyDone: true, board: board() };
         }
-        if (goal.status === 'open') throw new Error('目标尚未认领，请先用 claim_goal 认领');
-        if (goal.status !== 'doing') throw new Error(`目标状态为 ${goal.status}，不能完成`);
+        if (goal.status === 'open') throw new Error('Goal has not been claimed yet; claim it with claim_goal first');
+        if (goal.status !== 'doing') throw new Error(`Goal is in status ${goal.status} and cannot be completed`);
         if (goal.claimedByChainId && goal.claimedByChainId !== chainId) {
-          throw new Error(`目标由其他链认领（${goal.claimedByChainId}），不能由当前链完成`);
+          throw new Error(`Goal is claimed by another chain (${goal.claimedByChainId}) and cannot be completed by the current chain`);
         }
         const note = args?.progressNote !== undefined
           ? args.progressNote

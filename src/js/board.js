@@ -281,14 +281,14 @@
     const selected = selectedItemIds.has(item.id) ? ' selected' : '';
     return `<div class="board-card report${selected}" data-item-id="${esc(item.id)}" data-kind="report" data-conversation-id="${esc(snap.conversationId || item.conversationId || '')}" data-block-id="${esc(snap.blockId || item.blockId || '')}" style="left:${x}px;top:${y}px;width:${width}px">
       <div class="board-card-head">
-        <span class="board-card-kind">报告</span>
-        ${running ? '<span class="board-card-running">运行中</span>' : ''}
-        <button class="board-card-task" type="button" data-board-task="${esc(snap.conversationId || item.conversationId || '')}" data-board-block="${esc(snap.blockId || item.blockId || '')}" title="切换到该工作区并定位 Block">${esc(snap.taskTitle || data.taskTitle || '未命名工作区')}</button>
-        <button class="board-card-delete" type="button" data-board-delete title="从画布移除卡片（Block 保留）" aria-label="移除卡片">×</button>
+        <span class="board-card-kind">Report</span>
+        ${running ? '<span class="board-card-running">Running</span>' : ''}
+        <button class="board-card-task" type="button" data-board-task="${esc(snap.conversationId || item.conversationId || '')}" data-board-block="${esc(snap.blockId || item.blockId || '')}" title="Switch to this workspace and locate the Block">${esc(snap.taskTitle || data.taskTitle || 'Untitled Workspace')}</button>
+        <button class="board-card-delete" type="button" data-board-delete title="Remove card from board (Block is kept)" aria-label="Remove card">×</button>
       </div>
       <div class="board-card-title">${esc(snap.title || snap.blockId || 'Block')}</div>
       <div class="board-card-body">${esc(snap.body || '')}</div>
-      <div class="board-card-foot"><span class="mono">${esc(snap.blockId || item.blockId || '')}</span><span class="dot">·</span><span>${esc(snap.branch || '')}</span><span class="dot">·</span><span>双击打开 Block</span></div>
+      <div class="board-card-foot"><span class="mono">${esc(snap.blockId || item.blockId || '')}</span><span class="dot">·</span><span>${esc(snap.branch || '')}</span><span class="dot">·</span><span>Double-click to open Block</span></div>
     </div>`;
   }
 
@@ -302,11 +302,11 @@
     const hasText = !!text.trim();
     const selected = selectedItemIds.has(item.id) ? ' selected' : '';
     return `<div class="board-note${sent ? ' sent' : ''}${selected}" data-item-id="${esc(item.id)}" data-kind="note" data-conversation-id="${esc(item.conversationId || '')}" style="left:${x}px;top:${y}px;width:${width}px">
-      <div class="board-note-head"><i></i><span>你的批注</span><button class="board-card-delete" type="button" data-board-delete title="删除批注" aria-label="删除批注">×</button></div>
-      <div class="board-note-text${hasText ? '' : ' empty'}" contenteditable="${sent ? 'false' : 'true'}" spellcheck="false" data-placeholder="写下你的想法…" data-note-id="${esc(item.id)}">${esc(text)}</div>
+      <div class="board-note-head"><i></i><span>Your Note</span><button class="board-card-delete" type="button" data-board-delete title="Delete note" aria-label="Delete note">×</button></div>
+      <div class="board-note-text${hasText ? '' : ' empty'}" contenteditable="${sent ? 'false' : 'true'}" spellcheck="false" data-placeholder="Write down your thoughts…" data-note-id="${esc(item.id)}">${esc(text)}</div>
       <div class="board-note-foot">
-        ${sent ? '<span class="board-note-sent">已发给 Agent</span>' : `<button class="board-send-btn" type="button" data-board-send${hasText ? '' : ' disabled'}>发给 Agent</button>`}
-        <span class="board-note-tag">${esc(data.taskTitle || (item.conversationId ? '工作区' : ''))}</span>
+        ${sent ? '<span class="board-note-sent">Sent to Agent</span>' : `<button class="board-send-btn" type="button" data-board-send${hasText ? '' : ' disabled'}>Send to Agent</button>`}
+        <span class="board-note-tag">${esc(data.taskTitle || (item.conversationId ? 'Workspace' : ''))}</span>
       </div>
     </div>`;
   }
@@ -391,7 +391,7 @@
         viewFromStorage = true;
       }
     } catch (error) {
-      if (pid === currentProjectId()) toast(error.message || '画布加载失败');
+      if (pid === currentProjectId()) toast(error.message || 'Failed to load board');
     }
   }
 
@@ -447,16 +447,16 @@
     });
   });
   const CLEAR_ACTIONS = {
-    'clear-strokes': { kinds: ['stroke'], message: '已清空画笔' },
-    'clear-notes': { kinds: ['note'], message: '已删除用户的笔记和文字' },
-    'clear-reports': { kinds: ['report'], message: '已清空所有报告节点' },
-    'clear-all': { kinds: ['report', 'note', 'stroke'], message: '已清空画板' },
+    'clear-strokes': { kinds: ['stroke'], message: 'Strokes cleared' },
+    'clear-notes': { kinds: ['note'], message: 'Notes and text deleted' },
+    'clear-reports': { kinds: ['report'], message: 'All report cards cleared' },
+    'clear-all': { kinds: ['report', 'note', 'stroke'], message: 'Board cleared' },
   };
   async function clearBoardItems(kinds, message) {
     const pid = projectId || currentProjectId();
     if (!pid || clearing) return;
     if (!items.some(item => kinds.includes(item.kind))) {
-      toast('画布上没有可清除的内容', 'info');
+      toast('Nothing to clear on the board', 'info');
       return;
     }
     if (isEditingNote()) document.activeElement?.blur?.();
@@ -471,7 +471,7 @@
       renderItems();
       toast(message, 'success');
     } catch (error) {
-      toast(error.message || '清空失败');
+      toast(error.message || 'Clear failed');
     } finally {
       clearing = false;
     }
@@ -722,7 +722,7 @@
         if (emptyEl) emptyEl.hidden = items.length > 0;
       } catch (error) {
         finished.path.remove();
-        toast(error.message || '保存圈注失败');
+        toast(error.message || 'Failed to save drawing');
       }
       return;
     }
@@ -781,9 +781,9 @@
       items = items.filter(it => it.id !== itemId);
       selectedItemIds.delete(itemId);
       renderItems();
-      toast(item.kind === 'note' ? '批注已删除' : '已从画布移除卡片（Block 保留）', 'info');
+      toast(item.kind === 'note' ? 'Note deleted' : 'Removed card from board (Block kept)', 'info');
     } catch (error) {
-      toast(error.message || '删除失败');
+      toast(error.message || 'Delete failed');
     }
   }
 
@@ -803,7 +803,7 @@
       const textEl = itemsEl.querySelector(`.board-note-text[data-note-id="${CSS.escape(res.item.id)}"]`);
       if (textEl) textEl.focus();
     } catch (error) {
-      toast(error.message || '创建批注失败');
+      toast(error.message || 'Failed to create note');
     }
   }
 
@@ -860,11 +860,11 @@
     }
     const text = String(items.find(it => it.id === itemId)?.data?.text || '').trim();
     if (!text) {
-      toast('先写下批注内容，再发给 Agent', 'info');
+      toast('Write a note before sending it to the Agent', 'info');
       if (textEl) textEl.focus();
       return;
     }
-    if (btn) { btn.disabled = true; btn.textContent = '发送中…'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
     try {
       const res = await api.sendBoardNote(itemId);
       if (res?.item) {
@@ -872,11 +872,11 @@
         if (idx >= 0) items[idx] = res.item;
       }
       renderItems();
-      toast('已发给 Orchestrator，已加入任务链', 'success');
+      toast('Sent to the Orchestrator and added to the task chain', 'success');
       callbacks.onNoteSent?.(res);
     } catch (error) {
-      if (btn) { btn.disabled = false; btn.textContent = '发给 Agent'; }
-      toast(error.message || '发送失败');
+      if (btn) { btn.disabled = false; btn.textContent = 'Send to Agent'; }
+      toast(error.message || 'Send failed');
     }
   }
 
@@ -916,10 +916,10 @@
         items.push(res.item);
         selectedItemIds = new Set([res.item.id]);
         renderItems();
-        toast('已生成报告卡', 'success');
+        toast('Report card created', 'success');
       }
     } catch (error) {
-      toast(error.message || '生成报告卡失败');
+      toast(error.message || 'Failed to create report card');
     }
   });
 

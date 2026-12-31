@@ -21,6 +21,43 @@ function projectFromRow(row) {
   };
 }
 
+function chainStatsForProject(db, projectId) {
+  const rows = db.prepare(`
+    SELECT b.id, b.conversation_id, b.parent_block_id, b.kind, b.status
+    FROM blocks b JOIN conversations c ON c.id = b.conversation_id
+    WHERE c.project_id = ?
+  `).all(projectId);
+  const byConv = new Map();
+  for (const row of rows) {
+    if (!byConv.has(row.conversation_id)) byConv.set(row.conversation_id, []);
+    byConv.get(row.conversation_id).push(row);
+  }
+  const stats = new Map();
+  for (const [conversationId, blocks] of byConv) {
+    const byId = new Map(blocks.map(block => [block.id, block]));
+    const roots = blocks.filter(block => block.kind === 'agent' && !block.parent_block_id);
+    const working = new Set();
+    for (const block of blocks) {
+      if (!block || block.kind === 'agent' || block.kind === 'background' || block.kind === 'compact') continue;
+      if (!['queued', 'running', 'waiting'].includes(block.status)) continue;
+      let current = block;
+      const seen = new Set();
+      let rootId = '';
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id);
+        if (current.kind === 'agent' && !current.parent_block_id) { rootId = current.id; break; }
+        current = current.parent_block_id ? byId.get(current.parent_block_id) : null;
+      }
+      if (rootId) working.add(rootId);
+    }
+    stats.set(conversationId, {
+      chainCount: roots.length,
+      workingChainCount: roots.filter(root => working.has(root.id)).length,
+    });
+  }
+  return stats;
+}
+
 function listProjects() {
   const db = getDb();
   const rows = db.prepare('SELECT * FROM projects ORDER BY sort_order ASC, created_at ASC').all();
@@ -34,6 +71,7 @@ function listProjects() {
       WHERE c.project_id = ?
       ORDER BY c.created_at ASC, c.rowid ASC
     `).all(project.id);
+    const chainStats = chainStatsForProject(db, project.id);
     project.roots = roots.map(r => {
       let branch = '';
       try {
@@ -48,12 +86,15 @@ function listProjects() {
             workspaceBranch: projectLayout.conversationWorkspaceBranch({ id: r.conversation_id }),
           }
         : {};
+      const counts = chainStats.get(r.conversation_id) || { chainCount: 0, workingChainCount: 0 };
       return {
         id: r.conversation_id,
         conversationId: r.conversation_id,
-        title: r.title || '未命名',
+        title: r.title || 'Untitled',
         branch,
         ...workspaceInfo,
+        chainCount: counts.chainCount,
+        workingChainCount: counts.workingChainCount,
         status: r.requirement_status || 'done',
         requirementStatus: r.requirement_status || 'done',
         requirementInput: r.requirement_input || '',

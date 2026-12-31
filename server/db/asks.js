@@ -1,6 +1,6 @@
 'use strict';
 
-// Persisted Ask (提问) records for a Block. Each row is one successful LLM
+// Persisted Ask records for a Block. Each row is one successful LLM
 // extraction over the Block's complete local context: the questions, the
 // answer, and the model/token/duration metadata. Together with summary,
 // facts, keywords and result it forms the Block's five-layer long-term data.

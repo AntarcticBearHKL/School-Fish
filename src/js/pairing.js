@@ -14,13 +14,13 @@
 
   function setConnected(connected) {
     if (!connectedEl) return;
-    connectedEl.textContent = connected ? '手机已连接' : '';
+    connectedEl.textContent = connected ? 'Phone connected' : '';
     connectedEl.style.visibility = connected ? 'visible' : 'hidden';
   }
 
   async function loadPairing() {
     const seq = ++refreshSeq;
-    if (statusEl) statusEl.textContent = '正在准备配对…';
+    if (statusEl) statusEl.textContent = 'Preparing pairing…';
     if (addrEl) addrEl.textContent = '';
     setConnected(false);
     try {
@@ -28,17 +28,17 @@
       const data = await res.json();
       if (seq !== refreshSeq || !isOpen) return;
       if (!res.ok || !data.enabled) {
-        if (statusEl) statusEl.textContent = '没有可用的局域网地址';
-        if (addrEl) addrEl.textContent = '请先连接 Wi-Fi 或以太网，然后重试。';
+        if (statusEl) statusEl.textContent = 'No LAN address available';
+        if (addrEl) addrEl.textContent = 'Connect to Wi-Fi or Ethernet, then try again.';
         return;
       }
       if (qrImg) qrImg.src = data.qr || '';
       if (addrEl) addrEl.textContent = `${data.host}:${data.port}`;
-      if (statusEl) statusEl.textContent = data.connected ? '已连接' : '等待手机扫码…';
+      if (statusEl) statusEl.textContent = data.connected ? 'Connected' : 'Waiting for phone scan…';
       setConnected(Boolean(data.connected));
     } catch (error) {
       if (seq !== refreshSeq || !isOpen) return;
-      if (statusEl) statusEl.textContent = '配对服务不可用';
+      if (statusEl) statusEl.textContent = 'Pairing service unavailable';
       if (addrEl) addrEl.textContent = String(error?.message || error);
     }
   }
@@ -51,7 +51,7 @@
       const data = await res.json();
       if (!isOpen) return;
       if (data.connected) {
-        if (statusEl) statusEl.textContent = '已连接';
+        if (statusEl) statusEl.textContent = 'Connected';
         setConnected(true);
       }
     } catch (_) { /* keep the last status */ }

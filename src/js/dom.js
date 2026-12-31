@@ -128,23 +128,23 @@
     return `${m}m${s ? `${s}s` : ''}`;
   }
   function senderName(sender) {
-    if (!sender) return '输入';
+    if (!sender) return 'Input';
     const name = String(sender.name || '').trim();
     if (name) return name;
     const kind = String(sender.kind || 'user');
-    return ({ user: '用户', agent: 'Agent', system: '系统', api: 'API' })[kind] || kind;
+    return ({ user: 'User', agent: 'Agent', system: 'System', api: 'API' })[kind] || kind;
   }
   function blockTitle(block) {
-    if (!block) return '未命名 Block';
+    if (!block) return 'Untitled Block';
     if (!block.parentBlockId) {
       const first = String(block.input || '').trim().split(/\r?\n/)[0] || '';
-      return first.slice(0, 80) || '新对话';
+      return first.slice(0, 80) || 'New conversation';
     }
     const lines = String(block.input || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    if (!lines.length) return '未命名 Block';
+    if (!lines.length) return 'Untitled Block';
     const first = lines[0];
-    if (first.startsWith('## 分支')) {
-      const next = lines.find(l => !l.startsWith('## 分支'));
+    if (/^##\s*(Branches|Branch|\u5206\u652f)/.test(first)) {
+      const next = lines.find(l => !/^##\s*(Branches|Branch|\u5206\u652f)/.test(l));
       if (next) return next.slice(0, 60);
     }
     return first.slice(0, 60);
@@ -152,13 +152,13 @@
   // Turn technical failure strings persisted by the engine into readable causes.
   function errorText(error) {
     const raw = String(error == null ? '' : error).trim();
-    if (!raw) return '执行失败';
-    if (raw === 'interrupted by restart') return '应用重启导致任务中断';
-    if (raw === 'parent block did not complete') return '上游节点未完成，下游已取消';
-    if (raw === 'parent block was cancelled') return '上游节点已取消，下游已取消';
-    if (raw === 'model returned an empty reply' || raw === 'model returned an empty final reply') return '模型返回了空回复';
-    if (raw === 'no active provider/model configured') return '尚未配置可用的 Provider 或模型';
-    if (raw === 'provider runtime unavailable') return 'Provider 运行服务不可用';
+    if (!raw) return 'Execution failed';
+    if (raw === 'interrupted by restart') return 'Task interrupted by app restart';
+    if (raw === 'parent block did not complete') return 'Upstream node did not complete; downstream cancelled';
+    if (raw === 'parent block was cancelled') return 'Upstream node cancelled; downstream cancelled';
+    if (raw === 'model returned an empty reply' || raw === 'model returned an empty final reply') return 'Model returned an empty reply';
+    if (raw === 'no active provider/model configured') return 'No available Provider or model configured';
+    if (raw === 'provider runtime unavailable') return 'Provider runtime unavailable';
     return raw;
   }
   function blockSubtitle(block) {
@@ -166,18 +166,18 @@
     const lines = String(block.input || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     let rest = '';
     if (!block.parentBlockId) rest = lines.slice(1).join(' ');
-    else rest = lines.slice(1).filter(l => !l.startsWith('## 分支')).join(' ');
+    else rest = lines.slice(1).filter(l => !/^##\s*(Branches|Branch|\u5206\u652f)/.test(l)).join(' ');
     if (!rest) rest = String(block.result || '').trim().split(/\r?\n/)[0] || '';
     if (!rest) {
-      if (block.status !== 'done' && block.inputMeta?.pausedAt) rest = '已暂停';
-      else if (block.pending?.type === 'approval') rest = `等待审批 · ${block.pending.payload?.tool || ''}`;
-      else if (block.pending?.type === 'question') rest = '等待用户回答';
-      else if (block.status === 'queued') rest = block.parentBlockId ? '等待父 Block 完成' : '排队中';
-      else if (block.status === 'running') rest = '正在执行…';
+      if (block.status !== 'done' && block.inputMeta?.pausedAt) rest = 'Paused';
+      else if (block.pending?.type === 'approval') rest = `Waiting for approval · ${block.pending.payload?.tool || ''}`;
+      else if (block.pending?.type === 'question') rest = 'Waiting for user answer';
+      else if (block.status === 'queued') rest = block.parentBlockId ? 'Waiting for parent Block' : 'Queued';
+      else if (block.status === 'running') rest = 'Running…';
       else if (block.status === 'error') rest = errorText(block.error);
-      else if (block.status === 'cancelled') rest = '已取消';
-      else if (block.status === 'done' && block.inputMeta?.terminated) rest = '终止完成';
-      else if (block.status === 'done') rest = String(block.result || '').trim().slice(0, 120) || '已完成';
+      else if (block.status === 'cancelled') rest = 'Cancelled';
+      else if (block.status === 'done' && block.inputMeta?.terminated) rest = 'Terminated';
+      else if (block.status === 'done') rest = String(block.result || '').trim().slice(0, 120) || 'Done';
     }
     return rest.slice(0, 140);
   }
@@ -261,34 +261,34 @@
 
   function liveText(block) {
     if (!block) return '';
-    if (block.status !== 'done' && block.inputMeta?.pausedAt) return '已暂停';
-    if (block.status === 'done' && block.inputMeta?.terminated) return '终止完成';
+    if (block.status !== 'done' && block.inputMeta?.pausedAt) return 'Paused';
+    if (block.status === 'done' && block.inputMeta?.terminated) return 'Terminated';
     if (block.status === 'waiting') {
-      if (block.pending?.type === 'approval') return `等待审批 · ${block.pending.payload?.tool || '工具'}`;
-      return '等待用户回答';
+      if (block.pending?.type === 'approval') return `Waiting for approval · ${block.pending.payload?.tool || 'tool'}`;
+      return 'Waiting for user answer';
     }
     const process = processItemsForDisplay(block.process);
     for (let i = process.length - 1; i >= 0; i -= 1) {
       const item = process[i];
-      if (item.kind === 'thinking' && item.streaming) return '思考中…';
+      if (item.kind === 'thinking' && item.streaming) return 'Thinking…';
       if (item.kind === 'tool_call') {
         const hasResult = process.some(p => p.kind === 'tool_result' && p.callId === item.callId);
-        if (!hasResult) return `工具调用 · ${item.name}`;
+        if (!hasResult) return `Tool call · ${item.name}`;
       }
-      if (item.kind === 'tool_result') return `工具返回 · ${item.name}`;
+      if (item.kind === 'tool_result') return `Tool result · ${item.name}`;
     }
-    if (block.status === 'running') return Array.isArray(block.process) && block.process.length ? '继续生成中…' : '开始请求模型…';
+    if (block.status === 'running') return Array.isArray(block.process) && block.process.length ? 'Generating…' : 'Requesting model…';
     return '';
   }
   function statusLabel(status, block = null) {
-    if (status !== 'done' && block?.inputMeta?.pausedAt) return '已暂停';
-    if (status === 'done' && block?.inputMeta?.terminated) return '终止完成';
+    if (status !== 'done' && block?.inputMeta?.pausedAt) return 'Paused';
+    if (status === 'done' && block?.inputMeta?.terminated) return 'Terminated';
     if (status === 'waiting') {
-      if (block?.pending?.type === 'question') return '等待回答';
-      if (block?.pending?.type === 'approval') return '等待审批';
-      return '等待中';
+      if (block?.pending?.type === 'question') return 'Waiting for answer';
+      if (block?.pending?.type === 'approval') return 'Waiting for approval';
+      return 'Waiting';
     }
-    return ({ queued: '排队中', running: '运行中', done: '完成', error: '失败', cancelled: '已取消', paused: '已暂停' })[status] || status;
+    return ({ queued: 'Queued', running: 'Running', done: 'Done', error: 'Failed', cancelled: 'Cancelled', paused: 'Paused' })[status] || status;
   }
   YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay };
 })();

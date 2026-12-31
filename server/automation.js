@@ -11,24 +11,24 @@ const rhsi = require('./rhsi');
 const EVAL_INTERVAL_MS = 10000;
 
 const METRICS = [
-  { id: 'projects_total', label: '项目数', unit: '' },
-  { id: 'tasks_total', label: '任务总数', unit: '' },
-  { id: 'tasks_doing', label: '进行中任务', unit: '' },
-  { id: 'tasks_done', label: '已完成任务', unit: '' },
-  { id: 'tasks_review', label: '异常任务', unit: '' },
-  { id: 'tasks_today', label: '今日新增任务', unit: '' },
-  { id: 'requirements_total', label: '需求总数', unit: '' },
-  { id: 'requirements_today', label: '今日新增需求', unit: '' },
-  { id: 'blocks_total', label: 'Block 总数', unit: '' },
-  { id: 'blocks_done', label: '已完成 Block', unit: '' },
-  { id: 'blocks_error', label: '失败 Block', unit: '' },
-  { id: 'blocks_running', label: '运行中 Block', unit: '' },
-  { id: 'blocks_today', label: '今日新增 Block', unit: '' },
-  { id: 'tool_calls_total', label: '工具调用数', unit: '' },
-  { id: 'tool_failures_total', label: '工具失败数', unit: '' },
-  { id: 'tool_failure_rate', label: '工具失败率', unit: '%' },
-  { id: 'tokens_total', label: 'Token 用量', unit: '' },
-  { id: 'tokens_today', label: '今日 Token 用量', unit: '' },
+  { id: 'projects_total', label: 'Projects', unit: '' },
+  { id: 'tasks_total', label: 'Total Tasks', unit: '' },
+  { id: 'tasks_doing', label: 'Tasks In Progress', unit: '' },
+  { id: 'tasks_done', label: 'Completed Tasks', unit: '' },
+  { id: 'tasks_review', label: 'Tasks in Review', unit: '' },
+  { id: 'tasks_today', label: 'New Tasks Today', unit: '' },
+  { id: 'requirements_total', label: 'Total Requirements', unit: '' },
+  { id: 'requirements_today', label: 'New Requirements Today', unit: '' },
+  { id: 'blocks_total', label: 'Total Blocks', unit: '' },
+  { id: 'blocks_done', label: 'Completed Blocks', unit: '' },
+  { id: 'blocks_error', label: 'Failed Blocks', unit: '' },
+  { id: 'blocks_running', label: 'Running Blocks', unit: '' },
+  { id: 'blocks_today', label: 'New Blocks Today', unit: '' },
+  { id: 'tool_calls_total', label: 'Tool Calls', unit: '' },
+  { id: 'tool_failures_total', label: 'Tool Failures', unit: '' },
+  { id: 'tool_failure_rate', label: 'Tool Failure Rate', unit: '%' },
+  { id: 'tokens_total', label: 'Token Usage', unit: '' },
+  { id: 'tokens_today', label: 'Token Usage Today', unit: '' },
 ];
 
 const OPERATORS = [
@@ -236,19 +236,19 @@ function conditionMet(value, operator, threshold) {
 function normalizePayload(input, current = null) {
   const src = input && typeof input === 'object' ? input : {};
   const name = String(src.name ?? current?.name ?? '').trim().slice(0, 80);
-  if (!name) throw httpError('请填写自动化名称');
+  if (!name) throw httpError('Please enter an automation name');
   const metric = String(src.metric ?? current?.metric ?? 'blocks_error');
-  if (!METRIC_IDS.has(metric)) throw httpError('未知的统计指标');
+  if (!METRIC_IDS.has(metric)) throw httpError('Unknown metric');
   const operator = String(src.operator ?? current?.operator ?? '>=');
-  if (!OPERATOR_IDS.has(operator)) throw httpError('未知的比较运算符');
+  if (!OPERATOR_IDS.has(operator)) throw httpError('Unknown comparison operator');
   const threshold = Number(src.threshold ?? current?.threshold ?? 0);
-  if (!Number.isFinite(threshold)) throw httpError('阈值必须是数字');
+  if (!Number.isFinite(threshold)) throw httpError('Threshold must be a number');
   const prompt = String(src.prompt ?? current?.prompt ?? '').trim();
-  if (!prompt) throw httpError('请填写提示词');
+  if (!prompt) throw httpError('Please enter a prompt');
   let scope = String(src.scope ?? current?.scope ?? 'global').trim() || 'global';
   if (scope !== 'global') {
     const project = store.getProject(scope);
-    if (!project || project.kind === 'rhsi') throw httpError('输出目标项目不存在');
+    if (!project || project.kind === 'rhsi') throw httpError('Target output project does not exist');
   }
   const cooldownMinutes = Math.max(0, Math.min(10080, Math.round(Number(src.cooldownMinutes ?? current?.cooldownMinutes ?? 30) || 0)));
   const enabled = src.enabled !== undefined ? !!src.enabled : (current ? current.enabled : true);
@@ -284,9 +284,9 @@ function buildPrompt(auto, metrics, value) {
   const label = metric?.label || auto.metric;
   const unit = metric?.unit || '';
   const footer = [
-    `【自动触发】${auto.name}`,
-    `条件：${label} ${operatorSymbol(auto.operator)} ${formatNumber(auto.threshold)}${unit}（当前 ${formatNumber(value)}${unit}）`,
-    `统计：任务 ${metrics.tasks_total}（进行中 ${metrics.tasks_doing} / 异常 ${metrics.tasks_review}）· 需求 ${metrics.requirements_total} · Block ${metrics.blocks_total}（失败 ${metrics.blocks_error} / 运行中 ${metrics.blocks_running}）· 工具调用 ${metrics.tool_calls_total}（失败 ${metrics.tool_failures_total}，${metrics.tool_failure_rate}%）· Token ${metrics.tokens_total}`,
+    `[Auto Trigger] ${auto.name}`,
+    `Condition: ${label} ${operatorSymbol(auto.operator)} ${formatNumber(auto.threshold)}${unit} (current ${formatNumber(value)}${unit})`,
+    `Stats: Tasks ${metrics.tasks_total} (in progress ${metrics.tasks_doing} / review ${metrics.tasks_review}) · Requirements ${metrics.requirements_total} · Blocks ${metrics.blocks_total} (failed ${metrics.blocks_error} / running ${metrics.blocks_running}) · Tool calls ${metrics.tool_calls_total} (failed ${metrics.tool_failures_total}, ${metrics.tool_failure_rate}%) · Tokens ${metrics.tokens_total}`,
   ].join('\n');
   return `${String(auto.prompt || '').trim()}\n\n---\n${footer}`;
 }
@@ -306,10 +306,10 @@ function triggerAutomation(auto, options = {}) {
   const rhsiProject = rhsi.ensureRhsiProject();
   const scope = resolveScope(auto.scope);
   const ts = Date.now();
-  const title = `自动 · ${auto.name} · ${formatShortTime(ts)}`;
+  const title = `Automation · ${auto.name} · ${formatShortTime(ts)}`;
   const prompt = buildPrompt(auto, stats.metrics, metricValue);
   const firstLine = String(auto.prompt || '').split(/\r?\n/).map(line => line.trim()).find(Boolean) || '';
-  const question = (firstLine || `自动 · ${auto.name}`).slice(0, 100);
+  const question = (firstLine || `Automation · ${auto.name}`).slice(0, 100);
   const meta = {
     source: 'automation',
     automationId: auto.id,

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -12,24 +12,24 @@
 <body>
   <div id="app" class="subwin">
     <div class="subwin-heading" id="subwin-heading"></div>
-    <div class="window-controls" aria-label="窗口控制">
-      <button class="win-btn" id="win-min" type="button" title="最小化" aria-label="最小化">
+    <div class="window-controls" aria-label="Window controls">
+      <button class="win-btn" id="win-min" type="button" title="Minimize" aria-label="Minimize">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
       </button>
-      <button class="win-btn" id="win-max" type="button" title="最大化" aria-label="最大化">
+      <button class="win-btn" id="win-max" type="button" title="Maximize" aria-label="Maximize">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
       </button>
-      <button class="win-btn close" id="win-close" type="button" title="关闭" aria-label="关闭">
+      <button class="win-btn close" id="win-close" type="button" title="Close" aria-label="Close">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </div>
     <div class="subwin-body">
       <aside class="subrail" id="subrail"><div class="sk-stack sk-pad"><div class="sk-line lg" style="width:42%"></div><div class="sk-card"><div class="sk-line" style="width:78%"></div><div class="sk-line" style="width:64%"></div><div class="sk-line" style="width:86%"></div></div><div class="sk-card"><div class="sk-line" style="width:68%"></div><div class="sk-line" style="width:82%"></div></div></div></aside>
       <main class="subcontent" id="subcontent"><div class="sk-stack sk-pad"><div class="sk-row"><span class="sk-dot"></span><div class="sk-grow"><div class="sk-line lg" style="width:34%"></div></div></div><div class="sk-card"><div class="sk-line lg" style="width:72%"></div><div class="sk-line" style="width:48%"></div><div class="sk-line sm" style="width:96%"></div><div class="sk-line sm" style="width:88%"></div><div class="sk-line sm" style="width:64%"></div></div><div class="sk-card"><div class="sk-line lg" style="width:46%"></div><div class="sk-line" style="width:34%"></div><div class="sk-line sm" style="width:92%"></div><div class="sk-line sm" style="width:78%"></div></div></div></main>
-      <div class="scroll-control rail-scroll" id="rail-scroll" data-scroll-control="rail" role="scrollbar" aria-label="标签滚动条" aria-controls="subrail" aria-orientation="vertical" tabindex="0">
+      <div class="scroll-control rail-scroll" id="rail-scroll" data-scroll-control="rail" role="scrollbar" aria-label="Tab scrollbar" aria-controls="subrail" aria-orientation="vertical" tabindex="0">
         <div class="scroll-control-track"><div class="scroll-control-thumb"></div></div>
       </div>
-      <div class="scroll-control content-scroll" id="content-scroll" data-scroll-control="content" role="scrollbar" aria-label="内容滚动条" aria-controls="subcontent" aria-orientation="vertical" tabindex="0">
+      <div class="scroll-control content-scroll" id="content-scroll" data-scroll-control="content" role="scrollbar" aria-label="Content scrollbar" aria-controls="subcontent" aria-orientation="vertical" tabindex="0">
         <div class="scroll-control-track"><div class="scroll-control-thumb"></div></div>
       </div>
     </div>

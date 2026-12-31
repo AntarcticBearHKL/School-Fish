@@ -15,15 +15,15 @@
   /* ---------- floating window controls ---------- */
   const controls = document.createElement('div');
   controls.className = 'window-controls';
-  controls.setAttribute('aria-label', '窗口控制');
+  controls.setAttribute('aria-label', 'Window controls');
   controls.innerHTML = `
-    <button class="win-btn" id="provider-win-min" type="button" title="最小化" aria-label="最小化">
+    <button class="win-btn" id="provider-win-min" type="button" title="Minimize" aria-label="Minimize">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
     </button>
-    <button class="win-btn" id="provider-win-max" type="button" title="最大化" aria-label="最大化">
+    <button class="win-btn" id="provider-win-max" type="button" title="Maximize" aria-label="Maximize">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
     </button>
-    <button class="win-btn close" id="provider-win-close" type="button" title="关闭" aria-label="关闭">
+    <button class="win-btn close" id="provider-win-close" type="button" title="Close" aria-label="Close">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
     </button>`;
   body.appendChild(controls);

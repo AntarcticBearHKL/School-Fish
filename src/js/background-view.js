@@ -39,13 +39,13 @@
   }
   function jobRowHtml(job) {
     const id = String(job.id || '');
-    const note = String(job.note || '后台服务');
+    const note = String(job.note || 'Background service');
     const command = String(job.command || '');
     const metaParts = [];
     if (job.pid) metaParts.push(`PID ${job.pid}`);
-    if (job.port) metaParts.push(`端口 ${job.port}`);
+    if (job.port) metaParts.push(`Port ${job.port}`);
     if (job.cwd) metaParts.push(job.cwd);
-    if (job.startedAt) metaParts.push(`启动于 ${fmtTime(job.startedAt)}`);
+    if (job.startedAt) metaParts.push(`Started ${fmtTime(job.startedAt)}`);
     const isStopping = stopping.has(id);
     return `<article class="bg-row" data-job-id="${esc(id)}">
       <span class="bg-dot" aria-hidden="true"></span>
@@ -54,12 +54,12 @@
         ${command ? `<div class="bg-command" title="${esc(command)}">${esc(command)}</div>` : ''}
         ${metaParts.length ? `<div class="bg-meta">${metaParts.map(part => `<span>${esc(part)}</span>`).join('')}</div>` : ''}
       </div>
-      <button class="bg-stop" type="button" data-bg-stop="${esc(id)}"${isStopping ? ' disabled' : ''}>${isStopping ? '停止中…' : '停止'}</button>
+      <button class="bg-stop" type="button" data-bg-stop="${esc(id)}"${isStopping ? ' disabled' : ''}>${isStopping ? 'Stopping…' : 'Stop'}</button>
     </article>`;
   }
   function renderHtml() {
     if (!jobs.length) {
-      return '<div class="bg-empty"><div class="empty">暂无后台服务</div><div class="bg-empty-hint">Agent 启动的常驻服务会显示在这里，可单独查看和停止。</div></div>';
+      return '<div class="bg-empty"><div class="empty">No background services</div><div class="bg-empty-hint">Long-running services started by Agents appear here and can be inspected or stopped individually.</div></div>';
     }
     return `<div class="bg-list">${jobs.map(jobRowHtml).join('')}</div>`;
   }
@@ -69,7 +69,7 @@
       noticeEl.hidden = !notice;
       noticeEl.textContent = notice;
     }
-    if (statEl) statEl.textContent = `${jobs.length} 运行中`;
+    if (statEl) statEl.textContent = `${jobs.length} running`;
     if (scrollEl) {
       const previousScroll = scrollEl.scrollTop;
       if (loaded) {
@@ -97,7 +97,7 @@
       projectId = pid;
       loaded = false;
       jobs = [];
-      if (scrollEl) { scrollEl.scrollTop = 0; scrollEl.innerHTML = '<div class="empty">读取中…</div>'; }
+      if (scrollEl) { scrollEl.scrollTop = 0; scrollEl.innerHTML = '<div class="empty">Loading…</div>'; }
     }
     const my = ++seq;
     loading = true;
@@ -115,7 +115,7 @@
     } catch (error) {
       if (my !== seq) return;
       if (!loaded) {
-        notice = `后台服务读取失败：${error?.message || error}`;
+        notice = `Failed to load background services: ${error?.message || error}`;
         if (scrollEl) scrollEl.innerHTML = '<div class="empty">—</div>';
       }
     } finally {
@@ -151,7 +151,7 @@
       await api.stopBackgroundJob(pid, jobId);
       jobs = jobs.filter(job => String(job.id || '') !== String(jobId));
     } catch (error) {
-      notice = `停止后台服务失败：${error?.message || error}`;
+      notice = `Failed to stop background service: ${error?.message || error}`;
     } finally {
       stopping.delete(jobId);
       if (visible) load(true);

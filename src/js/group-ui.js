@@ -1,7 +1,7 @@
 'use strict';
 
 // Parallel group node UI: the node itself is an ordinary card and never
-// expands on click. Its toolbar's 「展开」 button (or double-click) opens a
+// expands on click. Its toolbar's "Expand" button (or double-click) opens a
 // workspace overlay with a blurred backdrop and one large white box holding
 // the thread card grid. This layer supports wheel zoom and drag pan
 // (left-drag on empty area or middle-drag anywhere). Right-click returns to
@@ -218,7 +218,7 @@
       if (!grid.querySelector('.group-thread-empty')) {
         const empty = document.createElement('div');
         empty.className = 'group-thread-empty';
-        empty.textContent = '暂无并行任务';
+        empty.textContent = 'No parallel tasks';
         grid.appendChild(empty);
       }
     } else {

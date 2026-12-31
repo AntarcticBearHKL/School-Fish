@@ -22,10 +22,10 @@
     const unavailable = !!(status && (status.available === false || status.error)) || (!status && !!loadError);
     const errorText = status?.error || loadError || '';
     triggerEl.classList.toggle('sb-unavailable', unavailable);
-    if (labelEl) labelEl.textContent = '沙箱';
+    if (labelEl) labelEl.textContent = 'Sandbox';
     triggerEl.title = unavailable
-      ? `沙箱不可用：${errorText || 'helper 不可用'}`
-      : '打开沙箱窗口';
+      ? `Sandbox unavailable: ${errorText || 'helper unavailable'}`
+      : 'Open sandbox window';
   }
 
   function applyStatus(next) {
@@ -48,7 +48,7 @@
       applyStatus(res);
     } catch (error) {
       if (seq !== requestSeq) return;
-      loadError = String(error?.message || error || '沙箱状态读取失败');
+      loadError = String(error?.message || error || 'Failed to read sandbox status');
       if (!status) status = { chainId: context.chainId, available: false, error: loadError };
       render();
     }

@@ -41,7 +41,7 @@ function normalizeTasks(args) {
     const source = typeof item === 'string' ? { input: item } : (item && typeof item === 'object' ? item : {});
     const input = String(source.input ?? source.prompt ?? source.task ?? '').trim();
     if (!input) throw Object.assign(new Error(`tasks[${index}].input is required`), { status: 400 });
-    const title = clipText(source.title, 80) || firstLine(input, 40) || `子任务 ${index + 1}`;
+    const title = clipText(source.title, 80) || firstLine(input, 40) || `Subtask ${index + 1}`;
     const rawGoalIds = Array.isArray(source.goalIds) ? source.goalIds
       : source.goalIds ? [source.goalIds]
         : Array.isArray(source.goalId) ? source.goalId
@@ -71,9 +71,9 @@ function resolveTaskDependencies(items) {
       if (/^\d+$/.test(value)) target = Number(value) - 1;
       else target = titleIndex.has(value.toLowerCase()) ? titleIndex.get(value.toLowerCase()) : -1;
       if (!Number.isInteger(target) || target < 0 || target >= items.length) {
-        throw Object.assign(new Error(`tasks[${index}].dependsOn 引用了不存在的任务：${value}`), { status: 400 });
+        throw Object.assign(new Error(`tasks[${index}].dependsOn references a task that does not exist: ${value}`), { status: 400 });
       }
-      if (target === index) throw Object.assign(new Error(`tasks[${index}].dependsOn 不能依赖自己`), { status: 400 });
+      if (target === index) throw Object.assign(new Error(`tasks[${index}].dependsOn cannot reference itself`), { status: 400 });
       set.add(target);
     }
     return [...set];
@@ -208,19 +208,19 @@ function buildGroupInputs(group, children) {
   const meta = group.inputMeta || {};
   return children.map((child, index) => {
     const cm = child.inputMeta || {};
-    const title = cm.title || firstLine(child.input, 40) || `子任务 ${index + 1}`;
+    const title = cm.title || firstLine(child.input, 40) || `Subtask ${index + 1}`;
     const branch = cm.worktreeBranch || (cm.worktreeId ? worktrees.branchNameFor(cm.worktreeId) : '');
     const state = branchState(child);
-    const statusLabel = state === 'done' ? '完成' : state === 'failed' ? (child.status === 'cancelled' ? '已取消' : '失败') : state === 'paused' ? '已暂停' : '进行中';
+    const statusLabel = state === 'done' ? 'Done' : state === 'failed' ? (child.status === 'cancelled' ? 'Cancelled' : 'Failed') : state === 'paused' ? 'Paused' : 'In Progress';
     const taskInput = String(child.input || '').trim();
     const result = branchResult(child);
     const error = String(child.error || '').trim();
-    let header = `输入 ${index + 1} · [${statusLabel}] ${title} (${child.id})${branch ? ` · ${branch}` : ''}`;
-    if (cm.mergedMain) header += ` · 已并入 ${meta.worktreeBranch || '上级分支'} @ ${String(cm.mergedMain).slice(0, 7)}`;
-    const lines = [header, `任务：${taskInput || '（无输入）'}`];
-    if (result) lines.push('结果：', result);
-    else if (error) lines.push(`错误：${error}`);
-    else lines.push('结果：（无文本结果）');
+    let header = `Input ${index + 1} · [${statusLabel}] ${title} (${child.id})${branch ? ` · ${branch}` : ''}`;
+    if (cm.mergedMain) header += ` · merged into ${meta.worktreeBranch || 'parent branch'} @ ${String(cm.mergedMain).slice(0, 7)}`;
+    const lines = [header, `Task: ${taskInput || '(no input)'}`];
+    if (result) lines.push('Result:', result);
+    else if (error) lines.push(`Error: ${error}`);
+    else lines.push('Result: (no text result)');
     return {
       index: index + 1,
       blockId: child.id,
@@ -241,12 +241,12 @@ function buildGroupResultText(group, children) {
   const done = states.filter(state => state === 'done').length;
   const failed = states.filter(state => state === 'failed').length;
   const inputs = buildGroupInputs(group, children);
-  const lines = [`【并行任务结果】共 ${children.length} 个：${done} 完成 / ${failed} 失败`];
+  const lines = [`[Parallel Task Results] Total ${children.length}: ${done} done / ${failed} failed`];
   for (const item of inputs) {
     lines.push(item.text);
     lines.push('');
   }
-  lines.push('请基于以上全部并行任务结果继续完成后续工作，必要时核对、修复或整合，然后给出最终 Markdown 报告。');
+  lines.push('Use all the parallel task results above to continue the remaining work; verify, fix, or integrate as needed, then provide the final Markdown report.');
   return lines.join('\n');
 }
 
@@ -267,7 +267,7 @@ function dispatchTasks(parentBlockId, args = {}) {
         groupId: existing.id,
         count: gm.total || childIdsOf(existing).length,
         total: gm.total || childIdsOf(existing).length,
-        message: `并行任务节点已存在（${existing.id}），共 ${gm.total || childIdsOf(existing).length} 个子任务。结果打包后会交给后续节点处理。`,
+        message: `Parallel task node already exists (${existing.id}) with ${gm.total || childIdsOf(existing).length} subtasks. The bundled results will be handed to the next node for processing.`,
       };
     }
   }
@@ -286,7 +286,7 @@ function dispatchTasks(parentBlockId, args = {}) {
     for (const goalId of items[i].goalIds) {
       const goal = goalById.get(goalId);
       if (!goal || goal.projectId !== ctx.project.id) {
-        throw Object.assign(new Error(`tasks[${i}].goalIds 引用了不存在或不属于当前项目的目标：${goalId}`), { status: 400 });
+        throw Object.assign(new Error(`tasks[${i}].goalIds references a goal that does not exist or does not belong to the current project: ${goalId}`), { status: 400 });
       }
     }
   }
@@ -310,7 +310,7 @@ function dispatchTasks(parentBlockId, args = {}) {
         missing.push(branch);
       }
       if (missing.length) {
-        throw Object.assign(new Error(`并行子分支尚未全部合并：${missing.join('、')}。请先在当前分支 git merge 所有子分支并解决冲突，再分派下一轮任务。`), { status: 409 });
+        throw Object.assign(new Error(`Parallel sub-branches have not all been merged yet: ${missing.join(', ')}. First run git merge for all sub-branches on the current branch and resolve conflicts before dispatching the next round of tasks.`), { status: 409 });
       }
     }
   }
@@ -338,14 +338,14 @@ function dispatchTasks(parentBlockId, args = {}) {
     conversationId: parent.conversationId,
     parentBlockId: parent.id,
     kind: 'group',
-    input: `并行任务 · ${items.length} 个子任务`,
+    input: `Parallel Tasks · ${items.length} Subtasks`,
     skills: [],
     tools: Array.isArray(parent.tools) ? parent.tools : [],
-    sender: { kind: 'agent', name: '并行任务' },
+    sender: { kind: 'agent', name: 'Parallel Tasks' },
     status: 'running',
     startedAt: ts,
     inputMeta: {
-      title: '并行任务',
+      title: 'Parallel Tasks',
       ...agentFields,
       worktreeId: ctx.worktreeId,
       worktreeBranch: parentBranch,
@@ -380,13 +380,13 @@ function dispatchTasks(parentBlockId, args = {}) {
       input: item.input,
       skills: [],
       tools: workerConfig.tools,
-      sender: { kind: 'agent', name: '并行子任务' },
+      sender: { kind: 'agent', name: 'Parallel Subtask' },
       status: 'queued',
       inputMeta: {
         title: item.title,
         // Dispatched execution nodes are always Worker Agents; the group keeps
         // the orchestrator's agentId so the auto-created result node reports
-        // back as 编排者.
+        // back as the Orchestrator.
         agentId: 'worker',
         agentKey: workerConfig.agentId,
         agentName: workerConfig.name || 'Worker',
@@ -454,7 +454,7 @@ function dispatchTasks(parentBlockId, args = {}) {
     groupId: groupBlock.id,
     count: created.length,
     total: childIds.length,
-    message: `已创建并行任务节点 ${groupBlock.id}，包含 ${created.length} 个子任务。它们从当前分支 fork；全部完成后结果会打包交给后续 Orchestrator，由它统一合并所有子分支。`,
+    message: `Created parallel task node ${groupBlock.id} with ${created.length} subtasks. They fork from the current branch; once all complete, the results will be bundled and handed to the next Orchestrator, which will merge all sub-branches.`,
     tasks: created,
   };
 }
@@ -601,7 +601,7 @@ function syncGroup(groupId) {
       paused: counts.paused,
     },
   };
-  const nextError = nextStatus === 'error' ? `${counts.failed} 个并行任务失败` : null;
+  const nextError = nextStatus === 'error' ? `${counts.failed} parallel tasks failed` : null;
   let nextEndedAt = group.endedAt;
   if (nextStatus === 'running') nextEndedAt = null;
   else if (!nextEndedAt) nextEndedAt = Date.now();
@@ -668,10 +668,10 @@ async function completeGroup(groupId) {
         input: joinedInput,
         skills: [],
         tools: Array.isArray(group.tools) ? group.tools : [],
-        sender: { kind: 'agent', name: '并行任务' },
+        sender: { kind: 'agent', name: 'Parallel Tasks' },
         status: 'queued',
         inputMeta: {
-          title: '处理并行结果',
+          title: 'Process Parallel Results',
           ...(meta.agentId ? { agentId: meta.agentId, agentName: meta.agentName || meta.agentId } : {}),
           worktreeId: meta.worktreeId || '',
           worktreeBranch: meta.worktreeBranch || '',
@@ -727,9 +727,9 @@ function ensureOrchestratorDone(group) {
   delete meta.restartPending;
   const titles = Array.isArray(gm.titles) ? gm.titles : [];
   const total = Number(gm.total) || titles.length;
-  const lines = [`已分派 ${total} 个并行任务，并行任务节点：${group.id}。`];
+  const lines = [`Dispatched ${total} parallel tasks. Parallel task node: ${group.id}.`];
   if (titles.length) lines.push(titles.map((title, index) => `${index + 1}. ${title}`).join('\n'));
-  lines.push('子任务正在并行执行；全部完成后结果会打包交给后续 Orchestrator 合并与处理。');
+  lines.push('Subtasks are running in parallel; once all complete, the results will be bundled and handed to the next Orchestrator for merging and handling.');
   const summary = lines.join('\n');
   store.updateBlock(orch.id, { inputMeta: meta, result: summary });
   const finalBlock = blockRunner.markBlockTerminal(orch.id, 'done', { result: summary, endedAt: Date.now() });

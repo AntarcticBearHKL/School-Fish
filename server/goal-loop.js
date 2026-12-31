@@ -40,21 +40,21 @@ function publishReleased(list) {
 function heartbeatMessage({ openGoals, myDoing, reminder }) {
   const lines = [];
   if (reminder && myDoing.length) {
-    lines.push('【目标板心跳】你之前认领的目标还没有完成：');
+    lines.push('[Goal Board Heartbeat] You have claimed goals that are not finished yet:');
     for (const goal of myDoing.slice(0, 5)) {
       lines.push(`- ${goal.id}「${goal.title}」`);
     }
-    lines.push('请先调用 goal_board（action="list"）查看共享目标板，继续完成你认领的目标并用 complete_goal 标记完成；如果无法继续，请用 release_goal 释放它，让别的链接手；也可以继续认领其他 open 目标。');
+    lines.push('First call goal_board (action="list") to inspect the shared goal board, continue your claimed goal and mark it done with complete_goal; if you cannot continue, release it with release_goal so another chain can take over; you may also claim another open goal.');
   } else {
-    lines.push(`【目标板心跳】项目共享目标板当前有 ${openGoals.length} 个开放目标（open）。`);
+    lines.push(`[Goal Board Heartbeat] The shared project goal board currently has ${openGoals.length} open goals.`);
     if (openGoals.length) {
-      lines.push('部分开放目标：');
+      lines.push('Some open goals:');
       for (const goal of openGoals.slice(0, 8)) {
         lines.push(`- ${goal.id}「${goal.title}」`);
       }
     }
-    lines.push('请先调用 goal_board（action="list"）查看整块共享目标板：rawRequirements 是原始需求，goals 是全部目标（包括归属需求、状态、认领链、描述和验收信息）。');
-    lines.push('你可以自己决定是否认领一个 open 目标：想干就用 claim_goal 认领，认领后负责完成（需要实现时用 dispatch_tasks 分派执行任务，完成后用 complete_goal 标记完成；如果认领的是「分析需求」目标，直接用 add_goals 拆解出更多目标并 complete_goal，不需要 dispatch_tasks）。不想做、做不了或没有合适目标时，直接结束本轮，不要认领。不要动其他链正在处理的目标。');
+    lines.push('First call goal_board (action="list") to inspect the shared goal board: rawRequirements are original requirements and goals are all goals (including parent requirement, status, claiming chain, description and acceptance info).');
+    lines.push('You decide yourself whether to claim an open goal: if you want it, claim it with claim_goal and take responsibility for finishing it (use dispatch_tasks for implementation work, then mark it done with complete_goal; if you claim the "Analyze Requirement" goal, decompose it into more goals with add_goals and call complete_goal directly — no dispatch_tasks needed). If you do not want to work, cannot do it, or no goal fits, just end this round without claiming. Do not touch goals another chain is handling.');
   }
   return lines.join('\n');
 }
@@ -102,9 +102,9 @@ function wakeChain(project, chain, options = {}) {
     parentBlockId: chain.chainId,
     input,
     agentId: 'orch',
-    sender: { kind: 'system', name: '目标板心跳' },
+    sender: { kind: 'system', name: 'Goal Board Heartbeat' },
     inputMeta: {
-      title: reminder ? '目标板心跳 · 继续目标' : '目标板心跳',
+      title: reminder ? 'Goal Board Heartbeat · Continue Goal' : 'Goal Board Heartbeat',
       goalHeartbeat: true,
       chainRootId: chain.chainId,
       workspaceId: chain.conversationId,

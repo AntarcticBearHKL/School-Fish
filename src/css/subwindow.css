@@ -644,7 +644,7 @@ body.electron.window-maximized #app.subwin {
 .gbw-window .gbw-head {
   flex: none;
   height: auto;
-  padding: 22px 128px 10px 20px;
+  padding: 22px 20px 10px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;

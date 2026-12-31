@@ -216,7 +216,7 @@
     });
     const rows = roots.map(root => {
       const active = !automationActive && root.id === state.activeConversationId;
-      const title = root.title || '未命名';
+      const title = root.title || 'Untitled';
       return `<div class="root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
         <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(title)}">
           <span class="root-title">${esc(title)}</span>
@@ -232,8 +232,8 @@
       </div>
       <div class="project-roots">
         <div class="root-item${automationActive ? ' active' : ''}">
-          <button class="root-row${automationActive ? ' active' : ''}" type="button" data-open-automation title="自动化">
-            <span class="root-title">自动化</span>
+          <button class="root-row${automationActive ? ' active' : ''}" type="button" data-open-automation title="Automation">
+            <span class="root-title">Automation</span>
           </button>
         </div>
         ${rows}
@@ -257,13 +257,28 @@
       const collapsed = collapsedProjects.has(project.id);
       const rows = roots.map(root => {
         const active = !state.automationActive && root.id === state.activeConversationId;
-        const title = root.title || '未命名';
+        const title = root.title || 'Untitled';
         const branch = String(root.branch || '').trim();
-        const tip = branch ? `${title}\n链分支：${branch}` : title;
+        const branchLabel = branch || '—';
+        const chainTotal = Math.max(0, Number(root.chainCount) || 0);
+        const workingChains = Math.max(0, Math.min(chainTotal, Number(root.workingChainCount) || 0));
+        const ratio = chainTotal > 0 ? workingChains / chainTotal : 0;
+        const radius = 7;
+        const circumference = 2 * Math.PI * radius;
+        const dashOffset = circumference * (1 - ratio);
+        const statsTitle = `${chainTotal} chain${chainTotal === 1 ? '' : 's'} · ${workingChains} working`;
+        const tip = `${title} / ${branchLabel}\n${statsTitle}`;
         return `<div class="root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
           <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(tip)}">
             <span class="root-title">${esc(title)}</span>
-            ${branch ? `<span class="root-branch" title="链分支 ${esc(branch)}">${esc(branch)}</span>` : ''}
+            <span class="root-branch${branch ? '' : ' empty'}" title="Chain branch: ${esc(branchLabel)}"><span class="root-branch-sep">/</span>${esc(branchLabel)}</span>
+            <span class="root-stats${workingChains > 0 ? ' working' : ''}${chainTotal ? '' : ' empty'}" title="${esc(statsTitle)}" aria-label="${esc(statsTitle)}">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <circle class="root-stats-track" cx="10" cy="10" r="${radius}"></circle>
+                <circle class="root-stats-fill" cx="10" cy="10" r="${radius}" style="stroke-dasharray:${circumference.toFixed(2)};stroke-dashoffset:${dashOffset.toFixed(2)}"></circle>
+              </svg>
+              <b>${chainTotal}</b>
+            </span>
           </button>
         </div>`;
       }).join('');
@@ -272,10 +287,10 @@
           <span class="project-name">${esc(project.name)}</span>
           <div class="project-icons">
             <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
-            <button class="project-icon-btn" type="button" data-new-workspace="${esc(project.id)}" aria-label="新建工作区" data-tip="新建工作区">${ICONS.plus}</button>
-            <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="环境变量" data-tip="环境变量">${ICONS.env}</button>
-            <button class="project-icon-btn" type="button" data-goal-board="${esc(project.id)}" aria-label="目标板" data-tip="目标板">${ICONS.goal}</button>
-            <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="长期记忆" data-tip="长期记忆">${ICONS.memory}</button>
+            <button class="project-icon-btn" type="button" data-new-workspace="${esc(project.id)}" aria-label="New Workspace" data-tip="New Workspace">${ICONS.plus}</button>
+            <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="Environment Variables" data-tip="Environment Variables">${ICONS.env}</button>
+            <button class="project-icon-btn" type="button" data-goal-board="${esc(project.id)}" aria-label="Goal Board" data-tip="Goal Board">${ICONS.goal}</button>
+            <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="Long-Term Memory" data-tip="Long-Term Memory">${ICONS.memory}</button>
           </div>
         </div>
         <div class="project-roots">

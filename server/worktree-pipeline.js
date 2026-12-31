@@ -142,7 +142,7 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
     const title = (task.input || '').split(/\r?\n/)[0].slice(0, 48).trim();
     commit = gitOps.commitAll(ctx.path, `YAH: ${title || 'task'} (${task.id})`);
     if (commit.error) {
-      const message = `自动提交失败：${commit.error}`;
+      const message = `Auto-commit failed: ${commit.error}`;
       return { action: 'fail', error: message };
     }
   }
@@ -158,16 +158,16 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
       if (round < MAX_FIX_ROUNDS) {
         patchTaskMeta(task.id, m => { m.parallelMergeAttempts = round; });
         const message = [
-          '【并行子分支尚未全部合并】',
-          `以下并行子分支还没有合入当前分支（${ctx.branch || ctx.mainBranch}）：${missing.join('、')}。`,
-          '请立即用 `shell` 执行 `git merge <子分支>` 完成合并；遇到冲突用 `read` / `edit` / `write` 解决并 `git add` / `git commit`。',
-          '确认所有子分支都已合入当前分支后，再给出最终报告或继续分派下一轮任务。',
+          '[Parallel Sub-branches Not Yet Fully Merged]',
+          `The following parallel sub-branches have not been merged into the current branch (${ctx.branch || ctx.mainBranch}): ${missing.join(', ')}.`,
+          'Immediately run `git merge <sub-branch>` via `shell` to merge them; if conflicts occur, resolve them with `read` / `edit` / `write`, then `git add` / `git commit`.',
+          'After confirming all sub-branches have been merged into the current branch, provide the final report or continue dispatching the next round of tasks.',
         ].join('\n');
         runtime?.process?.push({ kind: 'feedback', round: Number(runtime.round) || 0, text: message, at: Date.now() });
         runtime?.working?.push({ role: 'user', content: message });
         return { action: 'retry' };
       }
-      const error = `并行子分支未全部合并：${missing.join('、')}`;
+      const error = `Parallel sub-branches not fully merged: ${missing.join(', ')}`;
       patchTaskMeta(task.id, m => { m.pipelinePhase = 'merge_incomplete'; });
       return { action: 'fail', error };
     }
@@ -205,19 +205,19 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
       });
       if (round < MAX_FIX_ROUNDS) {
         const message = [
-          `【合回前验证未通过】`,
-          `系统已在当前 worktree 运行验证命令 \`${command}\`，未通过（退出码 ${result.exitCode}${result.timedOut ? '，超时' : ''}，第 ${round} 次修复）。`,
-          '输出（尾部）：',
+          `[Pre-merge Verification Failed]`,
+          `The system ran verification command \`${command}\` in the current worktree and it failed (exit code ${result.exitCode}${result.timedOut ? ', timed out' : ''}, repair attempt ${round}).`,
+          'Output (tail):',
           '```',
-          output || '(无输出)',
+          output || '(no output)',
           '```',
-          '请直接在当前 worktree 修复这些问题并完成任务；不要重复无关工作。完成后系统会再次自动验证。',
+          'Fix these issues directly in the current worktree and complete the task; do not redo unrelated work. The system will automatically verify again once you finish.',
         ].join('\n');
         runtime?.process?.push({ kind: 'feedback', round: Number(runtime.round) || 0, text: message, at: Date.now() });
         runtime?.working?.push({ role: 'user', content: message });
         return { action: 'retry' };
       }
-      const error = `验证未通过（已自动尝试修复 ${MAX_FIX_ROUNDS} 轮）`;
+      const error = `Verification failed (automatically attempted ${MAX_FIX_ROUNDS} repair rounds)`;
       patchTaskMeta(task.id, m => { m.pipelinePhase = 'verify_failed'; });
       return { action: 'fail', error };
     }

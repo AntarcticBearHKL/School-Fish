@@ -11,18 +11,18 @@
 </head>
 <body>
   <div id="app">
-    <button class="win-notify-btn" id="win-notify" type="button" title="没有等待人工处理的内容" aria-label="没有等待人工处理的内容">
+    <button class="win-notify-btn" id="win-notify" type="button" title="No items waiting for human action" aria-label="No items waiting for human action">
       <svg class="win-notify-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 6-2.5 8.5h17C20.5 15 18 15 18 9Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>
       <span class="win-notify-count" id="win-notify-count" hidden></span>
     </button>
-    <div class="window-controls" aria-label="窗口控制">
-      <button class="win-btn" id="win-min" type="button" title="最小化" aria-label="最小化">
+    <div class="window-controls" aria-label="Window controls">
+      <button class="win-btn" id="win-min" type="button" title="Minimize" aria-label="Minimize">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
       </button>
-      <button class="win-btn" id="win-max" type="button" title="最大化" aria-label="最大化">
+      <button class="win-btn" id="win-max" type="button" title="Maximize" aria-label="Maximize">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
       </button>
-      <button class="win-btn close" id="win-close" type="button" title="关闭" aria-label="关闭">
+      <button class="win-btn close" id="win-close" type="button" title="Close" aria-label="Close">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </div>
@@ -30,16 +30,16 @@
     <div class="app-body" id="app-body">
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-topbar">
-          <button class="sidebar-icon-btn sidebar-toggle" id="sidebar-toggle" type="button" title="隐藏左边栏" aria-label="隐藏左边栏">
+          <button class="sidebar-icon-btn sidebar-toggle" id="sidebar-toggle" type="button" title="Hide sidebar" aria-label="Hide sidebar">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>
           </button>
-          <button class="sidebar-icon-btn sidebar-system-btn" id="system-menu-toggle" type="button" title="Tools / Provider / Setting" aria-label="打开系统菜单" aria-haspopup="true" aria-expanded="false">
+          <button class="sidebar-icon-btn sidebar-system-btn" id="system-menu-toggle" type="button" title="Tools / Provider / Setting" aria-label="Open system menu" aria-haspopup="true" aria-expanded="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9"/><circle cx="15.5" cy="7" r="2.2"/><path d="M17.7 7H20"/><path d="M4 12h2.3"/><circle cx="8.5" cy="12" r="2.2"/><path d="M10.7 12H20"/><path d="M4 17h10"/><circle cx="16.5" cy="17" r="2.2"/><path d="M18.7 17H20"/></svg>
           </button>
-          <button class="sidebar-icon-btn sidebar-pair-btn" id="pair-mobile-btn" type="button" title="手机扫码连接" aria-label="手机扫码连接">
+          <button class="sidebar-icon-btn sidebar-pair-btn" id="pair-mobile-btn" type="button" title="Connect via mobile QR code" aria-label="Connect via mobile QR code">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="7" y="7" width="3.5" height="3.5" rx="0.6"/><rect x="13.5" y="7" width="3.5" height="3.5" rx="0.6"/><rect x="7" y="13.5" width="3.5" height="3.5" rx="0.6"/><path d="M13.5 13.5h1.6v1.6M17.2 13.5v3.6M13.5 17.2h2.2"/></svg>
           </button>
-          <button class="sidebar-icon-btn add-project" id="add-project" type="button" title="创建项目" aria-label="创建项目">
+          <button class="sidebar-icon-btn add-project" id="add-project" type="button" title="Create project" aria-label="Create project">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           </button>
         </div>
@@ -50,44 +50,44 @@
           </div>
         </div>
       </aside>
-      <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整左边栏宽度"></div>
+      <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>
 
       <main class="workspace" id="canvas-wrap">
         <section class="chain-panel" id="chain-panel">
           <div class="automation-panel" id="automation-panel" hidden>
             <header class="auto-head">
-              <div class="auto-title">自动化</div>
+              <div class="auto-title">Automation</div>
               <div class="auto-sub">
                 <span>RHSI</span>
                 <i class="auto-sub-sep"></i>
-                <span>统计条件触发新链</span>
+                <span>Condition-triggered new chains</span>
                 <span class="auto-sub-count" id="auto-sub-count"></span>
               </div>
             </header>
             <nav class="auto-tabs" id="auto-tabs" role="tablist">
-              <button class="auto-tab active" type="button" role="tab" data-auto-tab="tasks">自动化任务</button>
-              <button class="auto-tab" type="button" role="tab" data-auto-tab="stats">数据统计</button>
+              <button class="auto-tab active" type="button" role="tab" data-auto-tab="tasks">Automation tasks</button>
+              <button class="auto-tab" type="button" role="tab" data-auto-tab="stats">Statistics</button>
             </nav>
             <div class="auto-body">
               <div class="auto-pane active" id="auto-pane-tasks" data-auto-pane="tasks"></div>
               <div class="auto-pane" id="auto-pane-stats" data-auto-pane="stats"></div>
             </div>
             <div class="auto-foot">
-              <button class="auto-foot-btn primary" id="auto-foot-primary" type="button">新建自动化</button>
-              <button class="auto-foot-btn" id="auto-foot-check" type="button">立即检查</button>
+              <button class="auto-foot-btn primary" id="auto-foot-primary" type="button">New automation</button>
+              <button class="auto-foot-btn" id="auto-foot-check" type="button">Check now</button>
             </div>
           </div>
-          <div class="chain-head" id="chain-head" role="button" tabindex="0" title="点击切换链" aria-expanded="false">
+          <div class="chain-head" id="chain-head" role="button" tabindex="0" title="Click to switch chain" aria-expanded="false">
             <span class="chain-task-title" id="chain-task-title">—</span>
             <span class="chain-sub">
-              <button class="sb-trigger" id="sb-trigger" type="button" aria-haspopup="dialog" title="打开沙箱窗口" hidden>
+              <button class="sb-trigger" id="sb-trigger" type="button" aria-haspopup="dialog" title="Open sandbox window" hidden>
                 <svg class="sb-shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 5 6.5v5.2c0 4.2 2.8 7.6 7 8.8 4.2-1.2 7-4.6 7-8.8V6.5Z"/><path d="M9 12.2l2.1 2.1 4-4.4"/></svg>
-                <span id="sb-label">沙箱</span>
+                <span id="sb-label">Sandbox</span>
                 <i class="sb-dot"></i>
               </button>
               <span class="chain-branch" id="chain-branch">—</span>
               <i class="chain-run-dot" id="chain-run-dot" hidden></i>
-              <span class="chain-context" id="chain-context" title="上下文">
+              <span class="chain-context" id="chain-context" title="Context">
                 <svg class="chain-context-ring" viewBox="0 0 18 18" aria-hidden="true">
                   <circle class="track" cx="9" cy="9" r="6.5"></circle>
                   <circle class="fill" id="chain-context-fill" cx="9" cy="9" r="6.5"></circle>
@@ -102,7 +102,7 @@
           <div class="req-popover" id="req-popover" hidden>
             <div class="req-search">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-              <input id="req-search-input" type="text" placeholder="筛选需求…" autocomplete="off" spellcheck="false" />
+              <input id="req-search-input" type="text" placeholder="Filter requirements…" autocomplete="off" spellcheck="false" />
             </div>
             <div class="req-popover-list" id="req-popover-list"></div>
           </div>
@@ -111,7 +111,7 @@
             <div class="chain-list" id="chain-list"></div>
           </div>
           <div class="req-rail" id="req-rail">
-            <button class="rail-filter" id="req-filter" type="button" title="筛选需求" aria-label="筛选需求">
+            <button class="rail-filter" id="req-filter" type="button" title="Filter requirements" aria-label="Filter requirements">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
             </button>
             <div class="rail-track" id="req-track"></div>
@@ -120,42 +120,42 @@
           <div class="chain-fork-box" id="chain-fork-box" hidden>
             <div class="chain-fork-head">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10"/><path d="M6 12c0-3 3-5 6-5h4"/></svg>
-              <span>从 Block 分叉新工作区</span>
-              <button class="chain-icon-btn" id="chain-fork-close" type="button" title="关闭" aria-label="关闭">×</button>
+              <span>Fork new workspace from Block</span>
+              <button class="chain-icon-btn" id="chain-fork-close" type="button" title="Close" aria-label="Close">×</button>
             </div>
             <div class="chain-fork-chip" id="chain-fork-chip"></div>
-            <textarea class="chain-fork-input" id="chain-fork-input" rows="2" placeholder="新工作区要做什么？" spellcheck="false"></textarea>
+            <textarea class="chain-fork-input" id="chain-fork-input" rows="2" placeholder="What should the new workspace do?" spellcheck="false"></textarea>
             <div class="chain-fork-foot">
-              <span class="chain-fork-hint">新工作区从该 Block 的快照开始，不污染原工作区</span>
-              <button class="chain-btn" id="chain-fork-cancel" type="button">取消</button>
-              <button class="chain-btn primary" id="chain-fork-create" type="button">创建工作区</button>
+              <span class="chain-fork-hint">New workspace starts from the Block snapshot without affecting the original workspace</span>
+              <button class="chain-btn" id="chain-fork-cancel" type="button">Cancel</button>
+              <button class="chain-btn primary" id="chain-fork-create" type="button">Create workspace</button>
             </div>
           </div>
         </section>
-        <div class="chain-resizer" id="chain-resizer" role="separator" aria-orientation="vertical" aria-label="调整中栏宽度"></div>
+        <div class="chain-resizer" id="chain-resizer" role="separator" aria-orientation="vertical" aria-label="Resize chain panel"></div>
         <section class="board-panel" id="board-panel">
           <div class="board-surface" id="board-surface">
             <div class="board-tools" id="board-tools">
-              <button class="board-tool active" type="button" data-board-tool="select" title="选择" aria-label="选择">
+              <button class="board-tool active" type="button" data-board-tool="select" title="Select" aria-label="Select">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6.5 1.6L9.5 19Z"/></svg>
               </button>
-              <button class="board-tool" type="button" data-board-tool="draw" title="圈注" aria-label="圈注">
+              <button class="board-tool" type="button" data-board-tool="draw" title="Draw" aria-label="Draw">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c2.5-1 3.2-2.3 2.2-3.4C4.7 15 7.5 11.8 10 10c3-2.2 7-3.5 9.6-2 2 1.2 1.4 4.2-1.5 6.2-2.8 2-7.2 2.8-9.8 1.8"/></svg>
               </button>
-              <button class="board-tool" type="button" data-board-tool="text" title="文本" aria-label="文本">
+              <button class="board-tool" type="button" data-board-tool="text" title="Text" aria-label="Text">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M9 19h6"/></svg>
               </button>
               <span class="board-tools-sep" aria-hidden="true"></span>
-              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-strokes" title="清空画笔" aria-label="清空画笔">
+              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-strokes" title="Clear strokes" aria-label="Clear strokes">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l8.5-8.5a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L10 18H6z"/><path d="M9 18h9"/><path d="M4 4l16 16"/></svg>
               </button>
-              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-notes" title="删除用户的笔记和文字" aria-label="删除用户的笔记和文字">
+              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-notes" title="Clear notes and text" aria-label="Clear notes and text">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 9h8M8 13h5"/><path d="M15 16l3 3M18 16l-3 3"/></svg>
               </button>
-              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-reports" title="清空所有的报告节点" aria-label="清空所有的报告节点">
+              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-reports" title="Clear report cards" aria-label="Clear report cards">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="12" height="14" rx="2"/><path d="M8 5V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-3"/><path d="M8 11l4 4M12 11l-4 4"/></svg>
               </button>
-              <button class="board-tool board-action danger" type="button" data-board-action="clear-all" title="清空画板" aria-label="清空画板">
+              <button class="board-tool board-action danger" type="button" data-board-action="clear-all" title="Clear board" aria-label="Clear board">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>
               </button>
             </div>
@@ -167,7 +167,7 @@
             </div>
             <div class="board-empty" id="board-empty" hidden>EMPTY</div>
             <div class="board-marquee" id="board-marquee" aria-hidden="true"></div>
-            <button class="board-zoom" id="board-zoom" type="button" title="点击适应画布内容 · 双击重置 100%" aria-label="适应画布内容">100%</button>
+            <button class="board-zoom" id="board-zoom" type="button" title="Click to fit content · Double-click to reset to 100%" aria-label="Fit content">100%</button>
             <div class="board-toast" id="board-toast" role="status"></div>
           </div>
           <section class="goal-view" id="goal-view" hidden>
@@ -175,70 +175,55 @@
               <div class="gv-title-wrap">
                 <div class="gv-eyebrow">SHARED GOAL BOARD</div>
                 <div class="gv-title-line">
-                  <span class="gv-title">目标板</span>
+                  <span class="gv-title">Goal Board</span>
                   <span class="gv-proj" id="gv-proj" hidden></span>
                 </div>
               </div>
-              <div class="gv-top-right">
-                <span class="gv-stat" id="gv-stat-req"></span>
-                <span class="gv-sep"></span>
-                <span class="gv-stat" id="gv-stat-goal"></span>
-                <button class="gv-refresh" id="gv-refresh" type="button" title="刷新" aria-label="刷新">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
-                </button>
-              </div>
             </div>
             <div class="gv-notice" id="gv-notice" hidden></div>
-            <div class="gv-scroll" id="gv-scroll"><div class="empty">读取中…</div></div>
+            <div class="gv-scroll" id="gv-scroll"><div class="empty">Loading…</div></div>
           </section>
           <section class="background-view" id="background-view" hidden>
             <div class="bgv-head">
               <div class="bgv-title-wrap">
                 <div class="bgv-eyebrow">BACKGROUND SERVICES</div>
                 <div class="bgv-title-line">
-                  <span class="bgv-title">后台服务</span>
+                  <span class="bgv-title">Background Services</span>
                   <span class="bgv-proj" id="bgv-proj" hidden></span>
                 </div>
               </div>
-              <div class="bgv-top-right">
-                <span class="bgv-stat" id="bgv-stat"></span>
-                <span class="bgv-sep"></span>
-                <button class="bgv-refresh" id="bgv-refresh" type="button" title="刷新" aria-label="刷新">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
-                </button>
-              </div>
             </div>
             <div class="bgv-notice" id="bgv-notice" hidden></div>
-            <div class="bgv-scroll" id="bgv-scroll"><div class="empty">读取中…</div></div>
+            <div class="bgv-scroll" id="bgv-scroll"><div class="empty">Loading…</div></div>
           </section>
         </section>
 
         <section class="space-overlay resident" id="space-overlay" aria-hidden="false">
           <div class="space-dock">
             <div class="space-view-row">
-              <div class="space-view" id="space-view" role="tablist" aria-label="切换右侧面板内容">
-                <button type="button" role="tab" data-space-view="canvas" class="on" aria-selected="true" title="右侧显示画板">
+              <div class="space-view" id="space-view" role="tablist" aria-label="Switch right panel content">
+                <button type="button" role="tab" data-space-view="canvas" class="on" aria-selected="true" title="Show canvas in right panel">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9.5h16M9.5 9.5V20"/></svg>
-                  画布
+                  Canvas
                   <span class="line"></span>
                 </button>
-                <button type="button" role="tab" data-space-view="goals" aria-selected="false" title="右侧显示目标板">
+                <button type="button" role="tab" data-space-view="goals" aria-selected="false" title="Show goal board in right panel">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 12l5.4-5.4"/></svg>
-                  目标板
+                  Goal Board
                   <span class="line"></span>
                 </button>
-                <button type="button" role="tab" data-space-view="backgrounds" aria-selected="false" title="右侧显示后台服务">
+                <button type="button" role="tab" data-space-view="backgrounds" aria-selected="false" title="Show background services in right panel">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4.5" width="16" height="5" rx="1.6"/><rect x="4" y="14.5" width="16" height="5" rx="1.6"/><path d="M7 7h.01M7 17h.01"/></svg>
-                  后台服务
+                  Background Services
                   <span class="line"></span>
                 </button>
               </div>
-              <span class="space-view-note">输入即需求 · 自动进入共享目标板</span>
+              <span class="space-view-note">Input becomes a requirement · goes to the shared goal board</span>
             </div>
             <div class="space-box">
               <div class="space-input-row">
-                <textarea class="space-input" id="space-input" rows="1" placeholder="写下新的需求，按 Enter 提交…" spellcheck="false" autocomplete="off"></textarea>
-                <button class="space-send" id="space-send" type="button" title="提交需求" aria-label="提交需求">
+                <textarea class="space-input" id="space-input" rows="1" placeholder="Enter a new requirement" spellcheck="false" autocomplete="off"></textarea>
+                <button class="space-send" id="space-send" type="button" title="Submit requirement" aria-label="Submit requirement">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></svg>
                 </button>
               </div>
@@ -254,26 +239,26 @@
               <div class="question-drawer-progress" id="question-progress"></div>
             </div>
             <div class="question-options" id="question-options"></div>
-            <textarea class="question-input" id="question-answer" placeholder="输入回答…"></textarea>
+            <textarea class="question-input" id="question-answer" placeholder="Type an answer…"></textarea>
             <div class="question-error" id="question-error"></div>
             <div class="question-drawer-foot">
-              <button class="flat-btn question-refuse" id="question-refuse" type="button">拒绝回答</button>
+              <button class="flat-btn question-refuse" id="question-refuse" type="button">Decline</button>
               <div class="question-drawer-foot-right">
                 <div class="question-dots" id="question-dots"></div>
-                <button class="flat-btn" id="question-prev" type="button">上一题</button>
-                <button class="flat-btn primary" id="question-next" type="button">下一题</button>
+                <button class="flat-btn" id="question-prev" type="button">Previous</button>
+                <button class="flat-btn primary" id="question-next" type="button">Next</button>
               </div>
             </div>
           </div>
         </section>
       </main>
-      <button class="sidebar-restore" id="sidebar-restore" type="button" title="显示左边栏" aria-label="显示左边栏">
+      <button class="sidebar-restore" id="sidebar-restore" type="button" title="Show sidebar" aria-label="Show sidebar">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>
       </button>
-      <button class="sidebar-restore sidebar-system-float" id="system-menu-float" type="button" title="Tools / Provider / Setting" aria-label="打开系统菜单" aria-haspopup="true" aria-expanded="false">
+      <button class="sidebar-restore sidebar-system-float" id="system-menu-float" type="button" title="Tools / Provider / Setting" aria-label="Open system menu" aria-haspopup="true" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9"/><circle cx="15.5" cy="7" r="2.2"/><path d="M17.7 7H20"/><path d="M4 12h2.3"/><circle cx="8.5" cy="12" r="2.2"/><path d="M10.7 12H20"/><path d="M4 17h10"/><circle cx="16.5" cy="17" r="2.2"/><path d="M18.7 17H20"/></svg>
       </button>
-      <button class="sidebar-restore sidebar-pair-float" id="pair-mobile-float" type="button" title="手机扫码连接" aria-label="手机扫码连接">
+      <button class="sidebar-restore sidebar-pair-float" id="pair-mobile-float" type="button" title="Connect via mobile QR code" aria-label="Connect via mobile QR code">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="7" y="7" width="3.5" height="3.5" rx="0.6"/><rect x="13.5" y="7" width="3.5" height="3.5" rx="0.6"/><rect x="7" y="13.5" width="3.5" height="3.5" rx="0.6"/><path d="M13.5 13.5h1.6v1.6M17.2 13.5v3.6M13.5 17.2h2.2"/></svg>
       </button>
     </div>
@@ -286,10 +271,10 @@
     <section class="notify-panel" id="notify-panel" aria-hidden="true">
       <div class="notify-head">
         <div class="notify-head-main">
-          <b>通知中心</b>
-          <span>审批记录</span>
+          <b>Notification Center</b>
+          <span>Approval history</span>
         </div>
-        <button class="notify-close" id="notify-close" type="button" title="关闭" aria-label="关闭通知中心">
+        <button class="notify-close" id="notify-close" type="button" title="Close" aria-label="Close notification center">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
       </div>
@@ -297,19 +282,19 @@
     </section>
 
     <div class="modal-overlay" id="pair-overlay" aria-hidden="true">
-      <section class="modal pair-modal" role="dialog" aria-modal="true" aria-label="手机扫码连接">
+      <section class="modal pair-modal" role="dialog" aria-modal="true" aria-label="Connect via mobile QR code">
         <div class="modal-head">
-          <h3 class="modal-title">连接 Yah-Mobile</h3>
-          <button class="modal-close" id="pair-close" type="button" title="关闭" aria-label="关闭">
+          <h3 class="modal-title">Connect Yah-Mobile</h3>
+          <button class="modal-close" id="pair-close" type="button" title="Close" aria-label="Close">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
         </div>
         <div class="modal-body pair-body">
-          <div class="pair-qr-wrap"><img id="pair-qr" alt="扫码连接 Yah-Mobile" /></div>
+          <div class="pair-qr-wrap"><img id="pair-qr" alt="Scan to connect Yah-Mobile" /></div>
           <div class="pair-info">
-            <div class="pair-status" id="pair-status">正在准备配对…</div>
+            <div class="pair-status" id="pair-status">Preparing pairing…</div>
             <div class="pair-addr" id="pair-addr"></div>
-            <div class="pair-hint">打开 Yah-Mobile，用扫码连接扫描二维码。手机和电脑需连接同一局域网。</div>
+            <div class="pair-hint">Open Yah-Mobile and scan the QR code with Scan to connect. Phone and computer must be on the same local network.</div>
             <div class="pair-hint pair-connected" id="pair-connected"></div>
           </div>
         </div>
@@ -320,7 +305,7 @@
       <section class="modal" id="modal-box" role="dialog" aria-modal="true">
         <div class="modal-head">
           <h3 class="modal-title" id="modal-title"></h3>
-          <button class="modal-close" id="modal-close" type="button" title="关闭" aria-label="关闭">
+          <button class="modal-close" id="modal-close" type="button" title="Close" aria-label="Close">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
         </div>
@@ -331,20 +316,20 @@
     </div>
 
     <div class="task-switcher-mask" id="task-switcher-mask" hidden>
-      <div class="task-switcher" role="dialog" aria-modal="true" aria-label="切换工作区">
+      <div class="task-switcher" role="dialog" aria-modal="true" aria-label="Switch workspace">
         <div class="task-switcher-input-row">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-          <input class="task-switcher-input" id="task-switcher-input" type="text" placeholder="搜索或切换工作区…" autocomplete="off" spellcheck="false" />
+          <input class="task-switcher-input" id="task-switcher-input" type="text" placeholder="Search or switch workspace…" autocomplete="off" spellcheck="false" />
           <kbd>Esc</kbd>
         </div>
         <div class="task-switcher-list" id="task-switcher-list"></div>
-        <div class="task-switcher-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 切换</span><span class="task-switcher-hint">⌘K 打开</span></div>
+        <div class="task-switcher-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> Select</span><span><kbd>Enter</kbd> Switch</span><span class="task-switcher-hint">⌘K Open</span></div>
       </div>
     </div>
 
     <div class="toast-stack" id="toast-stack"></div>
     <div class="context-menu hidden" id="context-menu" role="menu" aria-hidden="true"></div>
-    <div class="window-resize" id="window-resize" role="separator" aria-label="调整窗口大小" title="拖动调整窗口大小"></div>
+    <div class="window-resize" id="window-resize" role="separator" aria-label="Resize window" title="Drag to resize window"></div>
   </div>
 
   <script src="/js/perf.js"></script>

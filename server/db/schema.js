@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 50;
+const SCHEMA_VERSION = 51;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -1771,6 +1771,69 @@ function ensureSchema() {
             row.id, version, latest?.name || 'Orchestrator', latest?.description || '', serializeSkillItems(patched), hashSkillItems(patched), ts, 'shared goal board self-claim workflow'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
+      }
+      if (version > 0 && version < 51) {
+        // v51: switch every built-in Agent prompt (system / env / agent / summary)
+        // to the English defaults and point existing Agent root Blocks at the
+        // updated skill versions.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const templates = new Map();
+        for (const def of [...defaults.WORKER_REQUIRED_SKILLS, ...defaults.ORCH_REQUIRED_SKILLS]) templates.set(def.id, def);
+        function templateFor(skillId) {
+          const id = String(skillId || '');
+          if (id === 'agent.worker.system' || id.endsWith('.worker.system')) return templates.get('agent.worker.system');
+          if (id === 'agent.worker.env' || id.endsWith('.worker.env')) return templates.get('agent.worker.env');
+          if (id === 'agent.worker' || /\.worker$/.test(id)) return templates.get('agent.worker');
+          if (id === 'agent.orch.system' || id.endsWith('.orch.system')) return templates.get('agent.orch.system');
+          if (id === 'agent.orch.env' || id.endsWith('.orch.env')) return templates.get('agent.orch.env');
+          if (id === 'agent.orch' || /\.orch$/.test(id)) return templates.get('agent.orch');
+          return null;
+        }
+        const rows = db.prepare('SELECT id, latest_version FROM skills').all();
+        for (const row of rows) {
+          let target = null;
+          if (/\.work-summary$/.test(row.id)) {
+            const role = /(?:^|\.)orch\.work-summary$/.test(row.id) ? 'orch' : 'worker';
+            const def = defaults.summarySkillFor(role);
+            target = { name: def.name, description: def.description, content: defaults.SUMMARY_CONTENT };
+          } else {
+            const def = templateFor(row.id);
+            if (def) target = { name: def.name, description: def.description || '', content: def.content };
+          }
+          if (!target) continue;
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const nextContent = Array.isArray(target.content) ? target.content : String(target.content || '').split(/\r?\n/);
+          if (latest && JSON.stringify(current) === JSON.stringify(nextContent) && latest.name === target.name && latest.description === target.description) continue;
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, target.name, target.description, serializeSkillItems(nextContent), hashSkillItems(nextContent), ts, 'English default prompts'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+        }
+        // Translate the auto-created initial analysis goal for existing requirements.
+        const oldAnalysisTitle = '\u5206\u6790\u9700\u6c42';
+        db.prepare("UPDATE goals SET title = 'Analyze Requirement', description = 'Read this requirement and break it into clear decoupled goals with add_goals, then complete this goal with complete_goal.' WHERE title = ?").run(oldAnalysisTitle);
+        // Refresh frozen skill refs on existing Agent root blocks to the new versions.
+        const latestVersionOf = db.prepare('SELECT latest_version FROM skills WHERE id = ?');
+        const agentBlocks = db.prepare("SELECT id, skills FROM blocks WHERE kind = 'agent' AND skills IS NOT NULL AND skills != '[]' AND skills != ''").all();
+        for (const block of agentBlocks) {
+          let refs = [];
+          try { refs = JSON.parse(block.skills || '[]'); } catch (_) { refs = []; }
+          if (!Array.isArray(refs) || !refs.length) continue;
+          let changed = false;
+          const nextRefs = refs.map(ref => {
+            if (!ref || typeof ref !== 'object') return ref;
+            const row = latestVersionOf.get(ref.id);
+            if (!row) return ref;
+            if (Number(ref.version) === Number(row.latest_version)) return ref;
+            changed = true;
+            return { ...ref, version: row.latest_version };
+          });
+          if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

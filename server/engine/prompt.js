@@ -57,7 +57,7 @@ function compactDocsFromNode(node) {
     if (!content.trim()) return;
     docs.push({
       id: `compact:${node.id}:${row.id || index}`,
-      name: row.name || `压缩 ${index + 1}`,
+      name: row.name || `Compact ${index + 1}`,
       content,
       compact: true,
     });
@@ -162,7 +162,7 @@ function runtimeContextForBlock(block) {
   // in the task container, so the model should see the container workspace.
   const workspace = harborWorkspace || (existing ? path.resolve(existing) : process.cwd());
   const projectName = project?.name || '';
-  const dirsText = harborWorkspace || (dirs.length ? dirs.join('；') : workspace);
+  const dirsText = harborWorkspace || (dirs.length ? dirs.join('; ') : workspace);
   const agentBlock = block?.kind === 'agent'
     ? block
     : (block?.id ? store.getChain(block.id, { compact: true }).find(item => item.kind === 'agent') : null);
@@ -263,7 +263,7 @@ function nodeContextMessages(node, options = {}) {
     const title = String(node.inputMeta?.title || node.result || '').split(/\r?\n/)[0].slice(0, 80) || node.id;
     return [{
       role: 'user',
-      content: `【历史工作摘要 · ${title}】\n${summary}`,
+      content: `[Historical Work Summary · ${title}]\n${summary}`,
     }];
   }
   // Chain queries are compact; load the full process only for the few recent
@@ -457,7 +457,7 @@ function renderedPromptForBlock(block) {
   return {
     docs: docs.map(doc => ({
       id: String(doc.id || ''),
-      name: String(doc.name || doc.id || '提示词'),
+      name: String(doc.name || doc.id || 'Prompt'),
       compact: doc.compact === true,
       content: renderSkillText(doc.content, vars),
     })),

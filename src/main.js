@@ -144,7 +144,7 @@ async function ensureBackend() {
     if (await backendHealthy()) return;
     if (backendProcess.exitCode !== null) break;
   }
-  throw new Error('本地后端没有启动成功');
+  throw new Error('Local backend failed to start');
 }
 
 function createWindow() {
@@ -494,7 +494,7 @@ if (gotLock) {
       const conversationId = String(payload?.conversationId || '').trim();
       const projectId = String(payload?.projectId || '').trim();
       const query = `window=sandbox&chainId=${encodeURIComponent(chainId)}&conversationId=${encodeURIComponent(conversationId)}&projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`sandbox:${chainId}`, query, { title: '沙箱', width: 720, height: 640, minWidth: 540, minHeight: 420 });
+      return openChildWindow(`sandbox:${chainId}`, query, { title: 'Sandbox', width: 720, height: 640, minWidth: 540, minHeight: 420 });
     });
     ipcMain.handle('window:take-seed', (_event, key) => {
       const id = String(key || '');
@@ -520,7 +520,7 @@ if (gotLock) {
       const seedKey = `report:${blockId}`;
       if (payload?.seed && typeof payload.seed === 'object') windowSeeds.set(seedKey, payload.seed);
       const query = `window=report&blockId=${encodeURIComponent(blockId)}&shell=electron`;
-      const result = openChildWindow(`report:${blockId}`, query, { title: '最终结果', width: 860, height: 720, minWidth: 600, minHeight: 420 });
+      const result = openChildWindow(`report:${blockId}`, query, { title: 'Final Result', width: 860, height: 720, minWidth: 600, minHeight: 420 });
       if (result?.reused) windowSeeds.delete(seedKey);
       return result;
     });
@@ -530,27 +530,27 @@ if (gotLock) {
       const conversationId = String(payload?.conversationId || '').trim();
       const projectId = String(payload?.projectId || '').trim();
       const query = `blockId=${encodeURIComponent(blockId)}&conversationId=${encodeURIComponent(conversationId)}&projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`compact:${blockId}`, query, { title: '压缩节点', page: 'compact.html', width: 1080, height: 720, minWidth: 760, minHeight: 520 });
+      return openChildWindow(`compact:${blockId}`, query, { title: 'Compact Node', page: 'compact.html', width: 1080, height: 720, minWidth: 760, minHeight: 520 });
     });
     ipcMain.handle('window:open-work-memory', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();
       if (!projectId) return { ok: false };
       const query = `window=work-memory&projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`work-memory:${projectId}`, query, { title: '长期记忆', width: 980, height: 680, minWidth: 720, minHeight: 480 });
+      return openChildWindow(`work-memory:${projectId}`, query, { title: 'Long-term Memory', width: 980, height: 680, minWidth: 720, minHeight: 480 });
     });
     ipcMain.handle('window:open-goal-board', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();
       if (!projectId) return { ok: false };
       const query = `window=goal-board&projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`goal-board:${projectId}`, query, { title: '目标板', width: 860, height: 760, minWidth: 620, minHeight: 480 });
+      return openChildWindow(`goal-board:${projectId}`, query, { title: 'Goal Board', width: 860, height: 760, minWidth: 620, minHeight: 480 });
     });
     ipcMain.handle('window:open-env', (_event, payload = {}) => {
       const projectId = String(payload?.projectId || '').trim();
       if (!projectId) return { ok: false };
       const query = `window=env&projectId=${encodeURIComponent(projectId)}&shell=electron`;
-      return openChildWindow(`env:${projectId}`, query, { title: '环境变量', width: 620, height: 360, minWidth: 520, minHeight: 300 });
+      return openChildWindow(`env:${projectId}`, query, { title: 'Environment Variables', width: 620, height: 360, minWidth: 520, minHeight: 300 });
     });
-    ipcMain.handle('window:open-tools', () => openChildWindow('tools', 'window=tools&shell=electron', { title: '工具', width: 920, height: 750, minWidth: 680, minHeight: 510 }));
+    ipcMain.handle('window:open-tools', () => openChildWindow('tools', 'window=tools&shell=electron', { title: 'Tools', width: 920, height: 750, minWidth: 680, minHeight: 510 }));
     ipcMain.handle('window:open-provider', () => openProviderWindow());
     ipcMain.handle('window:open-settings', () => openChildWindow('settings', 'window=settings&shell=electron', { title: 'Setting', width: 760, height: 700, minWidth: 560, minHeight: 460 }));
 

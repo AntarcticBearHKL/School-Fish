@@ -44,7 +44,7 @@ function ensureGlobalAudit(project) {
   const existing = store.listConversations(project.id)
     .find(conv => conv.rhsiScope === 'global' && conv.rhsiMeta?.source === 'system');
   if (!existing) {
-    store.createConversation(project.id, '全局审计', {
+    store.createConversation(project.id, 'Global Audit', {
       status: 'done',
       rhsiScope: 'global',
       rhsiMeta: { source: 'system', global: true },

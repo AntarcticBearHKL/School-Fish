@@ -47,34 +47,34 @@
   // after pause, restart after failure/cancellation; done/ready are static).
   function controlOf(block) {
     const kind = block?.kind || 'task';
-    if (kind === 'agent') return { key: 'ready', label: '就绪', action: '', icon: CHECK_ICON, tip: 'Agent 已就绪' };
-    if (kind === 'compact') return { key: 'done', label: '完成', action: '', icon: CHECK_ICON, tip: '压缩节点已完成' };
+    if (kind === 'agent') return { key: 'ready', label: 'Ready', action: '', icon: CHECK_ICON, tip: 'Agent is ready' };
+    if (kind === 'compact') return { key: 'done', label: 'Done', action: '', icon: CHECK_ICON, tip: 'Compaction node completed' };
     if (kind === 'group') {
       const gm = block?.inputMeta?.group || {};
       const status = String(block?.status || 'running');
       if (status === 'error' || status === 'cancelled') {
-        return { key: 'error', label: '重启', action: 'restart', icon: RESTART_ICON, tip: `${Number(gm.failed) || 0} 个并行任务失败 · 点击重启失败线程` };
+        return { key: 'error', label: 'Restart', action: 'restart', icon: RESTART_ICON, tip: `${Number(gm.failed) || 0} parallel tasks failed · Click to restart failed threads` };
       }
       if (status === 'running' && Number(gm.paused) > 0 && !Number(gm.running) && !Number(gm.queued) && Number(gm.done) < Number(gm.total)) {
-        return { key: 'paused', label: '继续', action: 'restart', icon: PLAY_ICON, tip: '并行任务已暂停 · 点击继续全部线程' };
+        return { key: 'paused', label: 'Resume', action: 'restart', icon: PLAY_ICON, tip: 'Parallel tasks paused · Click to resume all threads' };
       }
       if (status === 'running' || status === 'queued') {
-        return { key: 'running', label: '暂停', action: 'pause', icon: PROGRESS_RING, tip: '并行任务运行中 · 点击暂停全部线程' };
+        return { key: 'running', label: 'Pause', action: 'pause', icon: PROGRESS_RING, tip: 'Parallel tasks running · Click to pause all threads' };
       }
-      return { key: 'done', label: '完成', action: '', icon: CHECK_ICON, tip: '并行任务已完成' };
+      return { key: 'done', label: 'Done', action: '', icon: CHECK_ICON, tip: 'Parallel tasks completed' };
     }
-    if (block?.inputMeta?.pausedAt) return { key: 'paused', label: '继续', action: 'restart', icon: PLAY_ICON, tip: '已暂停 · 点击从最新 loop 继续' };
+    if (block?.inputMeta?.pausedAt) return { key: 'paused', label: 'Resume', action: 'restart', icon: PLAY_ICON, tip: 'Paused · Click to resume from the latest loop' };
     const status = String(block?.status || 'queued');
-    if (status === 'running') return { key: 'running', label: '暂停', action: 'pause', icon: PROGRESS_RING, tip: '正在执行 · 点击暂停' };
-    if (status === 'queued') return { key: 'queued', label: '暂停', action: 'pause', icon: PROGRESS_RING, tip: '排队中 · 点击暂停' };
+    if (status === 'running') return { key: 'running', label: 'Pause', action: 'pause', icon: PROGRESS_RING, tip: 'Running · Click to pause' };
+    if (status === 'queued') return { key: 'queued', label: 'Pause', action: 'pause', icon: PROGRESS_RING, tip: 'Queued · Click to pause' };
     if (status === 'waiting') {
       const type = block.pending?.type;
-      const what = type === 'approval' ? '等待审批' : (type === 'question' ? '等待回答' : '等待中');
-      return { key: 'waiting', label: '暂停', action: 'pause', icon: PROGRESS_RING, tip: `${what} · 点击暂停` };
+      const what = type === 'approval' ? 'Waiting for approval' : (type === 'question' ? 'Waiting for answer' : 'Waiting');
+      return { key: 'waiting', label: 'Pause', action: 'pause', icon: PROGRESS_RING, tip: `${what} · Click to pause` };
     }
-    if (status === 'error') return { key: 'error', label: '重启', action: 'restart', icon: RESTART_ICON, tip: '执行失败 · 点击从最新 loop 重启' };
-    if (status === 'cancelled') return { key: 'stopped', label: '重启', action: 'restart', icon: RESTART_ICON, tip: '已取消 · 点击从最新 loop 重启' };
-    return { key: 'done', label: '完成', action: '', icon: CHECK_ICON, tip: '已完成' };
+    if (status === 'error') return { key: 'error', label: 'Restart', action: 'restart', icon: RESTART_ICON, tip: 'Failed · Click to restart from the latest loop' };
+    if (status === 'cancelled') return { key: 'stopped', label: 'Restart', action: 'restart', icon: RESTART_ICON, tip: 'Cancelled · Click to restart from the latest loop' };
+    return { key: 'done', label: 'Done', action: '', icon: CHECK_ICON, tip: 'Completed' };
   }
 
   function progressButton(block) {
@@ -88,8 +88,8 @@
 
   function terminateButton() {
     const { esc } = YAH.dom;
-    const tip = '终止节点：立即截断输出并标记为终止完成';
-    return `<button class="node-toolbar-btn node-toolbar-terminate" type="button" data-block-control="terminate" title="${esc(tip)}" aria-label="${esc(tip)}">${STOP_ICON}<span>终止</span></button>`;
+    const tip = 'Terminate node: immediately cut off output and mark as terminated';
+    return `<button class="node-toolbar-btn node-toolbar-terminate" type="button" data-block-control="terminate" title="${esc(tip)}" aria-label="${esc(tip)}">${STOP_ICON}<span>Terminate</span></button>`;
   }
 
   // Every node already owns one worktree id (six chars) and its matching
@@ -126,11 +126,11 @@
     const paused = !isAgent && !isGroup && !!block?.inputMeta?.pausedAt;
     const status = terminated ? 'terminated' : isAgent ? 'done' : (paused ? 'paused' : String(block?.status || 'queued'));
     const gm = block?.inputMeta?.group || {};
-    const label = terminated ? '终止完成'
-      : isAgent ? '就绪'
-      : paused ? '已暂停'
-      : isGroup && status === 'error' ? `失败 · ${Number(gm.failed) || 0} 线程`
-      : isGroup && status === 'running' ? `运行中 · ${Number(gm.done) || 0}/${Number(gm.total) || 0}`
+    const label = terminated ? 'Terminated'
+      : isAgent ? 'Ready'
+      : paused ? 'Paused'
+      : isGroup && status === 'error' ? `Failed · ${Number(gm.failed) || 0} threads`
+      : isGroup && status === 'running' ? `Running · ${Number(gm.done) || 0}/${Number(gm.total) || 0}`
       : YAH.dom.statusLabel(block?.status, block);
     return { status, label };
   }
@@ -141,7 +141,7 @@
     const branch = branchInfoOf(block);
     if (!branch) return '';
     const branchColor = branchColorOf(block, allBlocks);
-    return `<span class="node-branch-id" title="${esc(`分支 ${branch.branch} · worktree ${branch.worktreeId}`)}" aria-label="${esc(`分支 ${branch.branch}`)}" style="${branchColor ? `color:${esc(branchColor)}` : ''}">${esc(branch.branch)}</span>`;
+    return `<span class="node-branch-id" title="${esc(`Branch ${branch.branch} · worktree ${branch.worktreeId}`)}" aria-label="${esc(`Branch ${branch.branch}`)}" style="${branchColor ? `color:${esc(branchColor)}` : ''}">${esc(branch.branch)}</span>`;
   }
 
   // Full-width top status strip on every node. Status lives on the left; the
@@ -163,23 +163,23 @@
     const { esc } = YAH.dom;
     if (block?.kind === 'background') {
       if (String(block.status || 'running') !== 'running') return '';
-      return `<div class="node-toolbar"><button class="node-toolbar-btn node-toolbar-stop" type="button" data-stop-background="${esc(block.id || '')}" title="中止后台任务" aria-label="中止后台任务">${STOP_ICON}<span>中止</span></button></div>`;
+      return `<div class="node-toolbar"><button class="node-toolbar-btn node-toolbar-stop" type="button" data-stop-background="${esc(block.id || '')}" title="Stop background task" aria-label="Stop background task">${STOP_ICON}<span>Stop</span></button></div>`;
     }
-    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="在当前工作区新建链" aria-label="新建链">${NEW_CHAIN_ICON}<span>新链</span></button>`;
-    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从此 Block 分叉新工作区" aria-label="从此 Block 分叉新工作区">${FORK_ICON}<span>分叉</span></button>`;
+    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="Create a new chain in the current workspace" aria-label="New Chain">${NEW_CHAIN_ICON}<span>New Chain</span></button>`;
+    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="Fork a new workspace from this Block" aria-label="Fork a new workspace from this Block">${FORK_ICON}<span>Fork</span></button>`;
     const lead = `${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>`;
     let primary = '';
     if (block?.kind === 'group') {
-      const open = `<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>`;
+      const open = `<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="Open detailed Block info" aria-label="Open detailed Block info">${OPEN_ICON}<span>Details</span></button>`;
       primary = `${lead}${open}`;
     } else {
       const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
-        ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="打开 worktree 文件夹" aria-label="打开 worktree 文件夹">${FOLDER_ICON}<span>文件夹</span></button>`
+        ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="Open worktree folder" aria-label="Open worktree folder">${FOLDER_ICON}<span>Folder</span></button>`
         : '';
       const report = block?.kind === 'task' && String(block?.result || '').trim()
-        ? `<button class="node-toolbar-btn node-toolbar-report" type="button" data-open-report="${esc(block.id || '')}" title="打开最终结果报告" aria-label="打开最终结果报告">${REPORT_ICON}<span>报告</span></button>`
+        ? `<button class="node-toolbar-btn node-toolbar-report" type="button" data-open-report="${esc(block.id || '')}" title="Open final result report" aria-label="Open final result report">${REPORT_ICON}<span>Report</span></button>`
         : '';
-      primary = `${lead}${folder}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}`;
+      primary = `${lead}${folder}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="Open detailed Block info" aria-label="Open detailed Block info">${OPEN_ICON}<span>Details</span></button>${report}`;
     }
     const info = statusInfoOf(block);
     const finished = info.status === 'done' || info.status === 'terminated' || block?.kind === 'compact';
@@ -196,9 +196,9 @@
   function idleToolbar() {
     const { esc } = YAH.dom;
     const staticBtn = (icon, label) => `<span class="node-toolbar-btn is-static">${icon}<span>${label}</span></span>`;
-    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="在当前工作区新建链" aria-label="新建链">${NEW_CHAIN_ICON}<span>新链</span></button>`;
-    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从当前链尾 Block 分叉新工作区" aria-label="从当前链尾 Block 分叉新工作区">${FORK_ICON}<span>分叉</span></button>`;
-    return `<div class="node-toolbar node-toolbar-idle" aria-label="工具栏">${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>${staticBtn(FOLDER_ICON, '文件夹')}${staticBtn(OPEN_ICON, '详情')}${staticBtn(REPORT_ICON, '报告')}</div>`;
+    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="Create a new chain in the current workspace" aria-label="New Chain">${NEW_CHAIN_ICON}<span>New Chain</span></button>`;
+    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="Fork a new workspace from the last Block in this chain" aria-label="Fork a new workspace from the last Block in this chain">${FORK_ICON}<span>Fork</span></button>`;
+    return `<div class="node-toolbar node-toolbar-idle" aria-label="Toolbar">${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>${staticBtn(FOLDER_ICON, 'Folder')}${staticBtn(OPEN_ICON, 'Details')}${staticBtn(REPORT_ICON, 'Report')}</div>`;
   }
 
   function softLimit(text, max) {
@@ -302,7 +302,7 @@
     const circumference = 2 * Math.PI * radius;
     const offset = circumference * (1 - ratio);
     const exactPct = Math.round(rawPct * 10) / 10;
-    const title = `当前上下文：${formatTokens(total)} / 1M（${exactPct}%）`;
+    const title = `Context: ${formatTokens(total)} / 1M (${exactPct}%)`;
     return `<span class="context-ring" title="${esc(title)}" aria-label="${esc(title)}">
       <svg viewBox="0 0 28 28" aria-hidden="true">
         <circle class="ring-track" cx="14" cy="14" r="${radius}"></circle>
@@ -338,10 +338,10 @@
     const firstTokenText = firstToken == null ? '—' : formatDuration(firstToken);
     const speed = formatSpeed(speedOf(block));
     return `<div class="node-foot">
-      <span class="node-stat" title="耗时 ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
-      <span class="node-stat" title="命中率 ${esc(hit)}">${STAT_ICONS.hit}<span>${esc(hit)}</span></span>
-      <span class="node-stat" title="平均首字延迟 ${esc(firstTokenText)}">${STAT_ICONS.firstToken}<span>${esc(firstTokenText)}</span></span>
-      <span class="node-stat" title="平均速度 ${esc(speed)}">${STAT_ICONS.speed}<span>${esc(speed)}</span></span>
+      <span class="node-stat" title="Duration ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
+      <span class="node-stat" title="Hit rate ${esc(hit)}">${STAT_ICONS.hit}<span>${esc(hit)}</span></span>
+      <span class="node-stat" title="Avg first-token latency ${esc(firstTokenText)}">${STAT_ICONS.firstToken}<span>${esc(firstTokenText)}</span></span>
+      <span class="node-stat" title="Avg speed ${esc(speed)}">${STAT_ICONS.speed}<span>${esc(speed)}</span></span>
       ${contextRing(block, allBlocks)}
     </div>`;
   }
@@ -349,26 +349,26 @@
   /* ---------------- live thinking / step ---------------- */
   function liveStep(block, allBlocks) {
     const { errorText } = YAH.dom;
-    if (block.status !== 'done' && block.inputMeta?.pausedAt) return { text: '已暂停 · 点击「继续」从最新 loop 恢复', kind: 'muted' };
+    if (block.status !== 'done' && block.inputMeta?.pausedAt) return { text: 'Paused · Click "Resume" to continue from the latest loop', kind: 'muted' };
     if (block.status === 'error') return { text: errorText(block.error), kind: 'error' };
-    if (block.status === 'cancelled') return { text: '已取消', kind: 'muted' };
+    if (block.status === 'cancelled') return { text: 'Cancelled', kind: 'muted' };
     if (block.status === 'queued') {
-      if (block.inputMeta?.threadGroupId) return { text: '排队中', kind: 'muted' };
+      if (block.inputMeta?.threadGroupId) return { text: 'Queued', kind: 'muted' };
       if (block.parentBlockId) {
         const parent = (allBlocks || []).find(item => item.id === block.parentBlockId);
-        return { text: parent && parent.status !== 'done' ? '等待父节点完成' : '排队中', kind: 'muted' };
+        return { text: parent && parent.status !== 'done' ? 'Waiting for parent node to finish' : 'Queued', kind: 'muted' };
       }
-      return { text: '排队中', kind: 'muted' };
+      return { text: 'Queued', kind: 'muted' };
     }
     if (block.status === 'waiting') {
-      if (block.pending?.type === 'approval') return { text: `等待审批 · ${block.pending.payload?.tool || '工具'}`, kind: 'step' };
-      if (block.pending?.type === 'question') return { text: '等待你的回答…', kind: 'step' };
-      return { text: '等待中', kind: 'muted' };
+      if (block.pending?.type === 'approval') return { text: `Waiting for approval · ${block.pending.payload?.tool || 'tool'}`, kind: 'step' };
+      if (block.pending?.type === 'question') return { text: 'Waiting for your answer…', kind: 'step' };
+      return { text: 'Waiting', kind: 'muted' };
     }
     if (block.status === 'running') {
       const phase = String(block.inputMeta?.pipelinePhase || '');
-      if (phase === 'merging') return { text: '合回中…', kind: 'step', streaming: true };
-      if (phase === 'pending-merge') return { text: '等待合回…', kind: 'step', streaming: true };
+      if (phase === 'merging') return { text: 'Merging back…', kind: 'step', streaming: true };
+      if (phase === 'pending-merge') return { text: 'Waiting to merge back…', kind: 'step', streaming: true };
     }
 
     const process = YAH.dom?.processItemsForDisplay ? YAH.dom.processItemsForDisplay(block.process) : (Array.isArray(block.process) ? block.process : []);
@@ -378,7 +378,7 @@
       if (item && item.kind === 'tool_call' && item.callId && !resultIds.has(item.callId)) {
         const summary = toolArgSummary(item.arguments);
         const label = softLimit(summary ? `${item.name || 'tool'} · ${summary}` : String(item.name || 'tool'), 64);
-        return { text: `工具调用 · ${label}`, kind: 'step', streaming: true };
+        return { text: `Tool call · ${label}`, kind: 'step', streaming: true };
       }
     }
     for (let i = process.length - 1; i >= 0; i -= 1) {
@@ -395,16 +395,16 @@
         return { text: text.length > 420 ? `…${text.slice(-420)}` : text, kind: item.kind, streaming: false };
       }
     }
-    if (process.some(item => item && item.kind === 'tool_result')) return { text: '工具已返回，继续思考…', kind: 'step', streaming: true };
-    return { text: '正在请求模型…', kind: 'step', streaming: true };
+    if (process.some(item => item && item.kind === 'tool_result')) return { text: 'Tool returned, continuing to think…', kind: 'step', streaming: true };
+    return { text: 'Requesting model…', kind: 'step', streaming: true };
   }
 
   function bodyHtml(block, allBlocks) {
     const { esc, rich } = YAH.dom;
     if (block.status === 'done') {
       const result = String(block.result || '').trim();
-      if (!result) return '<div class="node-body"><div class="node-live kind-muted">（无回复）</div></div>';
-      return `<div class="node-body"><div class="node-report" title="打开详细 Block 信息查看完整报告">${rich(result)}</div></div>`;
+      if (!result) return '<div class="node-body"><div class="node-live kind-muted">(No reply)</div></div>';
+      return `<div class="node-body"><div class="node-report" title="Open detailed Block info to view the full report">${rich(result)}</div></div>`;
     }
     const step = liveStep(block, allBlocks);
     const caret = step.streaming ? '<span class="node-caret" aria-hidden="true"></span>' : '';
@@ -422,14 +422,14 @@
     const rows = Array.isArray(block.compactSkills) ? block.compactSkills : [];
     const names = rows.map(row => String(row?.name || '').trim()).filter(Boolean);
     const title = names.length
-      ? `${names.slice(0, 2).join(' · ')}${names.length > 2 ? ` 等 ${names.length} 条` : ''}`
-      : '压缩上下文';
-    const preview = rows.length ? cleanInline(rows[0]?.content || '') : '暂无压缩内容';
+      ? `${names.slice(0, 2).join(' · ')}${names.length > 2 ? ` (${names.length} items)` : ''}`
+      : 'Compacted Context';
+    const preview = rows.length ? cleanInline(rows[0]?.content || '') : 'No compacted content yet';
     return {
       status: statusBar(block, allBlocks),
       toolbar: '',
       title: `<div class="node-title">${esc(title)}</div>`,
-      body: `<div class="node-body"><div class="node-sub">${esc(rows.length ? `${rows.length} 条压缩 Skill · ${preview}` : '等待 compact 写入压缩 Skill')}</div></div>`,
+      body: `<div class="node-body"><div class="node-sub">${esc(rows.length ? `${rows.length} compacted Skills · ${preview}` : 'Waiting for compact to write compacted Skills')}</div></div>`,
       merge: '',
       foot: footHtml(block, allBlocks),
     };
@@ -443,13 +443,13 @@
     const branch = branchInfoOf(block);
     const branchColor = branch ? branchColorOf(block, allBlocks) : '';
     const branchHtml = branch
-      ? `<span class="agent-root-branch" title="${esc(`分支 ${branch.branch} · worktree ${branch.worktreeId}`)}" aria-label="${esc(`分支 ${branch.branch}`)}" style="${branchColor ? `color:${esc(branchColor)}` : ''}">${esc(branch.branch)}</span>`
+      ? `<span class="agent-root-branch" title="${esc(`Branch ${branch.branch} · worktree ${branch.worktreeId}`)}" aria-label="${esc(`Branch ${branch.branch}`)}" style="${branchColor ? `color:${esc(branchColor)}` : ''}">${esc(branch.branch)}</span>`
       : '';
     return {
       status: '',
       toolbar: '',
       title: `<div class="node-title agent-root-title"><span class="node-role-tag">AGENT</span><span class="goal-title-text">${esc(name)}</span>${branchHtml}</div>`,
-      body: `<div class="node-body agent-root-body"><span class="goal-dot agent-root-dot" aria-hidden="true"></span><span class="goal-meta">${esc(`就绪 · ${prompts} 个提示词`)}</span></div>`,
+      body: `<div class="node-body agent-root-body"><span class="goal-dot agent-root-dot" aria-hidden="true"></span><span class="goal-meta">${esc(`Ready · ${prompts} prompts`)}</span></div>`,
       merge: '',
       foot: '',
     };
@@ -478,17 +478,17 @@
     const endAt = Number(block.endedAt) || Date.now();
     const durationMs = startedAt > 0 ? Math.max(0, endAt - startedAt) : 0;
     const rows = [];
-    rows.push(`<span class="group-stat group-stat-done">完成 ${counts.done}/${total}</span>`);
-    if (counts.running) rows.push(`<span class="group-stat group-stat-run">运行 ${counts.running}</span>`);
-    if (counts.queued) rows.push(`<span class="group-stat group-stat-queued">排队 ${counts.queued}</span>`);
-    if (counts.error) rows.push(`<span class="group-stat group-stat-error">失败 ${counts.error}</span>`);
-    if (counts.paused) rows.push(`<span class="group-stat group-stat-paused">暂停 ${counts.paused}</span>`);
+    rows.push(`<span class="group-stat group-stat-done">Done ${counts.done}/${total}</span>`);
+    if (counts.running) rows.push(`<span class="group-stat group-stat-run">Running ${counts.running}</span>`);
+    if (counts.queued) rows.push(`<span class="group-stat group-stat-queued">Queued ${counts.queued}</span>`);
+    if (counts.error) rows.push(`<span class="group-stat group-stat-error">Failed ${counts.error}</span>`);
+    if (counts.paused) rows.push(`<span class="group-stat group-stat-paused">Paused ${counts.paused}</span>`);
     return `<div class="node-body group-body">
         <div class="group-meta">${rows.join('')}</div>
         <div class="group-meta group-stats">
-          <span class="node-stat" title="总耗时 ${esc(YAH.dom.formatDuration(durationMs))}">${STAT_ICONS.time}<span>${esc(YAH.dom.formatDuration(durationMs))}</span></span>
-          <span class="node-stat" title="累计输出 token">${STAT_ICONS.speed}<span>${esc(formatTokens(outputTokens))} tok</span></span>
-          <span class="node-stat" title="工具调用 ${toolCalls} 次"><span>工具 ${toolCalls}</span></span>
+          <span class="node-stat" title="Total duration ${esc(YAH.dom.formatDuration(durationMs))}">${STAT_ICONS.time}<span>${esc(YAH.dom.formatDuration(durationMs))}</span></span>
+          <span class="node-stat" title="Total output tokens">${STAT_ICONS.speed}<span>${esc(formatTokens(outputTokens))} tok</span></span>
+          <span class="node-stat" title="Tool calls ${toolCalls}"><span>Tools ${toolCalls}</span></span>
           ${includeRing ? contextRing(block, allBlocks) : ''}
         </div>
       </div>`;
@@ -502,7 +502,7 @@
     return {
       status: statusBar(block, allBlocks),
       toolbar: '',
-      title: `<div class="node-title group-title"><span>并行任务</span><span class="group-count-badge">${total} 线程</span></div>`,
+      title: `<div class="node-title group-title"><span>Parallel Tasks</span><span class="group-count-badge">${total} threads</span></div>`,
       body: groupBodyHtml(block, allBlocks, true),
       merge: '',
       foot: '',
@@ -556,7 +556,7 @@
       if (!branch) return '';
       const status = mergeStatusOf(thread);
       const icon = status === 'merged' ? '✓' : status === 'conflict' ? '!' : '○';
-      const tip = status === 'merged' ? '已合入' : status === 'conflict' ? '合并冲突' : '待合入';
+      const tip = status === 'merged' ? 'Merged' : status === 'conflict' ? 'Merge conflict' : 'Pending merge';
       return `<span class="node-merge-row ${status}" title="${esc(`${branch} · ${tip}`)}"><i>${icon}</i>${esc(branch)}</span>`;
     }).filter(Boolean).join('');
     if (!rows) return '';
@@ -576,7 +576,7 @@
       const threads = (allBlocks || []).filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === block.id);
       const total = threads.length || Number(block.inputMeta?.group?.total) || 0;
       const expandIcon = EXPAND_ICON;
-      return `<div class="node-title goal-title-row">${tag}<span class="goal-title-text">并行任务</span><span class="group-count-badge">${total}</span><button class="node-mini-btn" type="button" data-group-toggle title="展开并行任务" aria-label="展开并行任务">${expandIcon}</button></div>`;
+      return `<div class="node-title goal-title-row">${tag}<span class="goal-title-text">Parallel Tasks</span><span class="group-count-badge">${total}</span><button class="node-mini-btn" type="button" data-group-toggle title="Expand parallel tasks" aria-label="Expand parallel tasks">${expandIcon}</button></div>`;
     }
     const meta = block?.inputMeta || {};
     const question = options?.question === true;
@@ -585,11 +585,11 @@
       : '';
     const title = question
       ? questionText
-      : (kind === 'compact' ? '压缩上下文'
+      : (kind === 'compact' ? 'Compacted Context'
         : kind === 'agent' ? (meta.agentName || meta.agentId || 'Agent')
         : (meta.title || firstLine(block?.input, 32) || (isOrch ? 'Orchestrator' : 'Worker')));
     const redispatch = canRedispatch(block, allBlocks)
-      ? `<button class="node-mini-btn node-redispatch-btn" type="button" data-redispatch title="再次分派并行任务" aria-label="再次分派并行任务">${REDISPATCH_ICON}</button>`
+      ? `<button class="node-mini-btn node-redispatch-btn" type="button" data-redispatch title="Redispatch parallel tasks" aria-label="Redispatch parallel tasks">${REDISPATCH_ICON}</button>`
       : '';
     const qmark = question && kind === 'task' ? '<span class="chain-qmark" aria-hidden="true">Q</span>' : '';
     const titleAttr = question ? ` title="${esc(questionText)}"` : '';
@@ -637,10 +637,10 @@
     const firstToken = avgFirstTokenMs(block);
     const firstTokenText = firstToken == null ? '—' : formatDuration(firstToken);
     const speed = formatSpeed(speedOf(block));
-    return `<span class="node-stat" title="耗时 ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
-      <span class="node-stat" title="命中率 ${esc(hit)}">${STAT_ICONS.hit}<span>${esc(hit)}</span></span>
-      <span class="node-stat" title="平均首字延迟 ${esc(firstTokenText)}">${STAT_ICONS.firstToken}<span>${esc(firstTokenText)}</span></span>
-      <span class="node-stat" title="平均速度 ${esc(speed)}">${STAT_ICONS.speed}<span>${esc(speed)}</span></span>`;
+    return `<span class="node-stat" title="Duration ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
+      <span class="node-stat" title="Hit rate ${esc(hit)}">${STAT_ICONS.hit}<span>${esc(hit)}</span></span>
+      <span class="node-stat" title="Avg first-token latency ${esc(firstTokenText)}">${STAT_ICONS.firstToken}<span>${esc(firstTokenText)}</span></span>
+      <span class="node-stat" title="Avg speed ${esc(speed)}">${STAT_ICONS.speed}<span>${esc(speed)}</span></span>`;
   }
 
   function chainGroupStatsHtml(block, threads) {
@@ -659,10 +659,10 @@
     const endAt = Number(block.endedAt) || Date.now();
     const durationMs = startedAt > 0 ? Math.max(0, endAt - startedAt) : 0;
     const duration = formatDuration(durationMs);
-    return `<span class="node-stat" title="已完成线程 ${done}/${total}"><span>完成 ${done}/${total}</span></span>
-      <span class="node-stat" title="总耗时 ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
-      <span class="node-stat" title="累计输出 token">${STAT_ICONS.speed}<span>${esc(formatTokens(outputTokens))} tok</span></span>
-      <span class="node-stat" title="工具调用 ${toolCalls} 次"><span>工具 ${toolCalls}</span></span>`;
+    return `<span class="node-stat" title="Completed threads ${done}/${total}"><span>Done ${done}/${total}</span></span>
+      <span class="node-stat" title="Total duration ${esc(duration)}">${STAT_ICONS.time}<span>${esc(duration)}</span></span>
+      <span class="node-stat" title="Total output tokens">${STAT_ICONS.speed}<span>${esc(formatTokens(outputTokens))} tok</span></span>
+      <span class="node-stat" title="Tool calls ${toolCalls}"><span>Tools ${toolCalls}</span></span>`;
   }
 
   function chainStatusHtml(block) {
@@ -685,13 +685,13 @@
 
   function chainTitleText(block, options = {}) {
     const kind = block?.kind || 'task';
-    if (kind === 'group') return '并行任务';
+    if (kind === 'group') return 'Parallel Tasks';
     const meta = block?.inputMeta || {};
     const isOrch = kind === 'task' && String(meta.agentId || '') === 'orch';
     if (kind === 'compact') {
       const rows = Array.isArray(block.compactSkills) ? block.compactSkills : [];
       const names = rows.map(row => String(row?.name || '').trim()).filter(Boolean);
-      return names.length ? `${names.slice(0, 2).join(' · ')}${names.length > 2 ? ` 等 ${names.length} 条` : ''}` : '压缩上下文';
+      return names.length ? `${names.slice(0, 2).join(' · ')}${names.length > 2 ? ` (${names.length} items)` : ''}` : 'Compacted Context';
     }
     if (options?.question && kind === 'task') {
       return cleanInline(meta.question || meta.title || '') || cleanInline(block?.input || '') || firstLine(block?.input, 64) || (isOrch ? 'Orchestrator' : 'Worker');
@@ -725,9 +725,9 @@
         pills.push(`<i class="thread-pill ${done ? 'done' : 'open'}${running ? ' running' : ''}"></i>`);
       }
       const pillHtml = pills.length
-        ? `<span class="group-thread-pills" title="${doneCount}/${total} 线程完成">${pills.join('')}</span>`
+        ? `<span class="group-thread-pills" title="${doneCount}/${total} threads completed">${pills.join('')}</span>`
         : '';
-      const title = `<div class="node-title chain-node-title"><span class="chain-node-title-text">并行任务</span>${pillHtml}</div>`;
+      const title = `<div class="node-title chain-node-title"><span class="chain-node-title-text">Parallel Tasks</span>${pillHtml}</div>`;
       return {
         status: '',
         toolbar: '',
@@ -752,10 +752,10 @@
     const text = String(block?.input || '').trim();
     const agentName = String(block?.inputMeta?.agentName || 'Orchestrator');
     return {
-      status: `<div class="node-status status-queued" title="待发布" role="img" aria-label="待发布">${STATUS_ICONS.queued}<span class="node-status-text">待发布</span></div>`,
+      status: `<div class="node-status status-queued" title="To be published" role="img" aria-label="To be published">${STATUS_ICONS.queued}<span class="node-status-text">To be published</span></div>`,
       toolbar: '',
       title: `<div class="node-title">${esc(agentName)}</div>`,
-      body: `<div class="node-body"><div class="node-sub virtual-preview">${esc(text || '输入需求后按 Enter 发布')}</div></div>`,
+      body: `<div class="node-body"><div class="node-sub virtual-preview">${esc(text || 'Enter a requirement and press Enter to publish')}</div></div>`,
       merge: '',
       foot: '',
     };
@@ -776,21 +776,21 @@
   function backgroundCard(block) {
     const { esc } = YAH.dom;
     const bg = block.inputMeta?.background || {};
-    const note = bg.note || block.inputMeta?.title || firstLine(block.input, 32) || '后台任务';
+    const note = bg.note || block.inputMeta?.title || firstLine(block.input, 32) || 'Background Task';
     const command = String(bg.command || block.input || '').trim();
     const pid = bg.pid != null && bg.pid !== '' ? String(bg.pid) : '—';
     const cwd = String(bg.cwd || '').trim();
     const port = bg.port != null && bg.port !== '' ? String(bg.port) : '';
     const branch = branchInfoOf(block);
     const branchHtml = branch
-      ? `<span class="node-branch-id background-card-branch" title="${esc(`分支 ${branch.branch}`)}">${esc(branch.branch)}</span>`
+      ? `<span class="node-branch-id background-card-branch" title="${esc(`Branch ${branch.branch}`)}">${esc(branch.branch)}</span>`
       : '';
-    const row = (name, value, tip = '') => `<div class="background-card-row"${tip ? ` title="${esc(tip)}"` : ''}><span class="background-card-row-label">${esc(name)}：</span><span class="background-card-row-value">${esc(value)}</span></div>`;
-    return `<div class="background-card-status"><span class="background-card-status-text"><span class="background-card-dot" aria-hidden="true"></span>运行中</span>${branchHtml}</div>
+    const row = (name, value, tip = '') => `<div class="background-card-row"${tip ? ` title="${esc(tip)}"` : ''}><span class="background-card-row-label">${esc(name)}: </span><span class="background-card-row-value">${esc(value)}</span></div>`;
+    return `<div class="background-card-status"><span class="background-card-status-text"><span class="background-card-dot" aria-hidden="true"></span>Running</span>${branchHtml}</div>
       <div class="node-title background-card-title">${esc(note)}</div>
       <div class="node-body"><div class="node-sub background-card-command">${esc(command || '—')}</div></div>
-      <div class="background-card-detail">${row('PID', pid)}${row('目录', cwd || '—', cwd)}</div>
-      <div class="node-foot background-card-foot"><span class="node-stat"><span>后台服务</span></span>${port ? `<span class="node-stat"><span>端口 ${esc(port)}</span></span>` : ''}</div>`;
+      <div class="background-card-detail">${row('PID', pid)}${row('Directory', cwd || '—', cwd)}</div>
+      <div class="node-foot background-card-foot"><span class="node-stat"><span>Background Services</span></span>${port ? `<span class="node-stat"><span>Port ${esc(port)}</span></span>` : ''}</div>`;
   }
 
   function parts(block, role, allBlocks) {

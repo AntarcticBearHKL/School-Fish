@@ -147,7 +147,7 @@ function createCompactBlock(input = {}) {
     input: '',
     skills: [],
     tools: [],
-    sender: { kind: 'system', name: '系统' },
+    sender: { kind: 'system', name: 'System' },
     compactSkills: rows,
     inputMeta: parentMeta.worktreeId ? { worktreeId: parentMeta.worktreeId, worktreeBranch: parentMeta.worktreeBranch, ...worktrees.mergeTargetMeta(parentMeta) } : {},
     status: 'done',
@@ -190,7 +190,7 @@ function submitBlock(input = {}) {
     agentBlock = store.getAgentBlock(conversationId) || ensureAgentBlock(conversationId, input.agentId || 'orch');
   }
   if (!parentBlockId && agentBlock) parentBlockId = agentBlock.id;
-  // Every new requirement starts with an 编排者 (orch) node; Worker nodes are
+  // Every new requirement starts with an Orchestrator (orch) node; Worker nodes are
   // only created internally by dispatch_tasks.
   const config = resolveBlockConfig(
     { ...input, agentId: input.agentId || 'orch' },
@@ -259,7 +259,7 @@ function submitBlock(input = {}) {
     const activeLoop = store.listBlocks(conversationId, { compact: true })
       .some(block => (block.kind === 'task' || block.kind === 'group') && !['done', 'error', 'cancelled'].includes(block.status));
     if (activeLoop) {
-      const title = String(extraMeta.title || extraMeta.question || inputText).split(/\r?\n/)[0].trim().slice(0, 80) || '原始需求';
+      const title = String(extraMeta.title || extraMeta.question || inputText).split(/\r?\n/)[0].trim().slice(0, 80) || 'Raw Requirement';
       const ts = Date.now();
       const marker = store.createBlock({
         conversationId,
@@ -268,7 +268,7 @@ function submitBlock(input = {}) {
         input: inputText,
         skills: [],
         tools: config.tools,
-        sender: input.sender || { kind: 'user', name: '用户' },
+        sender: input.sender || { kind: 'user', name: 'User' },
         status: 'done',
         startedAt: ts,
         endedAt: ts,
@@ -350,7 +350,7 @@ function submitBlock(input = {}) {
     // Prompts live once on the chain's Agent root; task nodes do not copy them.
     skills: [],
     tools: config.tools,
-    sender: input.sender || { kind: 'user', name: '用户' },
+    sender: input.sender || { kind: 'user', name: 'User' },
     inputMeta: taskMeta,
   });
   if (rawRequirement) {
@@ -364,7 +364,7 @@ function submitBlock(input = {}) {
 }
 
 // Submit a requirement to the project-shared goal board. Every requirement
-// automatically receives an open "分析需求" goal; all chains of all workspaces
+// automatically receives an open "Analyze Requirement" goal; all chains of all workspaces
 // see it on the shared board and the fixed goal controller heartbeats idle
 // chains so they can look at the board and claim a goal themselves.
 function submitRawRequirement(projectId, conversationId, input, options = {}) {
@@ -416,7 +416,7 @@ function createRequirement(projectId, conversationId, input, options = {}) {
   store.updateConversationStatus(convId, 'doing');
   events.publish({ type: 'projects', projects: store.listProjects() });
   const extraMeta = options?.inputMeta && typeof options.inputMeta === 'object' ? options.inputMeta : {};
-  const sender = options?.sender && typeof options.sender === 'object' ? options.sender : { kind: 'user', name: '用户' };
+  const sender = options?.sender && typeof options.sender === 'object' ? options.sender : { kind: 'user', name: 'User' };
   const block = submitBlock({
     conversationId: convId,
     parentBlockId: agentBlock.id,
@@ -459,11 +459,11 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
       fork: true,
     });
   } catch (error) {
-    throw Object.assign(new Error(`分叉 worktree 创建失败：${error?.message || error}`), { status: 500 });
+    throw Object.assign(new Error(`Failed to create fork worktree: ${error?.message || error}`), { status: 500 });
   }
 
   const title = project.kind === 'rhsi'
-    ? (text.split(/\r?\n/)[0].trim().slice(0, 80) || '分叉任务')
+    ? (text.split(/\r?\n/)[0].trim().slice(0, 80) || 'Forked Task')
     : store.nextWorkspaceTitle(project.id);
   const conv = store.createConversation(project.id, title, { status: 'doing', requirementInput: text });
   if (project.kind !== 'rhsi') {
@@ -493,9 +493,9 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
   const sourceBranch = String(sourceMeta.worktreeBranch || (sourceMeta.worktreeId ? worktrees.branchNameFor(sourceMeta.worktreeId) : ''));
   const sourceResult = String(source.result || source.summary || '').trim().slice(0, 5000);
   const header = [
-    `【分叉自任务】${sourceConvRow.title || '未命名'} · Block：${sourceTitle}（${source.id}）${sourceBranch ? ` · 分支 ${sourceBranch}` : ''}`,
-    ...(sourceResult ? ['【来源 Block 结果】', sourceResult] : []),
-    '【新任务】',
+    `[Forked from Task] ${sourceConvRow.title || 'Untitled'} · Block: ${sourceTitle} (${source.id})${sourceBranch ? ` · Branch ${sourceBranch}` : ''}`,
+    ...(sourceResult ? ['[Source Block Result]', sourceResult] : []),
+    '[New Task]',
   ].join('\n');
   const fullInput = `${header}\n${text}`;
   const block = submitBlock({
@@ -503,7 +503,7 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
     parentBlockId: agentBlock.id,
     input: fullInput,
     agentId: 'orch',
-    sender: { kind: 'user', name: '用户' },
+    sender: { kind: 'user', name: 'User' },
     inputMeta: {
       requirement: true,
       question: text,

@@ -79,7 +79,7 @@ function earlierKnowledge(projectId, blockId) {
 
 function candidateLines(candidates) {
   const list = Array.isArray(candidates) ? candidates : [];
-  if (!list.length) return '（暂无更早的项目知识）';
+  if (!list.length) return '(No earlier project knowledge yet)';
   const lines = [];
   for (const row of list) {
     const facts = (() => {
@@ -99,13 +99,13 @@ function buildSummaryInput(block, candidates = []) {
   const title = String(block?.inputMeta?.title || block?.input || '').split(/\r?\n/)[0].slice(0, 120);
   const transcript = clipTranscriptForSummary(localTranscriptText(block));
   return [
-    title ? `# Block：${title}` : '# Block',
+    title ? `# Block: ${title}` : '# Block',
     `blockId: ${block.id}`,
     '',
-    '## Block 本地工作内容',
-    transcript || '（无工作过程记录）',
+    '## Block Local Work Content',
+    transcript || '(No work process recorded)',
     '',
-    '## 同项目已有知识（按时间从旧到新；如与本 Block 事实冲突，以本 Block 为准）',
+    '## Existing Project Knowledge (oldest to newest; if it conflicts with facts in this Block, this Block takes precedence)',
     candidateLines(candidates),
   ].join('\n');
 }
@@ -173,7 +173,7 @@ function parseStructuredSummary(raw) {
   const facts = unique(asList(parsed.facts).map(item => String(item ?? '').trim()).filter(Boolean)).slice(0, 300);
   const keywords = unique(
     asList(parsed.keywords)
-      .flatMap(item => String(item ?? '').split(/[,，、]/))
+      .flatMap(item => String(item ?? '').split(/,/))
       .map(item => item.replace(/^#+/, '').trim().toLowerCase())
       .filter(Boolean)
   ).slice(0, 30);
@@ -219,7 +219,7 @@ async function runSummary(blockId, generation) {
       const baseInput = buildSummaryInput(block, candidates);
       const input = attempt === 0
         ? baseInput
-        : `${baseInput}\n\n## 重试要求\n上一次输出不是合法 JSON。请只输出一个紧凑、合法、完整的 JSON 对象，键为 summary、facts、keywords、relations、agentMemory；不要输出任何其他文字，facts 条目保持简洁但完整，避免输出被截断。`;
+        : `${baseInput}\n\n## Retry Instructions\nYour previous output was not valid JSON. Output only one compact, valid, complete JSON object with keys summary, facts, keywords, relations, agentMemory; do not output any other text. Keep fact entries concise but complete, and avoid output truncation.`;
       const result = await model.streamModel({
         messages: [
           { role: 'system', content: system },
