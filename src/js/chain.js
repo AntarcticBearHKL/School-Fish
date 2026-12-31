@@ -64,6 +64,7 @@
     onOpenTaskSwitcher: () => {},
     onSwitchTask: () => {},
     onTaskForked: () => {},
+    onNewChain: () => {},
     onNewQuestion: () => {},
     onToast: () => {},
     onChainChanged: () => {},
@@ -881,11 +882,12 @@
   floatingToolbarEl.addEventListener('wheel', ev => ev.stopPropagation(), { passive: true });
   floatingToolbarEl.addEventListener('click', ev => {
     ev.stopPropagation();
-    const btn = ev.target.closest?.('[data-block-control],[data-open-worktree],[data-open-report],[data-open-block],[data-expand-group],[data-stop-background]');
+    const btn = ev.target.closest?.('[data-new-chain],[data-block-control],[data-open-worktree],[data-open-report],[data-open-block],[data-expand-group],[data-stop-background]');
     if (!btn) return;
     ev.preventDefault();
     const ownerId = floatingToolbarEl.dataset.blockId || '';
-    if (btn.dataset.stopBackground) callbacks.onStopBackground?.(btn.dataset.stopBackground);
+    if (btn.hasAttribute('data-new-chain')) callbacks.onNewChain?.();
+    else if (btn.dataset.stopBackground) callbacks.onStopBackground?.(btn.dataset.stopBackground);
     else if (btn.dataset.expandGroup) YAH.groupUi?.toggle?.(btn.dataset.expandGroup);
     else if (btn.dataset.blockControl === 'fork') openFork(ownerId);
     else if (btn.dataset.blockControl) callbacks.onBlockControl(ownerId, btn.dataset.blockControl);
@@ -1000,9 +1002,30 @@
   });
 
   /* ---------------- fork composer ---------------- */
+  function activeTailId() {
+    const blocks = activeChain?.blocks || [];
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      const block = blocks[i];
+      if (block && block.inputMeta?.optimistic !== true && block.inputMeta?.virtual !== true) return block.id;
+    }
+    return activeChain?.id || '';
+  }
+  function forkSourceId(blockId) {
+    const blocks = allBlocksOfActive();
+    const selected = blockId ? (blocks.find(item => item.id === blockId) || YAH.state.blockById(blockId)) : null;
+    if (selected && selected.kind !== 'agent' && selected.kind !== 'background') return selected.id;
+    const tailId = activeTailId();
+    if (tailId) return tailId;
+    const visible = visibleChainBlocks(blocks);
+    return visible[visible.length - 1]?.id || '';
+  }
   function openFork(blockId) {
-    const block = allBlocksOfActive().find(item => item.id === blockId) || YAH.state.blockById(blockId);
-    if (!block) return;
+    const sourceId = forkSourceId(blockId);
+    const block = sourceId ? (allBlocksOfActive().find(item => item.id === sourceId) || YAH.state.blockById(sourceId)) : null;
+    if (!block || block.kind === 'agent' || block.kind === 'background') {
+      callbacks.onToast?.('当前没有可用的分叉节点', 'error');
+      return;
+    }
     forkBlockId = block.id;
     const branch = block.inputMeta?.worktreeBranch || '';
     forkChipEl.textContent = `来源：${YAH.nodeCard.cleanInline(block.inputMeta?.question || block.inputMeta?.title || block.input || '') || block.id}${branch ? ` · ${branch}` : ''}`;

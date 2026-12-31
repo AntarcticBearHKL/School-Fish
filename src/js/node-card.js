@@ -27,6 +27,7 @@
   const RESTART_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2.05 4.95"/><path d="M5 4.5v4h4"/></svg>';
   const REDISPATCH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4.5v6h-6"/></svg>';
   const FORK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10"/><path d="M6 12c0-3 3-5 6-5h4"/></svg>';
+  const NEW_CHAIN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
   const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.2v11.6l9-5.8z"/></svg>';
   const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.2l2.7 2.7 5.3-5.8"/></svg>';
   const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
@@ -164,11 +165,13 @@
       if (String(block.status || 'running') !== 'running') return '';
       return `<div class="node-toolbar"><button class="node-toolbar-btn node-toolbar-stop" type="button" data-stop-background="${esc(block.id || '')}" title="中止后台任务" aria-label="中止后台任务">${STOP_ICON}<span>中止</span></button></div>`;
     }
+    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="新建任务链" aria-label="新建任务链">${NEW_CHAIN_ICON}<span>新链</span></button>`;
     const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从此 Block 分叉新任务" aria-label="从此 Block 分叉新任务">${FORK_ICON}<span>分叉</span></button>`;
+    const lead = `${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>`;
     let primary = '';
     if (block?.kind === 'group') {
       const open = `<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>`;
-      primary = `${fork}${open}`;
+      primary = `${lead}${open}`;
     } else {
       const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
         ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="打开 worktree 文件夹" aria-label="打开 worktree 文件夹">${FOLDER_ICON}<span>文件夹</span></button>`
@@ -176,7 +179,7 @@
       const report = block?.kind === 'task' && String(block?.result || '').trim()
         ? `<button class="node-toolbar-btn node-toolbar-report" type="button" data-open-report="${esc(block.id || '')}" title="打开最终结果报告" aria-label="打开最终结果报告">${REPORT_ICON}<span>报告</span></button>`
         : '';
-      primary = `${folder}${fork}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}`;
+      primary = `${lead}${folder}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="打开详细 Block 信息" aria-label="打开详细 Block 信息">${OPEN_ICON}<span>详情</span></button>${report}`;
     }
     const info = statusInfoOf(block);
     const finished = info.status === 'done' || info.status === 'terminated' || block?.kind === 'compact';
@@ -191,8 +194,11 @@
   }
 
   function idleToolbar() {
-    const btn = (icon, label) => `<span class="node-toolbar-btn is-static">${icon}<span>${label}</span></span>`;
-    return `<div class="node-toolbar node-toolbar-idle" aria-label="选择一个节点以使用工具条">${btn(FOLDER_ICON, '文件夹')}${btn(FORK_ICON, '分叉')}${btn(OPEN_ICON, '详情')}${btn(REPORT_ICON, '报告')}</div>`;
+    const { esc } = YAH.dom;
+    const staticBtn = (icon, label) => `<span class="node-toolbar-btn is-static">${icon}<span>${label}</span></span>`;
+    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="新建任务链" aria-label="新建任务链">${NEW_CHAIN_ICON}<span>新链</span></button>`;
+    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="从当前链尾 Block 分叉新任务" aria-label="从当前链尾 Block 分叉新任务">${FORK_ICON}<span>分叉</span></button>`;
+    return `<div class="node-toolbar node-toolbar-idle" aria-label="工具栏">${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>${staticBtn(FOLDER_ICON, '文件夹')}${staticBtn(OPEN_ICON, '详情')}${staticBtn(REPORT_ICON, '报告')}</div>`;
   }
 
   function softLimit(text, max) {

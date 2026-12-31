@@ -998,6 +998,7 @@
     onOpenTaskSwitcher: () => YAH.taskSwitcher?.open?.(),
     onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
     onTaskForked: res => handleTaskForked(res),
+    onNewChain: () => createTask(currentProjectId()),
     onNewQuestion: () => openSpace(),
     onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
   });

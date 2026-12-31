@@ -226,14 +226,15 @@ body.chain-resizing, body.chain-resizing * { cursor: col-resize !important; user
 
 /* resident block toolbar docked to the very bottom of the chain panel */
 .chain-panel .floating-toolbar { display: flex; pointer-events: auto; left: 0; right: 0; bottom: 0; z-index: 30; transform: none; justify-content: center; padding: 8px 12px 9px; border-top: 1px solid #eceef1; background: rgba(251, 251, 250, 0.96); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-.chain-panel .floating-toolbar.idle .node-toolbar { pointer-events: none; }
-.chain-panel .floating-toolbar.idle .node-toolbar-btn { opacity: 0.32; }
+.chain-panel .floating-toolbar.idle .node-toolbar { pointer-events: auto; }
+.chain-panel .floating-toolbar.idle .node-toolbar-btn.is-static { opacity: 0.32; }
 .chain-panel .floating-toolbar .node-toolbar { gap: 4px; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .chain-panel .floating-toolbar .node-toolbar-btn { width: 50px; height: 46px; padding: 4px 2px; gap: 3px; border-radius: 8px; font-size: 10px; }
 .chain-panel .floating-toolbar .node-toolbar-btn > svg { width: 16px; height: 16px; }
 .chain-panel .floating-toolbar .node-toolbar-sep { flex: none; align-self: center; width: 1px; height: 26px; margin: 0 5px; background: #e1e4e9; }
 .chain-panel .floating-toolbar .node-toolbar-progress .node-loop-ring { width: 15px; height: 15px; border-width: 2px; }
-.chain-panel .floating-toolbar .node-toolbar-btn.node-toolbar-fork { color: #94522a; }
+.chain-panel .floating-toolbar .node-toolbar-btn.node-toolbar-fork,
+.chain-panel .floating-toolbar .node-toolbar-btn.node-toolbar-newchain { color: #94522a; }
 
 /* ---------- right project board (single whole surface, no top bar) ---------- */
 .board-panel { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
