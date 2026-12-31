@@ -94,11 +94,21 @@ function createTask(projectId, options = {}) {
   const requestedAgentId = typeof options === 'string' ? options : (options?.agentId || '');
   const title = project.kind === 'rhsi' ? '' : store.nextWorkspaceTitle(project.id);
   const conv = store.createConversation(project.id, title);
+  let workspaceInfo = null;
   if (project.kind !== 'rhsi') {
     try {
-      worktrees.ensureWorkspaceReady(project, conv, store.listProjects());
+      workspaceInfo = worktrees.ensureWorkspaceReady(project, conv, store.listProjects());
     } catch (error) {
       console.error(`workspace creation failed for ${project.id}/${conv.id}:`, error?.message || error);
+    }
+  }
+  if (project.kind !== 'rhsi') {
+    try {
+      const mainChain = require('../main-chain');
+      mainChain.ensureMainChain(project, conv, workspaceInfo);
+      mainChain.triggerWorkspaceInit(conv.id);
+    } catch (error) {
+      console.error(`main chain initialization failed for ${project.id}/${conv.id}:`, error?.message || error);
     }
   }
   let agentBlock = null;
@@ -187,7 +197,9 @@ function submitBlock(input = {}) {
     if (!conv) throw Object.assign(new Error('conversation not found'), { status: 404 });
     const convRow = store.getConversationRow(conversationId);
     projectId = convRow?.project_id || '';
-    agentBlock = store.getAgentBlock(conversationId) || ensureAgentBlock(conversationId, input.agentId || 'orch');
+    if (input.inputMeta?.workspaceMain !== true && !input.inputMeta?.mainChainJob) {
+      agentBlock = store.getAgentBlock(conversationId) || ensureAgentBlock(conversationId, input.agentId || 'orch');
+    }
   }
   if (!parentBlockId && agentBlock) parentBlockId = agentBlock.id;
   // Every new requirement starts with an Orchestrator (orch) node; Worker nodes are
@@ -207,7 +219,13 @@ function submitBlock(input = {}) {
   // Worktree assignment: child chain nodes continue the parent's canvas
   // worktree; only explicit forkWorktree/subagent requests fork a new branch.
   let worktreeMeta = {};
-  if (parentBlock) {
+  if (parentBlock && (parentBlock.inputMeta?.workspaceMain === true || parentBlock.inputMeta?.mainChain === true)) {
+    worktreeMeta = {
+      workspaceId: conversationId,
+      workspaceMain: true,
+      worktreeBranch: worktrees.workspaceBranchFor({ id: conversationId }),
+    };
+  } else if (parentBlock) {
     const convRow = store.getConversationRow(conversationId);
     const project = convRow ? store.getProject(convRow.project_id) : null;
     if (project) {
@@ -452,23 +470,31 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
       sourceMeta = store.getBlock(source.id)?.inputMeta || sourceMeta;
     } catch (_) {}
   }
-  let worktreeMeta = {};
-  try {
-    worktreeMeta = worktrees.resolveChildWorktree(project, store.listProjects(), {
-      parentMeta: sourceMeta,
-      fork: true,
-    });
-  } catch (error) {
-    throw Object.assign(new Error(`Failed to create fork worktree: ${error?.message || error}`), { status: 500 });
-  }
-
   const title = project.kind === 'rhsi'
     ? (text.split(/\r?\n/)[0].trim().slice(0, 80) || 'Forked Task')
     : store.nextWorkspaceTitle(project.id);
   const conv = store.createConversation(project.id, title, { status: 'doing', requirementInput: text });
+  let workspaceInfo = null;
   if (project.kind !== 'rhsi') {
-    try { worktrees.ensureWorkspaceReady(project, conv, store.listProjects()); } catch (error) {
+    try { workspaceInfo = worktrees.ensureWorkspaceReady(project, conv, store.listProjects()); } catch (error) {
       console.error(`workspace creation for fork failed:`, error?.message || error);
+    }
+  }
+  let worktreeMeta = {};
+  try {
+    worktreeMeta = project.kind === 'rhsi'
+      ? worktrees.resolveChildWorktree(project, store.listProjects(), { parentMeta: sourceMeta, fork: true })
+      : worktrees.createAgentWorktree(project, store.listProjects(), { conversationId: conv.id });
+  } catch (error) {
+    throw Object.assign(new Error(`Failed to create fork worktree: ${error?.message || error}`), { status: 500 });
+  }
+  if (project.kind !== 'rhsi') {
+    try {
+      const mainChain = require('../main-chain');
+      mainChain.ensureMainChain(project, conv, workspaceInfo);
+      mainChain.triggerWorkspaceInit(conv.id);
+    } catch (error) {
+      console.error(`fork workspace main chain initialization failed:`, error?.message || error);
     }
   }
   const agent = resolveAgentForProject(project.id, 'orch', 'orch');

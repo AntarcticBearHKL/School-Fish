@@ -84,11 +84,14 @@ function defaultSettings() {
 }
 function normalizeSettings(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
+  let featurePrompts = source.featurePrompts && typeof source.featurePrompts === 'object' ? source.featurePrompts : {};
+  try { featurePrompts = require('../feature-prompts').normalizeFeaturePrompts(featurePrompts); } catch (_) {}
   const next = {
     ...source,
     apiKey: str(source.apiKey ?? source.api_key, ''),
     reasoningEffort: str(source.reasoningEffort, 'low') || 'low',
     githubToken: str(source.githubToken ?? source.github_token, '').trim(),
+    featurePrompts,
   };
   // The shell runtime is fixed (bundled Git Bash); drop legacy shell options.
   delete next.shellType;

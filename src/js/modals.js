@@ -117,7 +117,7 @@
     open({
       title: 'Publish Workspace Branch',
       bodyHtml: `
-        <div class="field-hint">Workspace "${esc(info.title)}" is on branch: <code>${esc(info.branch || '—')}</code>. Publishing only merges this branch into the target branch you select; it does not push to the remote automatically.</div>
+        <div class="field-hint">Workspace "${esc(info.title)}" is on branch: <code>${esc(info.branch || '—')}</code>. Publishing activates the workspace Main Chain with the editable Workspace Publish feature prompt. It pulls the latest target branch first, merges the workspace branch, and runs verification.</div>
         <label class="field"><span class="field-label">Publish to branch</span>
           <select class="text-input" id="modal-publish-target" disabled><option value="">Loading…</option></select>
         </label>

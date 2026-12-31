@@ -112,8 +112,12 @@ function listBlocks(conversationId, { includeCompacted = false, compact = false 
 }
 
 function getAgentBlock(conversationId) {
-  const row = getDb().prepare("SELECT * FROM blocks WHERE conversation_id = ? AND kind = 'agent' ORDER BY seq ASC LIMIT 1").get(String(conversationId || ''));
-  return blockFromRow(row);
+  const rows = getDb().prepare("SELECT * FROM blocks WHERE conversation_id = ? AND kind = 'agent' AND (parent_block_id IS NULL OR parent_block_id = '') ORDER BY seq ASC").all(String(conversationId || ''));
+  for (const row of rows) {
+    const block = blockFromRow(row);
+    if (block && !block.inputMeta?.mainChain) return block;
+  }
+  return null;
 }
 
 function getCompactedBlocks(compactId) {

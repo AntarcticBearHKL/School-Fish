@@ -40,7 +40,7 @@ function contextForBlock(block, signal = null) {
     : [];
   const worktreePath = worktrees.worktreePathForBlock(block);
   const workspaceDirs = worktreePath
-    ? [worktreePath]
+    ? [worktreePath, ...isolatedDirs.filter(dir => dir !== worktreePath)]
     : (isolatedDirs.length ? isolatedDirs : (projectDirs.length ? projectDirs : [process.cwd()]));
   const rawHarbor = block.inputMeta?.harbor;
   const harborUrl = rawHarbor && typeof rawHarbor === 'object' ? String(rawHarbor.url || '').trim().replace(/\/+$/, '') : '';

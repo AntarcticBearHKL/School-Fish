@@ -181,7 +181,11 @@
     const seen = new Set();
     const roots = list
       .filter(block => block.kind === 'agent' && !block.parentBlockId)
-      .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+      .sort((a, b) => {
+        const am = a.inputMeta?.mainChain ? 0 : 1;
+        const bm = b.inputMeta?.mainChain ? 0 : 1;
+        return am - bm || (Number(a.seq) || 0) - (Number(b.seq) || 0);
+      });
     for (const root of roots) {
       const entry = groups.get(root.id) || { id: root.id, root, blocks: [] };
       const meta = root.inputMeta || {};

@@ -44,11 +44,15 @@ function chainStatsForConversations(db) {
         SELECT DISTINCT w.conversation_id, r.id AS root_id
         FROM walk w JOIN blocks r ON r.id = w.node_id
         WHERE r.kind = 'agent' AND (r.parent_block_id IS NULL OR r.parent_block_id = '')
+          AND COALESCE(json_extract(r.input_meta, '$.mainChain'), 0) != 1
+          AND COALESCE(json_extract(r.input_meta, '$.workspaceMain'), 0) != 1
       ),
       root_counts AS (
         SELECT conversation_id, COUNT(*) AS chain_count
         FROM blocks
         WHERE kind = 'agent' AND (parent_block_id IS NULL OR parent_block_id = '')
+          AND COALESCE(json_extract(input_meta, '$.mainChain'), 0) != 1
+          AND COALESCE(json_extract(input_meta, '$.workspaceMain'), 0) != 1
         GROUP BY conversation_id
       ),
       working_counts AS (
@@ -113,7 +117,9 @@ function listProjects() {
         id: r.conversation_id,
         conversationId: r.conversation_id,
         title: r.title || 'Untitled',
-        branch,
+        branch: isWorkspace ? (workspaceInfo.workspaceBranch || branch) : branch,
+        chainBranch: branch,
+        mainChain: chainStats.get(r.conversation_id)?.mainChain || null,
         ...workspaceInfo,
         chainCount: counts.chainCount,
         workingChainCount: Math.min(counts.chainCount, counts.workingChainCount),

@@ -233,6 +233,9 @@ function notifyTerminal(block) {
   try { require('../goal-loop').onBlockTerminal(block); } catch (error) {
     console.error('goal loop terminal hook failed:', error?.message || error);
   }
+  try { require('../main-chain').onTaskTerminal(block); } catch (error) {
+    console.error('main chain terminal hook failed:', error?.message || error);
+  }
 }
 
 function wakeDependents(block) {

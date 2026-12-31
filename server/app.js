@@ -25,6 +25,7 @@ const automation = require('./automation');
 const pairing = require('./pairing');
 const sandbox = require('./sandbox');
 const sandboxApi = require('./sandbox-api');
+const featurePrompts = require('./feature-prompts');
 
 const ROOT = path.resolve(__dirname, '..');
 const STATIC_DIR = path.join(ROOT, 'src');
@@ -129,6 +130,15 @@ function sanitizeSettings() {
     githubTokenSource: github.source,
     gitBash: shellConfig.gitBashStatus(),
     resolvedShell: shellConfig.describeShell(),
+    featurePrompts: featurePrompts.getFeaturePrompts(settings),
+  };
+}
+
+function settingsPayload(settings = store.loadSettings()) {
+  return {
+    settings: sanitizeSettings(),
+    provider: safeProviderSummary(),
+    featurePromptCatalog: featurePrompts.featurePromptCatalog(),
   };
 }
 
@@ -544,9 +554,31 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     return json(res, 200, { projectId: project.id, ...publish.listBranches(project.id) });
   }
   if (segments[1] === 'conversations' && segments[2] && segments[3] === 'publish' && !segments[4] && method === 'POST') {
-    const result = publish.publishConversation(segments[2], body?.targetBranch);
+    const mainChain = require('./main-chain');
+    const job = mainChain.triggerWorkspacePublish(segments[2], body?.targetBranch);
     engine.scheduleProjects();
-    return json(res, 200, result);
+    return json(res, 200, { ok: true, queued: true, conversationId: segments[2], targetBranch: String(body?.targetBranch || '').trim(), job: job || null, projects: store.listProjects() });
+  }
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && segments[4] === 'init' && !segments[5] && method === 'POST') {
+    const mainChain = require('./main-chain');
+    mainChain.triggerWorkspaceInit(segments[2], { force: body?.force === true });
+    return json(res, 200, { ok: true, queued: true, conversationId: segments[2] });
+  }
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && segments[4] === 'integrate' && !segments[5] && method === 'POST') {
+    const mainChain = require('./main-chain');
+    const queued = mainChain.checkAndQueueMerges(segments[2]);
+    return json(res, 200, { ok: true, queued, conversationId: segments[2] });
+  }
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && segments[4] === 'merge' && !segments[5] && method === 'POST') {
+    const mainChain = require('./main-chain');
+    const chainId = String(body?.chainId || '').trim();
+    const result = mainChain.triggerChainMerge(segments[2], chainId);
+    return json(res, 200, { ok: true, queued: !!result, conversationId: segments[2], chainId });
+  }
+  if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && segments[4] === 'publish' && !segments[5] && method === 'POST') {
+    const mainChain = require('./main-chain');
+    const job = mainChain.triggerWorkspacePublish(segments[2], body?.targetBranch);
+    return json(res, 200, { ok: true, queued: true, conversationId: segments[2], targetBranch: String(body?.targetBranch || '').trim(), job: job || null });
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'board') {
     if (!segments[4] && method === 'GET') {
@@ -957,7 +989,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     return json(res, 200, { provider: safeProviderSummary() });
   }
   if (pathname === '/api/settings' && method === 'GET') {
-    return json(res, 200, { settings: sanitizeSettings(), provider: safeProviderSummary() });
+    return json(res, 200, settingsPayload(store.loadSettings()));
   }
   if (pathname === '/api/settings' && method === 'PUT') {
     const current = store.loadSettings();
@@ -968,8 +1000,14 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       try { providerStore.setOpencodeGoKey(next.apiKey); } catch (_) {}
     }
     if (body.githubToken !== undefined) next.githubToken = String(body.githubToken || '').trim();
+    if (body.featurePrompts !== undefined) {
+      next.featurePrompts = featurePrompts.normalizeFeaturePrompts({
+        ...(current.featurePrompts || {}),
+        ...(body.featurePrompts && typeof body.featurePrompts === 'object' ? body.featurePrompts : {}),
+      });
+    }
     store.saveSettings(next);
-    return json(res, 200, { settings: sanitizeSettings(), provider: safeProviderSummary() });
+    return json(res, 200, settingsPayload(next));
   }
   if (pathname === '/api/git-bash/check' && method === 'GET') {
     const github = githubAuth.resolveToken(store.loadSettings());

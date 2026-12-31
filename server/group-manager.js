@@ -253,6 +253,9 @@ function buildGroupResultText(group, children) {
 function dispatchTasks(parentBlockId, args = {}) {
   const parent = store.getBlock(parentBlockId);
   if (!parent || parent.kind !== 'task') throw Object.assign(new Error('current node is not a task block'), { status: 400 });
+  if (parent.inputMeta?.workspaceMain || parent.inputMeta?.mainChainJob) {
+    throw Object.assign(new Error('Main Chain only initializes, merges and publishes workspaces; create a work chain for implementation tasks'), { status: 400 });
+  }
   if (parent.inputMeta?.worktreeAction) throw Object.assign(new Error('system conflict-resolution blocks cannot dispatch subtasks'), { status: 400 });
   const parentMeta = parent.inputMeta || {};
 
@@ -327,7 +330,7 @@ function dispatchTasks(parentBlockId, args = {}) {
   const planned = items.map(() => null);
   for (let i = 0; i < items.length; i += 1) {
     planned[i] = worktrees.resolveChildWorktree(ctx.project, ctx.projects, {
-      parentMeta: { worktreeId: ctx.worktreeId, worktreeBranch: parentBranch },
+      parentMeta: { worktreeId: ctx.worktreeId, worktreeBranch: parentBranch, workspaceId: ctx.conv?.id || parent.conversationId || '' },
       fork: true,
     });
   }
@@ -349,6 +352,7 @@ function dispatchTasks(parentBlockId, args = {}) {
       ...agentFields,
       worktreeId: ctx.worktreeId,
       worktreeBranch: parentBranch,
+      workspaceId: ctx.conv?.id || parent.conversationId || '',
       ...worktrees.mergeTargetMeta(parentMeta),
       group: {
         orchestratorBlockId: parent.id,
@@ -392,6 +396,7 @@ function dispatchTasks(parentBlockId, args = {}) {
         agentName: workerConfig.name || 'Worker',
         worktreeId: planned[i].worktreeId,
         worktreeBranch: planned[i].worktreeBranch,
+        workspaceId: planned[i].workspaceId || ctx.conv?.id || parent.conversationId || '',
         threadGroupId: groupBlock.id,
         threadIndex: i,
         orchestratorBlockId: parent.id,
@@ -539,7 +544,7 @@ function cleanupMergedChildWorktrees(group, children) {
     if (activeRefs.length) continue;
     let ok = false;
     try {
-      ok = worktrees.removeWorktreeById(project, projects, wtId, cm.worktreeBranch || '');
+      ok = worktrees.removeWorktreeById(project, projects, wtId, cm.worktreeBranch || '', cm.workspaceId || group.conversationId || '');
     } catch (error) {
       console.error(`parallel worktree cleanup failed for ${wtId}:`, error?.message || error);
     }
@@ -675,6 +680,7 @@ async function completeGroup(groupId) {
           ...(meta.agentId ? { agentId: meta.agentId, agentName: meta.agentName || meta.agentId } : {}),
           worktreeId: meta.worktreeId || '',
           worktreeBranch: meta.worktreeBranch || '',
+          workspaceId: meta.workspaceId || group.conversationId || '',
           ...worktrees.mergeTargetMeta(meta),
           groupResultOf: groupId,
           groupInputs: inputs,

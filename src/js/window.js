@@ -2047,6 +2047,24 @@
       return;
     }
     let settings = data.settings || {};
+    const featurePromptCatalog = Array.isArray(data.featurePromptCatalog) ? data.featurePromptCatalog : [];
+    const featurePromptDefaults = new Map(featurePromptCatalog.map(item => [item.key, item.defaultText || '']));
+    const featurePromptHtml = featurePromptCatalog.map(item => {
+      const value = (settings.featurePrompts && typeof settings.featurePrompts[item.key] === 'string')
+        ? settings.featurePrompts[item.key]
+        : (item.defaultText || '');
+      const vars = (Array.isArray(item.variables) ? item.variables : [])
+        .map(variable => `<code title="${esc(variable.description || '')}">{{${esc(variable.name)}}}</code>`).join(' ');
+      return `<div class="feature-prompt" data-feature-prompt="${esc(item.key)}">
+        <div class="feature-prompt-head">
+          <span class="feature-prompt-title">${esc(item.title || item.key)}</span>
+          <button class="settings-link" type="button" data-feature-prompt-reset="${esc(item.key)}">Reset to default</button>
+        </div>
+        <p class="settings-hint">${esc(item.description || '')}</p>
+        <div class="feature-prompt-vars">${vars}</div>
+        <textarea class="text-area feature-prompt-input" rows="8" spellcheck="false">${esc(value)}</textarea>
+      </div>`;
+    }).join('');
     const gitBashStateText = gitBash => {
       if (!gitBash) return 'Not detected';
       if (!gitBash.ok) return gitBash.error || 'Bundled Git Bash unavailable';
@@ -2079,6 +2097,11 @@
           </div>
         </section>
         <section class="settings-section">
+          <h2 class="settings-section-title">Feature Prompts</h2>
+          <p class="settings-hint">Editable prompts for system-driven Agent work. Use {{variable}} placeholders; they are filled from live workspace, chain and branch context before the prompt is sent. Changes take effect on the next task.</p>
+          <div class="feature-prompt-list">${featurePromptHtml || '<p class="settings-hint">No feature prompts available.</p>'}</div>
+        </section>
+        <section class="settings-section">
           <h2 class="settings-section-title">GitHub</h2>
           <label class="field"><span class="field-label">GitHub Token</span><input class="text-input" id="settings-github-token" type="password" placeholder="${settings.hasGithubToken ? 'Saved (leave blank to keep)' : 'Paste GitHub Token (ghp_… / github_pat_…)'}" autocomplete="new-password" spellcheck="false"></label>
           <div class="settings-inline">
@@ -2102,6 +2125,33 @@
           <button class="flat-btn primary" id="settings-save" type="button">Save</button>
         </div>
       </div>`;
+    const featurePromptInputs = [...subcontent.querySelectorAll('.feature-prompt-input')];
+    const collectFeaturePrompts = () => {
+      const result = {};
+      for (const input of featurePromptInputs) {
+        const wrap = input.closest('[data-feature-prompt]');
+        const key = wrap?.dataset.featurePrompt || '';
+        if (!key) continue;
+        const value = String(input.value || '').trim();
+        if (value) result[key] = input.value;
+      }
+      return result;
+    };
+    const applyFeaturePrompts = next => {
+      const prompts = next && typeof next === 'object' ? next : {};
+      for (const input of featurePromptInputs) {
+        const key = input.closest('[data-feature-prompt]')?.dataset.featurePrompt || '';
+        if (!key) continue;
+        if (typeof prompts[key] === 'string' && prompts[key]) input.value = prompts[key];
+      }
+    };
+    for (const button of subcontent.querySelectorAll('[data-feature-prompt-reset]')) {
+      button.addEventListener('click', () => {
+        const key = button.dataset.featurePromptReset || '';
+        const input = button.closest('[data-feature-prompt]')?.querySelector('.feature-prompt-input');
+        if (input && featurePromptDefaults.has(key)) input.value = featurePromptDefaults.get(key);
+      });
+    }
     const tokenEl = document.getElementById('settings-github-token');
     const stateEl = document.getElementById('settings-github-state');
     const clearBtn = document.getElementById('settings-clear-github');
@@ -2139,6 +2189,7 @@
     };
     const applySettings = next => {
       settings = next || settings;
+      applyFeaturePrompts(settings.featurePrompts);
       tokenEl.value = '';
       tokenEl.placeholder = settings.hasGithubToken ? 'Saved (leave blank to keep)' : 'Paste GitHub Token (ghp_… / github_pat_…)';
       stateEl.textContent = tokenStateText(settings);
@@ -2189,6 +2240,7 @@
       const payload = {};
       const token = tokenEl.value.trim();
       if (token) payload.githubToken = token;
+      payload.featurePrompts = collectFeaturePrompts();
       saveBtn.disabled = true;
       try {
         const res = await api.saveSettings(payload);

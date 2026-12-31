@@ -337,13 +337,15 @@ function listProjectChains(projectId) {
     WHERE c.project_id = ? AND b.kind = 'agent' AND (b.parent_block_id IS NULL OR b.parent_block_id = '')
     ORDER BY c.created_at ASC, b.seq ASC
   `).all(String(projectId || ''));
-  return rows.map(row => {
+  const chains = [];
+  for (const row of rows) {
     let meta = {};
     try {
       const parsed = JSON.parse(row.agent_meta || '{}');
       if (parsed && typeof parsed === 'object') meta = parsed;
     } catch (_) { meta = {}; }
-    return {
+    if (meta.mainChain === true || meta.workspaceMain === true) continue;
+    chains.push({
       chainId: row.chain_id,
       conversationId: row.conversation_id,
       projectId: row.project_id,
@@ -352,8 +354,9 @@ function listProjectChains(projectId) {
       agentName: String(meta.agentName || meta.agentId || 'Agent'),
       worktreeId: String(meta.worktreeId || ''),
       worktreeBranch: String(meta.worktreeBranch || ''),
-    };
-  });
+    });
+  }
+  return chains;
 }
 
 function projectOpenWork(projectId) {

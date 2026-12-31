@@ -14,6 +14,7 @@
 // the turn without claiming anything.
 const store = require('./store');
 const events = require('./engine/events');
+const featurePrompts = require('./feature-prompts');
 
 const HEARTBEAT_INTERVAL_MS = Math.max(3000, Number(process.env.YAH_GOAL_HEARTBEAT_MS) || 12000);
 const WAKE_COOLDOWN_MS = Math.max(1000, Number(process.env.YAH_GOAL_WAKE_COOLDOWN_MS) || 45000);
@@ -41,26 +42,20 @@ function publishReleased(list) {
   }
 }
 
-function heartbeatMessage({ openGoals, myDoing, reminder }) {
-  const lines = [];
-  if (reminder && myDoing.length) {
-    lines.push('[Goal Board Heartbeat] You have claimed goals that are not finished yet:');
-    for (const goal of myDoing.slice(0, 5)) {
-      lines.push(`- ${goal.id}「${goal.title}」`);
-    }
-    lines.push('First call goal_board (action="list") to inspect the shared goal board, continue your claimed goal and mark it done with complete_goal; if you cannot continue, release it with release_goal so another chain can take over; you may also claim another open goal.');
-  } else {
-    lines.push(`[Goal Board Heartbeat] The shared project goal board currently has ${openGoals.length} open goals.`);
-    if (openGoals.length) {
-      lines.push('Some open goals:');
-      for (const goal of openGoals.slice(0, 8)) {
-        lines.push(`- ${goal.id}「${goal.title}」`);
-      }
-    }
-    lines.push('First call goal_board (action="list") to inspect the shared goal board: rawRequirements are original requirements and goals are all goals (including parent requirement, status, claiming chain, description and acceptance info).');
-    lines.push('You decide yourself whether to claim an open goal: if you want it, claim it with claim_goal and take responsibility for finishing it (use dispatch_tasks for implementation work, then mark it done with complete_goal; if you claim the "Analyze Requirement" goal, decompose it into more goals with add_goals and call complete_goal directly — no dispatch_tasks needed). If you do not want to work, cannot do it, or no goal fits, just end this round without claiming. Do not touch goals another chain is handling.');
-  }
-  return lines.join('\n');
+function heartbeatMessage({ openGoals, myDoing, reminder, chain = null, project = null }) {
+  const open = Array.isArray(openGoals) ? openGoals : [];
+  const doing = Array.isArray(myDoing) ? myDoing : [];
+  const formatGoals = list => list.slice(0, 10).map(goal => `- ${goal.id} — ${goal.title}`).join('\n') || '(none)';
+  return featurePrompts.renderFeaturePrompt('goal_heartbeat', {
+    projectName: project?.name || '',
+    workspaceTitle: chain?.conversationTitle || '',
+    chainId: chain?.chainId || '',
+    chainBranch: chain?.worktreeBranch || (chain?.worktreeId ? `yah/${chain.worktreeId}` : ''),
+    reminder: reminder ? 'true' : 'false',
+    openGoalCount: open.length,
+    openGoals: formatGoals(open),
+    myDoing: formatGoals(doing),
+  });
 }
 
 function listAllBlocks(conversationId, cache) {
@@ -99,7 +94,7 @@ function wakeChain(project, chain, options = {}) {
   const openGoals = Array.isArray(options.openGoals) ? options.openGoals : [];
   const myDoing = Array.isArray(options.myDoing) ? options.myDoing : [];
   const reminder = options.reminder === true;
-  const input = heartbeatMessage({ openGoals, myDoing, reminder });
+  const input = heartbeatMessage({ openGoals, myDoing, reminder, chain, project });
   const submit = require('./engine/submit');
   const block = submit.submitBlock({
     conversationId: chain.conversationId,

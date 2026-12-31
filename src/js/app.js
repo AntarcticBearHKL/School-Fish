@@ -1061,7 +1061,7 @@
     onConversationPublished: async res => {
       await refreshProjects();
       const target = res?.targetBranch || '';
-      toast(res?.changed ? `Workspace published to ${target}` : `Target branch ${target} is already up to date`, 'success');
+      toast(res?.queued ? `Workspace publish prompt queued for ${target}` : `Workspace publish requested for ${target}`, 'success');
     },
     onConversationDeleted: async conversationId => {
       conversationCache.delete(conversationId);
@@ -1126,9 +1126,24 @@
     onConversationContextMenu: (conversationId, x, y) => {
       const matched = findRootInProjects(conversationId);
       const isRhsi = matched?.project?.kind === 'rhsi';
-      const items = [
-        { label: 'Publish branch…', icon: dom.ICONS.publish, action: () => YAH.modals.openPublishConversation(conversationId) },
-      ];
+      const items = [];
+      if (!isRhsi) {
+        items.push({
+          label: 'Initialize Workspace',
+          icon: dom.ICONS.agent,
+          action: () => api.initializeWorkspace(conversationId, { force: true })
+            .then(() => toast('Workspace initialization prompt queued', 'success'))
+            .catch(error => toast(error.message || 'Failed to queue initialization')),
+        });
+        items.push({
+          label: 'Merge Chains into Workspace',
+          icon: dom.ICONS.publish,
+          action: () => api.integrateWorkspace(conversationId)
+            .then(res => toast(res.queued ? `${res.queued} chain merge prompt${res.queued === 1 ? '' : 's'} queued` : 'No unmerged chains found', 'success'))
+            .catch(error => toast(error.message || 'Failed to queue chain merge')),
+        });
+      }
+      items.push({ label: 'Publish Workspace…', icon: dom.ICONS.publish, action: () => YAH.modals.openPublishConversation(conversationId) });
       if (!isRhsi) {
         items.push({ label: 'Open workspace folder', icon: dom.ICONS.folder, action: () => openWorkspaceFolder(conversationId) });
       } else {

@@ -14,6 +14,7 @@ const store = require('./store');
 const worktrees = require('./worktrees');
 const projectLayout = require('./project-layout');
 const gitOps = require('./git-ops');
+const featurePrompts = require('./feature-prompts');
 const { runShellCommand } = require('./tools/shell');
 
 const MAX_FIX_ROUNDS = 3;
@@ -73,6 +74,23 @@ function contextForTask(task) {
   const mainWorkspace = projectLayout.workspaceDirFor(project);
   const mainBranch = worktrees.ensureProjectMainBranch(project) || project.mainBranch || '';
   const meta = task.inputMeta || {};
+  if (meta.workspaceMain === true || meta.mainChainJob) {
+    const conversation = { id: conv.id, title: conv.title || '', projectId: conv.project_id };
+    const info = worktrees.ensureWorkspaceReady(project, conversation, projects);
+    if (!info?.path) return null;
+    return {
+      conv, project, projects,
+      workspace: info.path,
+      mainBranch: info.branch,
+      branch: info.branch,
+      targetIsMain: false,
+      targetWorktreeId: '',
+      mainWorkspace,
+      worktreeId: '',
+      path: info.path,
+      workspaceMain: true,
+    };
+  }
   const worktreeId = String(meta.worktreeId || '');
   const target = mergeTargetForTask(task, project, projects, mainWorkspace, mainBranch);
   // workspace / mainBranch are the target (canvas worktree branch).
@@ -157,12 +175,10 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
       const round = mergeAttempts + 1;
       if (round < MAX_FIX_ROUNDS) {
         patchTaskMeta(task.id, m => { m.parallelMergeAttempts = round; });
-        const message = [
-          '[Parallel Sub-branches Not Yet Fully Merged]',
-          `The following parallel sub-branches have not been merged into the current branch (${ctx.branch || ctx.mainBranch}): ${missing.join(', ')}.`,
-          'Immediately run `git merge <sub-branch>` via `shell` to merge them; if conflicts occur, resolve them with `read` / `edit` / `write`, then `git add` / `git commit`.',
-          'After confirming all sub-branches have been merged into the current branch, provide the final report or continue dispatching the next round of tasks.',
-        ].join('\n');
+        const message = featurePrompts.renderFeaturePrompt('parallel_merge_feedback', {
+          missingBranches: missing.join(', '),
+          chainBranch: ctx.branch || ctx.mainBranch || '',
+        });
         runtime?.process?.push({ kind: 'feedback', round: Number(runtime.round) || 0, text: message, at: Date.now() });
         runtime?.working?.push({ role: 'user', content: message });
         return { action: 'retry' };
@@ -204,15 +220,12 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
         m.lastVerify = { ok: false, command, exitCode: result.exitCode, at: Date.now(), output };
       });
       if (round < MAX_FIX_ROUNDS) {
-        const message = [
-          `[Pre-merge Verification Failed]`,
-          `The system ran verification command \`${command}\` in the current worktree and it failed (exit code ${result.exitCode}${result.timedOut ? ', timed out' : ''}, repair attempt ${round}).`,
-          'Output (tail):',
-          '```',
-          output || '(no output)',
-          '```',
-          'Fix these issues directly in the current worktree and complete the task; do not redo unrelated work. The system will automatically verify again once you finish.',
-        ].join('\n');
+        const message = featurePrompts.renderFeaturePrompt('verification_feedback', {
+          command,
+          exitCode: `${result.exitCode}${result.timedOut ? ' (timed out)' : ''}`,
+          output: output || '(no output)',
+          round,
+        });
         runtime?.process?.push({ kind: 'feedback', round: Number(runtime.round) || 0, text: message, at: Date.now() });
         runtime?.working?.push({ role: 'user', content: message });
         return { action: 'retry' };

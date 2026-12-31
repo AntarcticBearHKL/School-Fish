@@ -48,6 +48,8 @@ function start() {
   mark('projectLayout');
   worktrees.ensureAllProjectWorktrees(projects);
   mark('worktrees');
+  try { require('./main-chain').ensureAll(); } catch (error) { console.error('main chain backfill failed:', error?.message || error); }
+  mark('mainChain');
   sandbox.pruneOrphanAcls().catch(error => console.error('sandbox ACL cleanup failed:', error?.message || error));
   engine.init();
   mark('engine.init');
