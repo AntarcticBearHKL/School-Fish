@@ -724,13 +724,13 @@ body.electron.window-maximized #app.subwin {
 .gbw-window .gbw-scroll::-webkit-scrollbar { width: 5px; }
 .gbw-window .gbw-scroll::-webkit-scrollbar-thumb { border-radius: 99px; background: rgba(31, 29, 26, 0.14); }
 .gbw-window .fold { margin-bottom: 0; }
-.gbw-window .fold + .fold { margin-top: 22px; }
+.gbw-window .fold + .fold { margin-top: 10px; }
 .gbw-window .fold-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 18px 0 11px;
+  padding: 10px 0 8px;
   border: 0;
   border-bottom: 1px solid var(--gv-line);
   background: transparent;
