@@ -470,7 +470,30 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'goals' && !segments[4] && method === 'GET') {
     const project = store.getProject(segments[2]);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-    return json(res, 200, store.boardForProject(project.id));
+    const options = {};
+    if (url.searchParams.has('archivedLimit')) options.archivedLimit = Number(url.searchParams.get('archivedLimit'));
+    if (url.searchParams.has('archivedOffset')) options.archivedOffset = Number(url.searchParams.get('archivedOffset'));
+    return json(res, 200, store.boardForProject(project.id, options));
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'goals' && segments[4] === 'archived' && !segments[5] && method === 'GET') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    return json(res, 200, store.archivedRequirementsForProject(project.id, {
+      limit: url.searchParams.get('limit') || 10,
+      offset: url.searchParams.get('offset') || 0,
+    }));
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'backgrounds' && !segments[4] && method === 'GET') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    return json(res, 200, { projectId: project.id, jobs: require('./tools/legacy/process').listJobs(project.id) });
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'backgrounds' && segments[4] && segments[5] === 'stop' && !segments[6] && method === 'POST') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    const result = require('./tools/legacy/process').stopBackgroundJob(project.id, segments[4]);
+    if (!result) throw Object.assign(new Error('background task not found'), { status: 404 });
+    return json(res, 200, { ok: true, ...result, jobs: require('./tools/legacy/process').listJobs(project.id) });
   }
   if (segments[1] === 'goals' && segments[2] && !segments[3] && method === 'PATCH') {
     const current = store.getGoal(segments[2]);

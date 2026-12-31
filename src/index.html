@@ -191,6 +191,26 @@
             <div class="gv-notice" id="gv-notice" hidden></div>
             <div class="gv-scroll" id="gv-scroll"><div class="empty">读取中…</div></div>
           </section>
+          <section class="background-view" id="background-view" hidden>
+            <div class="bgv-head">
+              <div class="bgv-title-wrap">
+                <div class="bgv-eyebrow">BACKGROUND SERVICES</div>
+                <div class="bgv-title-line">
+                  <span class="bgv-title">后台服务</span>
+                  <span class="bgv-proj" id="bgv-proj" hidden></span>
+                </div>
+              </div>
+              <div class="bgv-top-right">
+                <span class="bgv-stat" id="bgv-stat"></span>
+                <span class="bgv-sep"></span>
+                <button class="bgv-refresh" id="bgv-refresh" type="button" title="刷新" aria-label="刷新">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="bgv-notice" id="bgv-notice" hidden></div>
+            <div class="bgv-scroll" id="bgv-scroll"><div class="empty">读取中…</div></div>
+          </section>
         </section>
 
         <section class="space-overlay resident" id="space-overlay" aria-hidden="false">
@@ -205,6 +225,11 @@
                 <button type="button" role="tab" data-space-view="goals" aria-selected="false" title="右侧显示目标板">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 12l5.4-5.4"/></svg>
                   目标板
+                  <span class="line"></span>
+                </button>
+                <button type="button" role="tab" data-space-view="backgrounds" aria-selected="false" title="右侧显示后台服务">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4.5" width="16" height="5" rx="1.6"/><rect x="4" y="14.5" width="16" height="5" rx="1.6"/><path d="M7 7h.01M7 17h.01"/></svg>
+                  后台服务
                   <span class="line"></span>
                 </button>
               </div>
@@ -342,6 +367,7 @@
   <script src="/js/question-drawer.js"></script>
   <script src="/js/window-drag.js"></script>
   <script src="/js/goal-view.js"></script>
+  <script src="/js/background-view.js"></script>
   <script src="/js/app.js"></script>
 </body>
 </html>

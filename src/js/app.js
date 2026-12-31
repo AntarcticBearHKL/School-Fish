@@ -26,26 +26,34 @@
   let pendingItems = [];
   let pendingRefreshTimer = 0;
   let mainView = 'canvas';
+  function normalizeMainView(view) {
+    return view === 'goals' ? 'goals' : view === 'backgrounds' ? 'backgrounds' : 'canvas';
+  }
   try {
     const savedView = localStorage.getItem('yah.mainView');
-    if (savedView === 'canvas' || savedView === 'goals') mainView = savedView;
+    if (savedView === 'canvas' || savedView === 'goals' || savedView === 'backgrounds') mainView = savedView;
   } catch (_) { mainView = 'canvas'; }
   function syncGoalView() {
     try { YAH.goalView?.sync?.(); } catch (_) {}
+    try { YAH.backgroundView?.sync?.(); } catch (_) {}
   }
   function setMainView(view) {
-    mainView = view === 'goals' ? 'goals' : 'canvas';
+    mainView = normalizeMainView(view);
     try { localStorage.setItem('yah.mainView', mainView); } catch (_) {}
     spaceTargetEl?.querySelectorAll('[data-space-view]').forEach(btn => {
       const on = btn.dataset.spaceView === mainView;
       btn.classList.toggle('on', on);
       btn.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    document.getElementById('board-panel')?.classList.toggle('goal-view-on', mainView === 'goals');
+    const boardPanel = document.getElementById('board-panel');
+    boardPanel?.classList.toggle('goal-view-on', mainView === 'goals');
+    boardPanel?.classList.toggle('background-view-on', mainView === 'backgrounds');
     const boardSurface = document.getElementById('board-surface');
-    if (boardSurface) boardSurface.hidden = mainView === 'goals';
+    if (boardSurface) boardSurface.hidden = mainView !== 'canvas';
     YAH.goalView?.setVisible?.(mainView === 'goals');
+    YAH.backgroundView?.setVisible?.(mainView === 'backgrounds');
     if (mainView === 'goals') YAH.goalView?.render?.();
+    if (mainView === 'backgrounds') YAH.backgroundView?.render?.();
     if (spaceError) spaceError.textContent = '';
   }
 
@@ -799,6 +807,7 @@
     if (eventSource) eventSource.close();
     eventSource = api.subscribeEvents(event => {
       YAH.automation?.onEvent?.(event);
+      YAH.backgroundView?.onEvent?.(event);
       if (event.type === 'block') {
         const changed = event.block;
         if (changed) YAH.board?.onBlockUpdate?.(changed);

@@ -485,9 +485,11 @@ function decorateRawRequirement(raw, goals, reports) {
   const linkedGoals = goals.filter(goal => goal.rawRequirementId === raw.id);
   const doneGoalCount = linkedGoals.filter(goal => goal.status === 'done').length;
   const cancelledGoalCount = linkedGoals.filter(goal => goal.status === 'cancelled').length;
-  const progress = linkedGoals.length
-    ? Math.round(linkedGoals.reduce((sum, goal) => sum + (goal.status === 'done' ? 100 : Number(goal.progress) || 0), 0) / linkedGoals.length)
-    : 0;
+  const progress = raw.status === 'done'
+    ? 100
+    : (linkedGoals.length
+      ? Math.round(linkedGoals.reduce((sum, goal) => sum + (goal.status === 'done' ? 100 : Number(goal.progress) || 0), 0) / linkedGoals.length)
+      : 0);
   return {
     ...raw,
     goalCount: linkedGoals.length,
@@ -511,14 +513,34 @@ function boardForConversation(conversationId, projectId = '') {
   return { conversationId: cid, projectId: pid, rawRequirements, goals, reports };
 }
 
-function boardForProject(projectId) {
-  const pid = String(projectId || '').trim();
-  const rawBase = listRawRequirements({ projectId: pid, limit: 300 });
-  const goals = listGoals({ projectId: pid, limit: 500 }).map(goal => decorateGoal(goal));
-  const reports = listRequirementReports({ projectId: pid, limit: 300 });
-  const rawRequirements = rawBase.map(raw => decorateRawRequirement(raw, goals, reports));
+function isArchivedRaw(raw) {
+  const status = String(raw?.status || '');
+  return status === 'done' || status === 'cancelled';
+}
+
+function rawCompletionTime(raw) {
+  return Number(raw?.processedAt || raw?.updatedAt || raw?.createdAt || 0);
+}
+
+function splitRawRequirements(allRaws) {
+  const active = [];
+  const archived = [];
+  for (const raw of Array.isArray(allRaws) ? allRaws : []) {
+    if (isArchivedRaw(raw)) archived.push(raw);
+    else active.push(raw);
+  }
+  archived.sort((a, b) => (
+    rawCompletionTime(b) - rawCompletionTime(a)
+    || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)
+    || String(b.id || '').localeCompare(String(a.id || ''))
+  ));
+  return { active, archived };
+}
+
+function conversationsForBoard(items, rawList = [], goalList = [], reportList = []) {
   const convIds = new Set();
-  for (const item of [...rawRequirements, ...goals, ...reports]) {
+  for (const item of [...items, ...rawList, ...goalList, ...reportList]) {
+    if (!item) continue;
     if (item.conversationId) convIds.add(item.conversationId);
     if (item.claimedByConversationId) convIds.add(item.claimedByConversationId);
   }
@@ -528,7 +550,74 @@ function boardForProject(projectId) {
     const row = db.prepare('SELECT id, title, status FROM conversations WHERE id = ?').get(id);
     if (row) conversations[id] = { id: row.id, title: row.title || '', status: row.status || '' };
   }
-  return { projectId: pid, rawRequirements, goals, reports, conversations };
+  return conversations;
+}
+
+function clampArchivedLimit(value, fallback = 12) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.floor(n)));
+}
+
+function boardForProject(projectId, options = {}) {
+  const pid = String(projectId || '').trim();
+  const archivedLimit = clampArchivedLimit(options.archivedLimit, 12);
+  const archivedOffset = Math.max(0, Number(options.archivedOffset) || 0);
+  const allRaws = listRawRequirements({ projectId: pid, limit: 5000 });
+  const { active, archived } = splitRawRequirements(allRaws);
+  const allGoals = listGoals({ projectId: pid, limit: 2000 }).map(goal => decorateGoal(goal));
+  const reports = listRequirementReports({ projectId: pid, limit: 1000 });
+
+  const activeIds = new Set(active.map(raw => raw.id));
+  const activeGoals = allGoals.filter(goal => (
+    activeIds.has(goal.rawRequirementId)
+    || (!goal.rawRequirementId && goal.status !== 'done' && goal.status !== 'cancelled')
+  ));
+  // Flat goals list: only unfinished goals across the whole project.
+  const unfinishedGoals = allGoals.filter(goal => goal.status !== 'done' && goal.status !== 'cancelled');
+
+  const archivedTotal = archived.length;
+  const archivedSlice = archived.slice(archivedOffset, archivedOffset + archivedLimit);
+  const rawRequirements = active.map(raw => decorateRawRequirement(raw, allGoals, reports));
+  const archivedRequirements = archivedSlice.map(raw => decorateRawRequirement(raw, allGoals, reports));
+  const conversations = conversationsForBoard(active, archivedRequirements, [...unfinishedGoals, ...activeGoals], reports);
+
+  return {
+    projectId: pid,
+    rawRequirements,
+    activeGoals,
+    goals: unfinishedGoals,
+    archivedRequirements,
+    archivedTotal,
+    archivedOffset,
+    archivedLimit,
+    archivedHasMore: archivedOffset + archivedSlice.length < archivedTotal,
+    reports,
+    conversations,
+  };
+}
+
+function archivedRequirementsForProject(projectId, options = {}) {
+  const pid = String(projectId || '').trim();
+  const limit = Math.max(1, clampArchivedLimit(options.limit ?? options.archivedLimit, 10));
+  const offset = Math.max(0, Number(options.offset ?? options.archivedOffset) || 0);
+  const allRaws = listRawRequirements({ projectId: pid, limit: 5000 });
+  const { archived } = splitRawRequirements(allRaws);
+  const total = archived.length;
+  const slice = archived.slice(offset, offset + limit);
+  const allGoals = listGoals({ projectId: pid, limit: 2000 }).map(goal => decorateGoal(goal));
+  const reports = listRequirementReports({ projectId: pid, limit: 1000 });
+  const archivedRequirements = slice.map(raw => decorateRawRequirement(raw, allGoals, reports));
+  const conversations = conversationsForBoard([], archivedRequirements, [], reports);
+  return {
+    projectId: pid,
+    archivedRequirements,
+    archivedTotal: total,
+    archivedOffset: offset,
+    archivedLimit: limit,
+    archivedHasMore: offset + slice.length < total,
+    conversations,
+  };
 }
 
 function conversationOpenWork(conversationId) {
@@ -582,6 +671,7 @@ module.exports = {
   listRequirementReports,
   boardForConversation,
   boardForProject,
+  archivedRequirementsForProject,
   conversationOpenWork,
   listConversationsWithOpenWork,
 };

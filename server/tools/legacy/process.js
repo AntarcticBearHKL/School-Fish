@@ -364,6 +364,7 @@ function jobSummary(job) {
   if (!job) return null;
   return {
     id: job.id,
+    blockId: job.blockId || '',
     projectId: job.projectId,
     creatorSessionId: job.creatorSessionId,
     creatorTitle: job.creatorTitle,
@@ -429,6 +430,16 @@ function cancelJob(id, projectId = '') {
     settleJob(job, 'cancelled');
   }
   return job;
+}
+
+function stopBackgroundJob(projectId, jobId) {
+  const id = String(projectId || '').trim();
+  const jid = String(jobId || '').trim();
+  if (!id || !jid) return null;
+  const job = findJob(jid, id);
+  if (!job) return null;
+  if (job.status === 'running') cancelJob(job.id, id);
+  return { jobId: jid, projectId: id };
 }
 
 function forgetJobsForProject(projectId) {
@@ -761,5 +772,6 @@ module.exports = {
   reconcileBackgroundBlocks,
   listJobs,
   cancelJob,
+  stopBackgroundJob,
   forgetJobsForProject,
 };

@@ -57,7 +57,7 @@ function goalBoardTool() {
       const scheduleSoon = () => {
         try { require('../goal-loop').scheduleSoon?.(); } catch (_) {}
       };
-      const board = () => store.boardForProject(projectId);
+      const board = () => store.boardForProject(projectId, { archivedLimit: 0 });
       const findGoal = goalId => {
         const goal = store.getGoal(String(goalId || '').trim());
         if (!goal || goal.projectId !== projectId) return null;

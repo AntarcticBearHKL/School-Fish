@@ -53,7 +53,7 @@ function sendReportTool() {
       }
       try { events.publish({ type: 'goals', projectId, conversationId }); } catch (_) {}
       try { events.publish({ type: 'report', report, requirement, projectId, conversationId }); } catch (_) {}
-      return { ok: true, report, requirement, board: store.boardForProject(projectId) };
+      return { ok: true, report, requirement, board: store.boardForProject(projectId, { archivedLimit: 0 }) };
     },
   };
 }

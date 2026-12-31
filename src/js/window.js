@@ -2436,17 +2436,33 @@
     const refreshBtn = document.getElementById('gbw-refresh');
     const statReqEl = document.getElementById('gbw-stat-req');
     const statGoalEl = document.getElementById('gbw-stat-goal');
-    let board = { rawRequirements: [], goals: [], reports: [], conversations: {} };
+    let board = {
+      rawRequirements: [],
+      activeGoals: [],
+      goals: [],
+      archivedRequirements: [],
+      archivedTotal: 0,
+      archivedHasMore: false,
+      reports: [],
+      conversations: {},
+    };
     let loaded = false;
     let loading = false;
+    let archivedLoading = false;
     let seq = 0;
     let refreshTimer = 0;
     let notice = '';
     const FOLD_KEY = 'yah.goalWindow.folds';
-    let folded = { requirements: false, goals: false };
+    let folded = { requirements: false, goals: false, archived: true };
     try {
       const saved = JSON.parse(localStorage.getItem(FOLD_KEY) || '{}');
-      if (saved && typeof saved === 'object') folded = { requirements: !!saved.requirements, goals: !!saved.goals };
+      if (saved && typeof saved === 'object') {
+        folded = {
+          requirements: !!saved.requirements,
+          goals: !!saved.goals,
+          archived: saved.archived === undefined ? true : !!saved.archived,
+        };
+      }
     } catch (_) {}
     function saveFolds() {
       try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded)); } catch (_) {}
@@ -2545,12 +2561,40 @@
         </div>
       </div>`;
     }
+    function archivedRowHtml(item, index) {
+      const reports = Array.isArray(item.reports) ? item.reports : [];
+      const goals = Array.isArray(item.goals) ? item.goals : [];
+      const doneCount = goals.filter(goal => goal.status === 'done').length;
+      const time = fmtTime(item.processedAt || item.updatedAt || item.createdAt);
+      const origin = convTitle(item.conversationId);
+      const status = item.status === 'cancelled' ? 'cancelled' : 'done';
+      const completion = item.completionNote ? `<div class="req-note">${esc(item.completionNote)}</div>` : '';
+      return `<article class="req archived ${esc(status)}">
+        <div class="req-row">
+          <span class="req-no">${pad2(index + 1)}</span>
+          <div class="req-main">
+            <p class="req-text">${esc(item.input || '')}</p>
+            <div class="req-meta">
+              ${reqStateHtml(status)}
+              <span>目标 ${doneCount}/${goals.length}</span>
+              ${origin ? `<span class="dot"></span><span>来自 ${esc(origin)}</span>` : ''}
+              ${time ? `<span class="dot"></span><span>${esc(time)}</span>` : ''}
+            </div>
+          </div>
+          <div class="req-progress"><span>${status === 'done' ? 100 : 0}%</span><span class="bar"><i style="width:${status === 'done' ? 100 : 0}%"></i></span></div>
+        </div>
+        ${completion}
+        ${reports.length ? reports.map(reportHtml).join('') : ''}
+      </article>`;
+    }
     function renderHtml() {
       const raws = Array.isArray(board.rawRequirements) ? board.rawRequirements : [];
-      const goals = Array.isArray(board.goals) ? board.goals : [];
+      const activeGoals = Array.isArray(board.activeGoals) ? board.activeGoals : [];
+      const unfinishedGoals = Array.isArray(board.goals) ? board.goals : [];
+      const archivedRaws = Array.isArray(board.archivedRequirements) ? board.archivedRequirements : [];
       const allReports = Array.isArray(board.reports) ? board.reports : [];
       const goalsByReq = new Map();
-      for (const goal of goals) {
+      for (const goal of activeGoals) {
         const key = String(goal.rawRequirementId || '');
         if (!goalsByReq.has(key)) goalsByReq.set(key, []);
         goalsByReq.get(key).push(goal);
@@ -2594,8 +2638,15 @@
             </article>`;
           }).join('')
         : '<div class="empty">暂无需求</div>';
+      const archivedHtml = archivedRaws.length
+        ? archivedRaws.map((item, index) => archivedRowHtml(item, index)).join('')
+        : (archivedLoading ? '<div class="empty">读取中…</div>' : '<div class="empty">暂无归档需求</div>');
+      const archivedTotal = Math.max(Number(board.archivedTotal) || 0, archivedRaws.length);
+      const archivedFoot = board.archivedHasMore
+        ? `<div class="archived-foot"><button class="load-more" type="button" data-gv-load-archived${archivedLoading ? ' disabled' : ''}>${archivedLoading ? '加载中…' : '加载更多'}</button></div>`
+        : (archivedTotal > 0 ? `<div class="archived-end">已显示全部 ${archivedTotal} 条</div>` : '');
       const statusRank = { open: 0, doing: 1, blocked: 2, done: 3, cancelled: 4 };
-      const flatGoals = goals.slice().sort((a, b) => (
+      const flatGoals = unfinishedGoals.slice().sort((a, b) => (
         (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9)
         || (Number(b.priority) || 0) - (Number(a.priority) || 0)
         || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0)
@@ -2605,7 +2656,7 @@
             reqNo: reqNoById.get(goal.rawRequirementId) || '',
             reqTitle: reqTitleById.get(goal.rawRequirementId) || '',
           })).join('')
-        : '<div class="empty">暂无目标</div>';
+        : '<div class="empty">暂无未完成目标</div>';
       const looseReports = allReports.filter(report => !report.requirementId);
       const looseReportsHtml = looseReports.length
         ? `<div class="goal-loose-reports">${looseReports.map(reportHtml).join('')}</div>`
@@ -2624,7 +2675,8 @@
         </section>`;
       };
       return `${foldHtml('requirements', '需求', raws.length, '按归属展开目标', `${rawHtml}${looseReportsHtml}`)}
-        ${foldHtml('goals', '目标', goals.length, '所有链共享 · 自己认领', `<div class="goals-list">${goalsHtml}</div>`)}`;
+        ${foldHtml('archived', 'Archived', archivedTotal, '已完成 · 按时间排序', `${archivedHtml}${archivedFoot}`)}
+        ${foldHtml('goals', '目标', flatGoals.length, '所有链共享 · 自己认领', `<div class="goals-list">${goalsHtml}</div>`)}`;
     }
     function paint() {
       noticeEl.hidden = !notice;
@@ -2633,8 +2685,33 @@
       const goals = Array.isArray(board.goals) ? board.goals : [];
       if (statReqEl) statReqEl.textContent = `${raws.length} 需求`;
       if (statGoalEl) statGoalEl.textContent = `${goals.length} 目标`;
-      if (loaded) scrollEl.innerHTML = renderHtml();
-      else if (!loading) scrollEl.innerHTML = '<div class="empty">—</div>';
+      if (loaded) {
+        const previousScroll = scrollEl.scrollTop;
+        scrollEl.innerHTML = renderHtml();
+        scrollEl.scrollTop = previousScroll;
+      } else if (!loading) {
+        scrollEl.innerHTML = '<div class="empty">—</div>';
+      }
+    }
+    async function loadArchivedMore() {
+      if (archivedLoading || !board.archivedHasMore) return;
+      archivedLoading = true;
+      paint();
+      try {
+        const offset = (board.archivedRequirements || []).length;
+        const res = await api.getArchivedGoals(projectId, { offset, limit: 10 });
+        const more = Array.isArray(res?.archivedRequirements) ? res.archivedRequirements : [];
+        board.archivedRequirements = [...(board.archivedRequirements || []), ...more];
+        board.archivedTotal = Number(res?.archivedTotal) || board.archivedTotal;
+        board.archivedHasMore = res?.archivedHasMore === true;
+        board.conversations = { ...(board.conversations || {}), ...(res?.conversations || {}) };
+        notice = '';
+      } catch (error) {
+        notice = `归档需求加载失败：${error?.message || error}`;
+      } finally {
+        archivedLoading = false;
+        paint();
+      }
     }
     async function load() {
       const my = ++seq;
@@ -2642,13 +2719,19 @@
       try {
         const res = await api.getGoals(projectId);
         if (my !== seq) return;
+        const archived = Array.isArray(res?.archivedRequirements) ? res.archivedRequirements : [];
         board = {
           rawRequirements: Array.isArray(res?.rawRequirements) ? res.rawRequirements : [],
+          activeGoals: Array.isArray(res?.activeGoals) ? res.activeGoals : [],
           goals: Array.isArray(res?.goals) ? res.goals : [],
+          archivedRequirements: archived,
+          archivedTotal: Number(res?.archivedTotal) || archived.length,
+          archivedHasMore: res?.archivedHasMore === true,
           reports: Array.isArray(res?.reports) ? res.reports : [],
           conversations: res?.conversations || {},
         };
         loaded = true;
+        archivedLoading = false;
         notice = '';
       } catch (error) {
         if (my !== seq) return;
@@ -2674,6 +2757,12 @@
       load();
     });
     scrollEl.addEventListener('click', ev => {
+      const moreBtn = ev.target?.closest?.('[data-gv-load-archived]');
+      if (moreBtn) {
+        ev.preventDefault();
+        loadArchivedMore();
+        return;
+      }
       const btn = ev.target?.closest?.('[data-gv-fold]');
       if (!btn) return;
       const key = btn.dataset.gvFold;
@@ -2683,6 +2772,12 @@
       saveFolds();
       paint();
     });
+    scrollEl.addEventListener('scroll', () => {
+      if (folded.archived || archivedLoading || !board.archivedHasMore) return;
+      if (scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 140) {
+        loadArchivedMore();
+      }
+    }, { passive: true });
     api.subscribeEvents(event => {
       if (!event || !event.type) return;
       if (event.type === 'goals' || event.type === 'report') {

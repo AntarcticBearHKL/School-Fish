@@ -41,17 +41,6 @@
   floatingToolbarEl.setAttribute('aria-label', '节点工具条');
   if (chainPanel) chainPanel.appendChild(floatingToolbarEl);
 
-  const backgroundDockEl = document.createElement('div');
-  backgroundDockEl.className = 'background-dock';
-  backgroundDockEl.setAttribute('role', 'region');
-  backgroundDockEl.setAttribute('aria-label', '后台服务');
-  if (boardPanelEl) boardPanelEl.appendChild(backgroundDockEl);
-
-  const BG_CARD_HEIGHT = 180;
-  const BG_STACK_STEP = 58;
-  const BG_CHEVRON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>';
-  const BG_CHEVRON_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l6 6 6-6"/></svg>';
-
   let callbacks = {
     onSelect: () => {},
     onOpen: () => {},
@@ -96,11 +85,6 @@
   let popoverSandboxSeq = 0;
   let auxSelectedId = '';
   let floatingToolbarSig = '';
-  let backgroundDockSig = '';
-  let backgroundDockCollapsed = false;
-  let backgroundDockItems = [];
-  let backgroundDockSelected = new Set();
-  let backgroundDrag = null;
   let forkBlockId = '';
   let forkOrigin = null;
   let flashTimers = new Map();
@@ -790,7 +774,6 @@
       scrollEl.scrollTop = previousScroll;
     }
 
-    renderBackgroundDock((allBlocks || []).filter(block => block && block.kind === 'background' && String(block.status || 'running') === 'running'), selectedSet);
     updateFloatingToolbar();
     try { YAH.board?.render?.(); } catch (_) {}
   }
@@ -894,111 +877,6 @@
     else if (btn.dataset.openWorktree) callbacks.onOpenWorktree(btn.dataset.openWorktree || ownerId);
     else if (btn.dataset.openReport) callbacks.onOpenReport(btn.dataset.openReport || ownerId);
     else if (btn.dataset.openBlock) callbacks.onOpen(btn.dataset.openBlock || ownerId);
-  });
-
-  /* ---------------- background services dock ---------------- */
-  function renderBackgroundDock(list, selected) {
-    const items = (Array.isArray(list) ? list.slice() : []).sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
-    backgroundDockItems = items;
-    backgroundDockSelected = selected || new Set();
-    const sig = [
-      backgroundDockCollapsed ? 'c' : 'e',
-      ...items.map(block => [
-        block.id,
-        block.status,
-        block.inputMeta?.background?.note,
-        block.inputMeta?.background?.command,
-        block.inputMeta?.background?.cwd,
-        block.inputMeta?.background?.pid,
-        block.inputMeta?.background?.port,
-        block.inputMeta?.worktreeBranch,
-        selected?.has(block.id) ? 1 : 0,
-      ].join('~')),
-    ].join('|');
-    if (sig === backgroundDockSig) return;
-    backgroundDockSig = sig;
-    if (!items.length) {
-      backgroundDockEl.classList.remove('active', 'collapsed');
-      backgroundDockEl.innerHTML = '';
-      return;
-    }
-    const { esc } = YAH.dom;
-    const stackHeight = BG_CARD_HEIGHT + (items.length - 1) * BG_STACK_STEP;
-    const cards = backgroundDockCollapsed ? '' : items.map((block, index) => {
-      const isSelected = !!selected?.has(block.id);
-      return `<div class="background-card${isSelected ? ' selected' : ''}" data-background-id="${esc(block.id)}" style="top:${index * BG_STACK_STEP}px;--bg-z:${index + 1}" role="button" tabindex="0" aria-label="${esc(block.inputMeta?.background?.note || '后台服务')}">${YAH.nodeCard.backgroundCard(block)}</div>`;
-    }).join('');
-    const toggleTitle = backgroundDockCollapsed ? '展开后台服务' : '折叠后台服务';
-    const toggleIcon = backgroundDockCollapsed ? BG_CHEVRON_DOWN : BG_CHEVRON_UP;
-    backgroundDockEl.innerHTML = `<button class="background-dock-head" type="button" data-background-toggle aria-expanded="${backgroundDockCollapsed ? 'false' : 'true'}" title="${toggleTitle}" aria-label="${toggleTitle}"><span class="background-dock-title">后台服务</span><span class="background-dock-count">${items.length}</span>${toggleIcon}</button>${backgroundDockCollapsed ? '' : `<div class="background-stack" style="height:${stackHeight}px">${cards}</div>`}`;
-    backgroundDockEl.classList.toggle('collapsed', backgroundDockCollapsed);
-    backgroundDockEl.classList.add('active');
-  }
-  function beginBackgroundDrag(card, ev) {
-    if (ev.button !== 0) return;
-    if (backgroundDrag) endBackgroundDrag();
-    backgroundDrag = { card, pointerId: ev.pointerId, sx: ev.clientX, sy: ev.clientY, moved: false };
-  }
-  function moveBackgroundDrag(ev) {
-    if (!backgroundDrag || ev.pointerId !== backgroundDrag.pointerId) return;
-    const dx = ev.clientX - backgroundDrag.sx;
-    const dy = ev.clientY - backgroundDrag.sy;
-    if (!backgroundDrag.moved) {
-      if (Math.hypot(dx, dy) < 4) return;
-      backgroundDrag.moved = true;
-      backgroundDrag.card.classList.add('background-card-dragging');
-      document.body.classList.add('background-dragging-active');
-    }
-    ev.preventDefault();
-    backgroundDrag.card.style.transform = `translate(${dx}px, ${dy}px)`;
-  }
-  function endBackgroundDrag() {
-    if (!backgroundDrag) return;
-    const drag = backgroundDrag;
-    backgroundDrag = null;
-    if (!drag.moved) return;
-    drag.card.style.transform = '';
-    drag.card.classList.remove('background-card-dragging');
-    document.body.classList.remove('background-dragging-active');
-  }
-  window.addEventListener('pointermove', moveBackgroundDrag, { passive: false });
-  window.addEventListener('pointerup', endBackgroundDrag);
-  window.addEventListener('pointercancel', endBackgroundDrag);
-  window.addEventListener('blur', endBackgroundDrag);
-  backgroundDockEl.addEventListener('pointerdown', ev => {
-    ev.stopPropagation();
-    if (ev.button !== 0) return;
-    const card = ev.target.closest?.('.background-card[data-background-id]');
-    if (!card) return;
-    beginBackgroundDrag(card, ev);
-  });
-  backgroundDockEl.addEventListener('mousedown', ev => ev.stopPropagation());
-  backgroundDockEl.addEventListener('wheel', ev => ev.stopPropagation(), { passive: true });
-  backgroundDockEl.addEventListener('click', ev => {
-    ev.stopPropagation();
-    const toggle = ev.target.closest?.('[data-background-toggle]');
-    if (toggle) {
-      ev.preventDefault();
-      const selectedBg = backgroundDockItems.some(block => backgroundDockSelected?.has(block.id));
-      backgroundDockCollapsed = !backgroundDockCollapsed;
-      if (backgroundDockCollapsed && selectedBg) callbacks.onClearSelection?.();
-      renderBackgroundDock(backgroundDockItems, backgroundDockSelected);
-      return;
-    }
-    const card = ev.target.closest?.('[data-background-id]');
-    if (!card) return;
-    ev.preventDefault();
-    clearAuxSelection();
-    callbacks.onSelect(card.dataset.backgroundId, { additive: false });
-  });
-  backgroundDockEl.addEventListener('keydown', ev => {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    const card = ev.target.closest?.('[data-background-id]');
-    if (!card) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    clearAuxSelection();
-    callbacks.onSelect(card.dataset.backgroundId, { additive: false });
   });
 
   /* ---------------- fork composer ---------------- */
