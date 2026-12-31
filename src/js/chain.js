@@ -52,7 +52,6 @@
     onClearSelection: () => {},
     onOpenTaskSwitcher: () => {},
     onSwitchTask: () => {},
-    onCycleWorkspace: () => false,
     onTaskForked: () => {},
     onNewChain: () => {},
     onNewQuestion: () => {},
@@ -211,6 +210,16 @@
         status: chainStatusOf(entry.blocks),
         blocks: entry.blocks,
       });
+    }
+    let normalIndex = 0;
+    for (const chain of chains) {
+      const isMain = chain.root?.inputMeta?.mainChain === true || chain.root?.inputMeta?.workspaceMain === true;
+      chain.isMain = isMain;
+      if (isMain) chain.name = 'Main Chain';
+      else {
+        normalIndex += 1;
+        chain.name = `Chain ${normalIndex}`;
+      }
     }
     return chains;
   }
@@ -478,11 +487,11 @@
       return;
     }
     const { esc } = YAH.dom;
-    const title = taskTitle || 'Untitled Workspace';
     const ringSize = 2 * Math.PI * 6.5;
     const html = chains.map(chain => {
       const active = chain.id === chainId;
       const running = chain.status === 'running';
+      const title = chain.name || taskTitle || 'Chain';
       const branch = chain.branch || 'Unnamed branch';
       const colorStyle = chain.branchColor ? ` style="color:${esc(chain.branchColor)}"` : '';
       const sandbox = popoverSandboxOf(chain);
@@ -1136,9 +1145,20 @@
     try { YAH.sandbox?.close?.(); } catch (_) {}
     setChainPopover(!chainPopoverOpen);
   });
-  let workspaceWheelAccum = 0;
-  let workspaceWheelResetTimer = 0;
-  let workspaceWheelSwitchAt = 0;
+  function cycleChain(direction) {
+    const chains = currentChains.length ? currentChains : chainsOf(allBlocksOfActive());
+    if (chains.length < 2) return false;
+    const currentId = currentChainId || selectedChainId;
+    const index = chains.findIndex(chain => chain.id === currentId);
+    const step = direction < 0 ? -1 : 1;
+    const nextIndex = index < 0 ? 0 : (index + step + chains.length) % chains.length;
+    const next = chains[nextIndex];
+    if (!next || next.id === currentId) return false;
+    return selectChain(next.id);
+  }
+  let chainWheelAccum = 0;
+  let chainWheelResetTimer = 0;
+  let chainWheelSwitchAt = 0;
   chainHeadBtn?.addEventListener('wheel', ev => {
     if (ev.ctrlKey) return;
     const raw = Number(ev.deltaY) || 0;
@@ -1147,15 +1167,15 @@
     ev.stopPropagation();
     const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? window.innerHeight : 1;
     const now = performance.now();
-    workspaceWheelAccum += raw * unit;
-    clearTimeout(workspaceWheelResetTimer);
-    workspaceWheelResetTimer = setTimeout(() => { workspaceWheelAccum = 0; }, 160);
-    if (Math.abs(workspaceWheelAccum) < 30) return;
-    if (now - workspaceWheelSwitchAt < 120) return;
-    const direction = workspaceWheelAccum > 0 ? 1 : -1;
-    workspaceWheelAccum = 0;
-    workspaceWheelSwitchAt = now;
-    callbacks.onCycleWorkspace?.(direction);
+    chainWheelAccum += raw * unit;
+    clearTimeout(chainWheelResetTimer);
+    chainWheelResetTimer = setTimeout(() => { chainWheelAccum = 0; }, 160);
+    if (Math.abs(chainWheelAccum) < 30) return;
+    if (now - chainWheelSwitchAt < 120) return;
+    const direction = chainWheelAccum > 0 ? 1 : -1;
+    chainWheelAccum = 0;
+    chainWheelSwitchAt = now;
+    cycleChain(direction);
   }, { passive: false });
   chainHeadBtn?.addEventListener('keydown', ev => {
     if (ev.target !== chainHeadBtn) return;

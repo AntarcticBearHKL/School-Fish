@@ -381,24 +381,6 @@
     YAH.questionDrawer.render();
   }
 
-  function cycleWorkspace(direction) {
-    const projectId = S.activeProjectId || S.conversation?.projectId || '';
-    const project = (S.projects || []).find(item => item.id === projectId)
-      || (S.activeConversationId ? findRootInProjects(S.activeConversationId)?.project : null);
-    const roots = Array.isArray(project?.roots) ? project.roots : [];
-    if (roots.length < 2) return false;
-    const currentId = S.activeConversationId || S.conversation?.id || '';
-    const currentIndex = roots.findIndex(root => root.id === currentId);
-    const step = direction < 0 ? -1 : 1;
-    const nextIndex = currentIndex < 0
-      ? (step > 0 ? 0 : roots.length - 1)
-      : (currentIndex + step + roots.length) % roots.length;
-    const next = roots[nextIndex];
-    if (!next || next.id === currentId) return false;
-    selectConversation(next.id);
-    return true;
-  }
-
   async function switchToTask(conversationId, blockId = '') {
     if (!conversationId) return;
     if (conversationId !== S.activeConversationId) await selectConversation(conversationId);
@@ -1178,7 +1160,6 @@
     onDropAgent: (agentId, agentName) => addAgentToCanvas(agentId, agentName),
     onOpenTaskSwitcher: () => YAH.taskSwitcher?.open?.(),
     onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
-    onCycleWorkspace: direction => cycleWorkspace(direction),
     onTaskForked: res => handleTaskForked(res),
     onNewChain: () => createChain(),
     onNewQuestion: () => openSpace(),
