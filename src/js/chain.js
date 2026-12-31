@@ -340,7 +340,13 @@
   }
 
   function setHeader(conv, allBlocks, currentChain) {
-    if (taskTitleEl) taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || 'Untitled Workspace') : 'No workspace selected';
+    if (taskTitleEl) {
+      const workspaceName = conv ? (conv.title || conv.requirementInput || 'Untitled Workspace') : '';
+      const chainName = currentChain?.name || '';
+      taskTitleEl.textContent = conv
+        ? (chainName ? `${workspaceName} / ${chainName}` : workspaceName)
+        : 'No workspace selected';
+    }
     if (chainBranchEl) {
       chainBranchEl.textContent = currentChain ? (currentChain.branch || '—') : '—';
       chainBranchEl.style.color = currentChain?.branchColor || '';

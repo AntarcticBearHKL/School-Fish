@@ -126,7 +126,20 @@ function ensureBaseLayout() {
 }
 
 function ensureProjectGit(project) {
-  const workspace = workspaceDirFor(project);
+  let workspace = workspaceDirFor(project);
+  if (!workspace) {
+    const requested = (Array.isArray(project?.directories) ? project.directories : [])
+      .map(value => String(value || '').trim())
+      .find(Boolean);
+    if (requested) {
+      try {
+        fs.mkdirSync(path.resolve(requested), { recursive: true });
+        workspace = path.resolve(requested);
+      } catch (error) {
+        console.error(`project directory creation failed for ${requested}:`, error?.message || error);
+      }
+    }
+  }
   if (!workspace) return { workspaceDir: null, gitDir: null, initialized: false };
   const gitDir = path.join(workspace, '.git');
   if (fs.existsSync(gitDir)) return { workspaceDir: workspace, gitDir, initialized: false };
