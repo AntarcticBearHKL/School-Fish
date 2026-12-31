@@ -95,6 +95,16 @@
     const id = String(goal.claimedByConversationId || '').trim();
     return id ? (convTitle(id) || id) : '';
   }
+  function testBundleMeta(goal) {
+    const bundle = String(goal.testBundle || '').trim();
+    if (!bundle) return '';
+    const locked = String(goal.testBundleWorkspaceId || '').trim();
+    return locked ? `Test bundle ${bundle} · ${convTitle(locked) || locked}` : `Test bundle ${bundle}`;
+  }
+  function withTestBundle(goal, meta) {
+    const bundle = testBundleMeta(goal);
+    return bundle ? `${meta} · ${bundle}` : meta;
+  }
   function reqDisplayStatus(raw, linkedGoals) {
     if (raw.status === 'done') return 'done';
     if (raw.status === 'cancelled') return 'cancelled';
@@ -116,19 +126,23 @@
   }
   function goalNestedMeta(goal) {
     const ws = claimedWorkspace(goal);
-    if (goal.status === 'done') return ws ? `Done · ${ws}` : 'Done';
-    if (goal.status === 'doing') return ws ? `In progress · claimed by ${ws}` : 'In progress';
-    if (goal.status === 'open') return 'Open';
-    return goalStatusLabel(goal.status);
+    let meta = '';
+    if (goal.status === 'done') meta = ws ? `Done · ${ws}` : 'Done';
+    else if (goal.status === 'doing') meta = ws ? `In progress · claimed by ${ws}` : 'In progress';
+    else if (goal.status === 'open') meta = 'Open';
+    else meta = goalStatusLabel(goal.status);
+    return withTestBundle(goal, meta);
   }
   function goalFlatMeta(goal) {
     const ws = claimedWorkspace(goal);
     const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
     const taskPart = tasks.length ? ` · ${tasks.length} tasks` : '';
-    if (goal.status === 'done') return `${ws ? `Done in ${ws}` : 'Done'}${taskPart}`;
-    if (goal.status === 'doing') return `${ws ? `Claimed by ${ws}` : 'In progress'}${taskPart}`;
-    if (goal.status === 'open') return `Open${taskPart}`;
-    return `${goalStatusLabel(goal.status)}${taskPart}`;
+    let meta = '';
+    if (goal.status === 'done') meta = `${ws ? `Done in ${ws}` : 'Done'}${taskPart}`;
+    else if (goal.status === 'doing') meta = `${ws ? `Claimed by ${ws}` : 'In progress'}${taskPart}`;
+    else if (goal.status === 'open') meta = `Open${taskPart}`;
+    else meta = `${goalStatusLabel(goal.status)}${taskPart}`;
+    return withTestBundle(goal, meta);
   }
   function reportHtml(report) {
     return `<details class="req-report">

@@ -9,6 +9,25 @@ const RAW_STATUSES = ['pending', 'planned', 'doing', 'done', 'cancelled'];
 const GOAL_STATUSES = ['open', 'doing', 'done', 'blocked', 'cancelled'];
 const OPEN_GOAL_STATUSES = ['open', 'doing', 'blocked'];
 
+function normalizeTestBundle(value) {
+  return clip(String(value || '').replace(/\s+/g, ' ').trim(), 120);
+}
+
+function maybeUnlockTestBundle(bundle) {
+  if (!bundle || !bundle.testBundle) return;
+  const db = getDb();
+  const active = db.prepare(`SELECT 1 AS x FROM goals
+    WHERE project_id = ? AND raw_requirement_id = ? AND test_bundle_id = ?
+      AND status IN ('doing', 'done') LIMIT 1`).get(
+    String(bundle.projectId || ''), String(bundle.rawRequirementId || ''), String(bundle.testBundle || '')
+  );
+  if (active) return;
+  db.prepare(`UPDATE goals SET test_bundle_workspace_id = ''
+    WHERE project_id = ? AND raw_requirement_id = ? AND test_bundle_id = ?`).run(
+    String(bundle.projectId || ''), String(bundle.rawRequirementId || ''), String(bundle.testBundle || '')
+  );
+}
+
 function rawFromRow(row) {
   if (!row) return null;
   return {
@@ -42,6 +61,8 @@ function goalFromRow(row) {
     progressNote: row.progress_note || '',
     dependsOn: parseArray(row.depends_on, []).map(String).filter(Boolean),
     sourceBlockId: row.source_block_id || '',
+    testBundle: row.test_bundle_id || '',
+    testBundleWorkspaceId: row.test_bundle_workspace_id || '',
     claimedByChainId: row.claimed_by_chain_id || '',
     claimedByConversationId: row.claimed_by_conversation_id || '',
     claimedByBlockId: row.claimed_by_block_id || '',
@@ -75,7 +96,7 @@ function createRawRequirement(input = {}) {
     conversationId,
     rawRequirementId: id,
     title: 'Analyze Requirement',
-    description: 'Read this raw requirement, break it down into clear, decoupled goals, and write them back to the goal board with add_goals; when done, complete this goal with complete_goal.',
+    description: 'Read this raw requirement, split it into the smallest independently testable functional goals, mark which goals must be tested together with testBundle, and add them with add_goals; then complete this goal with complete_goal.',
     sourceBlockId: String(input.sourceBlockId || ''),
   });
   return getRawRequirement(id);
@@ -174,14 +195,15 @@ function createGoal(input = {}) {
   const status = GOAL_STATUSES.includes(String(input.status || '')) ? String(input.status) : 'open';
   const progress = status === 'done' ? 100 : Math.max(0, Math.min(100, Number(input.progress) || 0));
   const progressNote = clip(String(input.progressNote || '').trim(), 2000);
+  const testBundle = normalizeTestBundle(input.testBundle !== undefined ? input.testBundle : input.testBundleId);
   const id = newId('goal');
   const ts = now();
   getDb().prepare(`INSERT INTO goals
-      (id, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, progress, progress_note, depends_on, source_block_id, created_at, updated_at, completed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      (id, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, progress, progress_note, depends_on, source_block_id, test_bundle_id, test_bundle_workspace_id, created_at, updated_at, completed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     id, projectId, conversationId, raw ? raw.id : '', String(input.parentGoalId || ''), title, description,
     status, Number(input.priority) || 0, progress, progressNote, JSON.stringify(dependsOn), String(input.sourceBlockId || ''),
-    ts, ts, status === 'done' ? ts : null
+    testBundle, '', ts, ts, status === 'done' ? ts : null
   );
   if (rawRequirementId) {
     try { syncRequirementStatus(rawRequirementId); } catch (_) {}
@@ -210,19 +232,50 @@ function updateGoal(id, patch = {}) {
   const ts = now();
   const completedAt = status === 'done' ? (current.completedAt || ts) : null;
   const clearClaim = status === 'open';
+  const nextRawRequirementId = patch.rawRequirementId !== undefined
+    ? String(patch.rawRequirementId || '')
+    : current.rawRequirementId;
+  const nextTestBundle = patch.testBundle !== undefined
+    ? normalizeTestBundle(patch.testBundle)
+    : current.testBundle;
+  let nextBundleWorkspaceId = current.testBundleWorkspaceId;
+  const bundleChanged = nextTestBundle !== current.testBundle || nextRawRequirementId !== current.rawRequirementId;
+  if (bundleChanged) {
+    nextBundleWorkspaceId = '';
+    if (nextTestBundle) {
+      const lockRow = getDb().prepare(`SELECT test_bundle_workspace_id FROM goals
+        WHERE project_id = ? AND raw_requirement_id = ? AND test_bundle_id = ? AND id != ? AND test_bundle_workspace_id != ''
+        LIMIT 1`).get(current.projectId, nextRawRequirementId, nextTestBundle, current.id);
+      nextBundleWorkspaceId = lockRow?.test_bundle_workspace_id || '';
+      if (!nextBundleWorkspaceId && (status === 'doing' || status === 'done')) {
+        nextBundleWorkspaceId = current.claimedByConversationId || '';
+      }
+    }
+  }
   getDb().prepare(`UPDATE goals SET
-      title = ?, description = ?, status = ?, priority = ?, progress = ?, progress_note = ?, depends_on = ?, parent_goal_id = ?, raw_requirement_id = ?, completed_at = ?, updated_at = ?${clearClaim ? ", claimed_by_chain_id = '', claimed_by_conversation_id = '', claimed_by_block_id = '', claimed_at = NULL, lease_expires_at = NULL" : ''}
+      title = ?, description = ?, status = ?, priority = ?, progress = ?, progress_note = ?, depends_on = ?, parent_goal_id = ?, raw_requirement_id = ?, test_bundle_id = ?, test_bundle_workspace_id = ?, completed_at = ?, updated_at = ?${clearClaim ? ", claimed_by_chain_id = '', claimed_by_conversation_id = '', claimed_by_block_id = '', claimed_at = NULL, lease_expires_at = NULL" : ''}
     WHERE id = ?`).run(
     title, description, status, priority, progress, progressNote, JSON.stringify(dependsOn),
     patch.parentGoalId !== undefined ? String(patch.parentGoalId || '') : current.parentGoalId,
-    patch.rawRequirementId !== undefined ? String(patch.rawRequirementId || '') : current.rawRequirementId,
+    nextRawRequirementId, nextTestBundle, nextBundleWorkspaceId,
     completedAt, ts, current.id
   );
   const updated = getGoal(current.id);
   if (updated?.rawRequirementId) {
     try { syncRequirementStatus(updated.rawRequirementId); } catch (_) {}
   }
-  return updated;
+  if (bundleChanged && current.testBundle) {
+    maybeUnlockTestBundle({
+      projectId: current.projectId,
+      rawRequirementId: current.rawRequirementId,
+      testBundle: current.testBundle,
+    });
+  }
+  if (clearClaim && updated?.testBundle) maybeUnlockTestBundle(updated);
+  if (nextRawRequirementId !== current.rawRequirementId && current.rawRequirementId) {
+    try { syncRequirementStatus(current.rawRequirementId); } catch (_) {}
+  }
+  return getGoal(current.id);
 }
 
 /* ---------------- claim / release / complete ---------------- */
@@ -242,6 +295,22 @@ function claimGoal(goalId, input = {}) {
   }
   if (current.status === 'doing' && current.claimedByChainId && current.claimedByChainId !== chainId) {
     throw new Error(`Goal is already claimed by another chain (${current.claimedByChainId})`);
+  }
+  if (current.testBundle) {
+    const lockedWorkspaceId = current.testBundleWorkspaceId;
+    if (lockedWorkspaceId && lockedWorkspaceId !== conversationId) {
+      const lockedRow = lockedWorkspaceId
+        ? getDb().prepare('SELECT title FROM conversations WHERE id = ?').get(lockedWorkspaceId)
+        : null;
+      const lockedName = lockedRow?.title || lockedWorkspaceId;
+      throw new Error(`Goal is in test bundle "${current.testBundle}", which is locked to ${lockedName}; only chains in that workspace may claim it`);
+    }
+    if (!lockedWorkspaceId && conversationId) {
+      getDb().prepare(`UPDATE goals SET test_bundle_workspace_id = ?
+        WHERE project_id = ? AND raw_requirement_id = ? AND test_bundle_id = ?`).run(
+        conversationId, current.projectId, current.rawRequirementId, current.testBundle
+      );
+    }
   }
   const ts = now();
   const leaseMs = Math.max(60000, Number(input.leaseMs) || DEFAULT_CLAIM_LEASE_MS);
@@ -278,6 +347,8 @@ function releaseGoal(goalId, input = {}) {
       status = 'open', claimed_by_chain_id = '', claimed_by_conversation_id = '', claimed_by_block_id = '',
       claimed_at = NULL, lease_expires_at = NULL, updated_at = ?
     WHERE id = ?`).run(ts, current.id);
+  const released = getGoal(current.id);
+  if (released?.testBundle) maybeUnlockTestBundle(released);
   return getGoal(current.id);
 }
 
@@ -321,7 +392,11 @@ function releaseExpiredGoalClaims(nowTs = now()) {
     db.prepare(`UPDATE goals SET status = 'open', claimed_by_chain_id = '', claimed_by_conversation_id = '',
         claimed_by_block_id = '', claimed_at = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`).run(ts, row.id);
     const goal = getGoal(row.id);
-    if (goal) released.push(goal);
+    if (goal) {
+      if (goal.testBundle) maybeUnlockTestBundle(goal);
+      const fresh = getGoal(row.id);
+      if (fresh) released.push(fresh);
+    }
   }
   return released;
 }
@@ -507,6 +582,7 @@ function decorateRawRequirement(raw, goals, reports) {
     progress,
     goals: linkedGoals.map(goal => ({
       id: goal.id, title: goal.title, status: goal.status, progress: goal.progress, progressNote: goal.progressNote,
+      testBundle: goal.testBundle, testBundleWorkspaceId: goal.testBundleWorkspaceId,
     })),
     reports: reports.filter(report => report.requirementId === raw.id),
   };
@@ -654,6 +730,7 @@ module.exports = {
   GOAL_STATUSES,
   OPEN_GOAL_STATUSES,
   DEFAULT_CLAIM_LEASE_MS,
+  normalizeTestBundle,
   createRawRequirement,
   getRawRequirement,
   listRawRequirements,

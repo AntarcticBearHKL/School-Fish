@@ -187,12 +187,15 @@ function createChainMergeRequest(conversationId, chain, options = {}) {
   const chainHead = gitOps.revParse(info.path, `refs/heads/${chainBranch}`) || '';
   if (!chainHead) return null;
   const workspaceHead = gitOps.revParse(info.path, 'HEAD') || '';
-  if (options.skipMerged && chain.inputMeta?.mergedIntoWorkspace && workspaceHead && gitOps.isAncestor(info.path, chainHead, workspaceHead)) {
-    return null;
-  }
+  if (!workspaceHead) return null;
+  // The system decides directly whether there is anything to merge: only a
+  // chain branch with commits not yet contained in the workspace branch gets
+  // a merge request/task. Already-integrated chains create no task at all.
+  if (gitOps.isAncestor(info.path, chainHead, workspaceHead)) return null;
   const latest = store.latestRequestForSource(cid, 'merge_chain', chain.id);
-  if (!options.force && latest && latest.sourceHead === chainHead && latest.status !== 'cancelled') return null;
   if (!options.force && store.hasOpenRequest(cid, 'merge_chain', chain.id)) return null;
+  if (!options.force && latest && latest.sourceHead === chainHead
+    && ['done', 'skipped'].includes(latest.status)) return null;
   const meta = chain.inputMeta || {};
   const chainTitle = String(meta.title || meta.question || meta.agentName || chain.id);
   const workspaceBranch = info.branch || projectLayout.conversationWorkspaceBranch(conversation);
@@ -240,11 +243,39 @@ function checkAndQueueMerges(conversationId, options = {}) {
 function backfillIdleChainRequests() {
   for (const { conversation } of allNormalWorkspaces()) {
     try {
-      checkAndQueueMerges(conversation.id, { skipMerged: true });
+      checkAndQueueMerges(conversation.id);
     } catch (error) {
       console.error(`merge request backfill failed for ${conversation.id}:`, error?.message || error);
     }
   }
+}
+
+// Re-check a merge request against the live branch state. Used by the Main
+// Chain heartbeat before dispatch so stale queued requests never spawn a task
+// when the system sees the chain has no unmerged commits (or is gone).
+function inspectMergeRequest(request) {
+  if (!request || request.requestType !== 'merge_chain') return { needed: true };
+  const cid = String(request.workspaceId || '').trim();
+  const row = cid ? store.getConversationRow(cid) : null;
+  const project = row ? store.getProject(row.project_id) : null;
+  if (!row || !project || project.kind === 'rhsi') return { needed: false, reason: 'Workspace or project no longer exists' };
+  const payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
+  let info = null;
+  try {
+    info = worktrees.ensureWorkspaceReady(project, { id: row.id, title: row.title || '', projectId: row.project_id }, store.listProjects());
+  } catch (_) { info = null; }
+  if (!info?.path) return { needed: false, reason: 'Workspace clone is unavailable' };
+  const chain = payload.chainId ? store.getBlock(payload.chainId, { compact: true }) : null;
+  const branch = String(payload.chainBranch || (chain ? chainBranchOf(cid, chain) : '') || request.sourceBranch || '').trim();
+  if (!branch) return { needed: false, reason: 'Chain branch is missing from the request' };
+  const chainHead = gitOps.revParse(info.path, `refs/heads/${branch}`) || '';
+  if (!chainHead) return { needed: false, reason: `Chain branch ${branch} no longer exists` };
+  const workspaceHead = gitOps.revParse(info.path, 'HEAD') || '';
+  if (!workspaceHead) return { needed: false, reason: 'Workspace branch is unavailable' };
+  if (gitOps.isAncestor(info.path, chainHead, workspaceHead)) {
+    return { needed: false, reason: `Chain branch ${branch} has no unmerged changes` };
+  }
+  return { needed: true, chainHead, workspaceHead, branch };
 }
 
 function missingChainsForWorkspace(conversationId) {
@@ -488,13 +519,34 @@ function pump(conversationId) {
       finalizeMainChainTask(task);
     }
     if (activeMainTask(cid)) return;
-    const pending = store.listRequests(cid, { status: 'pending', limit: 1 });
-    if (!pending.length) return;
+    const pending = store.listRequests(cid, { status: 'pending', limit: 50 });
+    let next = null;
+    for (const request of pending) {
+      if (request.requestType === 'merge_chain') {
+        const state = inspectMergeRequest(request);
+        if (!state.needed) {
+          store.updateRequest(request.id, {
+            status: 'skipped',
+            result: state.reason || 'No unmerged changes',
+            error: '',
+            endedAt: Date.now(),
+          });
+          continue;
+        }
+        const payload = { ...(request.payload || {}), chainHead: state.chainHead, workspaceHead: state.workspaceHead };
+        const refreshed = store.updateRequest(request.id, { payload });
+        next = refreshed || request;
+        break;
+      }
+      next = request;
+      break;
+    }
+    if (!next) return;
     try {
-      dispatchRequest(pending[0]);
+      dispatchRequest(next);
     } catch (error) {
       const message = String(error?.message || error);
-      store.updateRequest(pending[0].id, { status: 'error', error: message, endedAt: Date.now() });
+      store.updateRequest(next.id, { status: 'error', error: message, endedAt: Date.now() });
       console.error(`main chain request failed to start for ${cid}:`, message);
     }
   } catch (error) {
@@ -553,9 +605,9 @@ function onTaskTerminal(block) {
     setImmediate(() => pump(block.conversationId));
     return;
   }
-  // A normal work-chain task finished: when the chain becomes idle, queue a
-  // merge request for this workspace's Main Chain (even if there are no new
-  // commits yet; the merge task will verify whether it is already integrated).
+  // A normal work-chain task finished: when the chain becomes idle the system
+  // checks its branch directly and queues a merge request only if there are
+  // unmerged commits in the workspace clone.
   try {
     checkAndQueueMerges(block.conversationId);
   } catch (error) {

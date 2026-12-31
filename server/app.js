@@ -509,7 +509,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const current = store.getGoal(segments[2]);
     if (!current) throw Object.assign(new Error('goal not found'), { status: 404 });
     const patch = {};
-    for (const key of ['status', 'title', 'description', 'priority']) {
+    for (const key of ['status', 'title', 'description', 'priority', 'testBundle']) {
       if (body && Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key];
     }
     const goal = store.updateGoal(current.id, patch);
@@ -566,7 +566,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   }
   if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && segments[4] === 'integrate' && !segments[5] && method === 'POST') {
     const mainChain = require('./main-chain');
-    const queued = mainChain.checkAndQueueMerges(segments[2], { skipMerged: true });
+    const queued = mainChain.checkAndQueueMerges(segments[2]);
     return json(res, 200, { ok: true, queued, conversationId: segments[2] });
   }
   if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && segments[4] === 'merge' && !segments[5] && method === 'POST') {

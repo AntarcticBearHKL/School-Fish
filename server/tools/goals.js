@@ -36,7 +36,7 @@ function chainRootFor(ctx) {
 function goalBoardTool() {
   return {
     name: 'goal_board',
-    description: 'Read and update the project-shared goal board. All chains in all workspaces of a project share the same board. The board has rawRequirements (original requirements with status, progress, linked goals and reports) and goals (work units with status open/doing/done/blocked/cancelled, progress, claimedByChainId/claimedByConversationId, rawRequirementId, dependencies, linked tasks). Actions: "list" returns the whole project board plus your chain id and goals you currently claimed; "claim_goal" atomically claims one open goal for your chain; "release_goal" releases a goal you claimed; "complete_goal" marks a goal you claimed as done (and automatically marks its requirement done when all goals of that requirement are done); "add_goals" adds more goals under a requirement (defaults to the requirement of your currently claimed goal); "update_goal"/"update_goals" update goal status/progress/notes; "update_requirement"/"mark_requirement" update a raw requirement. Claim before completing, never touch a goal claimed by another chain, and use dispatch_tasks to implement claimed goals (except pure planning goals like analyzing a requirement).',
+    description: 'Read and update the project-shared goal board. All chains in all workspaces of a project share the same board. The board has rawRequirements (original requirements with status, progress, linked goals and reports) and goals (work units with status open/doing/done/blocked/cancelled, progress, claimedByChainId/claimedByConversationId, rawRequirementId, testBundle/testBundleWorkspaceId, dependencies, linked tasks). Goals sharing the same testBundle under a requirement must be tested together and are locked to one workspace once any of them is claimed; heartbeat only offers them to chains in that workspace and claim_goal rejects other workspaces. Actions: "list" returns the whole project board plus your chain id and goals you currently claimed; "claim_goal" atomically claims one open goal for your chain; "release_goal" releases a goal you claimed; "complete_goal" marks a goal you claimed as done (and automatically marks its requirement done when all goals of that requirement are done); "add_goals" adds more goals under a requirement (defaults to the requirement of your currently claimed goal) and accepts testBundle per goal; "update_goal"/"update_goals" update goal status/progress/notes/testBundle; "update_requirement"/"mark_requirement" update a raw requirement. Claim before completing, never touch a goal claimed by another chain, and use dispatch_tasks to implement claimed goals (except pure planning goals like analyzing a requirement).',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -78,12 +78,19 @@ function goalBoardTool() {
 
       if (action === 'list') {
         const current = board();
+        const annotate = list => (Array.isArray(list) ? list : []).map(goal => ({
+          ...goal,
+          claimableByCurrentWorkspace: !goal.testBundleWorkspaceId || goal.testBundleWorkspaceId === conversationId,
+        }));
+        const goals = annotate(current.goals);
         return {
           ok: true,
           ...current,
+          goals,
+          activeGoals: annotate(current.activeGoals),
           chainId,
           chainConversationId: conversationId,
-          myClaimedGoals: chainId ? current.goals.filter(goal => goal.status === 'doing' && goal.claimedByChainId === chainId) : [],
+          myClaimedGoals: chainId ? goals.filter(goal => goal.status === 'doing' && goal.claimedByChainId === chainId) : [],
         };
       }
 
@@ -167,6 +174,7 @@ function goalBoardTool() {
               priority: args?.priority,
               progress: args?.progress,
               progressNote: args?.progressNote,
+              testBundle: args?.testBundle !== undefined ? args.testBundle : args?.testBundleId,
             }];
         const activeClaim = defaultClaimedGoal();
         let defaultRawId = String(args?.rawRequirementId || activeClaim?.rawRequirementId || '').trim();
@@ -192,6 +200,7 @@ function goalBoardTool() {
           const dependsOn = (Array.isArray(item.dependsOn) ? item.dependsOn : [])
             .map(value => String(value || '').trim())
             .filter(value => value && findGoal(value));
+          const testBundle = item.testBundle !== undefined ? item.testBundle : item.testBundleId;
           const goal = store.createGoal({
             projectId,
             conversationId,
@@ -202,6 +211,7 @@ function goalBoardTool() {
             priority: item.priority,
             progress: item.progress,
             progressNote: item.progressNote,
+            testBundle,
             sourceBlockId,
           });
           if (goal) added.push(goal);
@@ -225,6 +235,8 @@ function goalBoardTool() {
           for (const key of ['status', 'title', 'description', 'priority', 'progress', 'progressNote']) {
             if (Object.prototype.hasOwnProperty.call(item, key)) patch[key] = item[key];
           }
+          if (Object.prototype.hasOwnProperty.call(item, 'testBundle')) patch.testBundle = item.testBundle;
+          else if (Object.prototype.hasOwnProperty.call(item, 'testBundleId')) patch.testBundle = item.testBundleId;
           if (patch.status) patch.status = cleanStatus(patch.status);
           if (patch.status && !store.GOAL_STATUSES.includes(patch.status)) throw new Error(`invalid goal status: ${patch.status}`);
           if (Array.isArray(item.dependsOn)) patch.dependsOn = item.dependsOn.map(String).filter(id => id && findGoal(id));

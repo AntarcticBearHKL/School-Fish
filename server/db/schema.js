@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 54;
+const SCHEMA_VERSION = 55;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -283,6 +283,8 @@ CREATE TABLE IF NOT EXISTS goals (
   progress_note TEXT NOT NULL DEFAULT '',
   depends_on TEXT NOT NULL DEFAULT '[]',
   source_block_id TEXT NOT NULL DEFAULT '',
+  test_bundle_id TEXT NOT NULL DEFAULT '',
+  test_bundle_workspace_id TEXT NOT NULL DEFAULT '',
   claimed_by_chain_id TEXT NOT NULL DEFAULT '',
   claimed_by_conversation_id TEXT NOT NULL DEFAULT '',
   claimed_by_block_id TEXT NOT NULL DEFAULT '',
@@ -1869,6 +1871,63 @@ function ensureSchema() {
         const rawCols = db.prepare('PRAGMA table_info(raw_requirements)').all().map(col => col.name);
         if (!rawCols.includes('completed_at')) db.exec('ALTER TABLE raw_requirements ADD COLUMN completed_at INTEGER');
         db.exec("UPDATE raw_requirements SET completed_at = COALESCE(updated_at, created_at) WHERE status IN ('done','cancelled') AND (completed_at IS NULL OR completed_at = 0)");
+      }
+      if (version > 0 && version < 55) {
+        // v55: test bundles on goals. Goals that must be tested together share
+        // a testBundle; the first claimed goal locks the bundle to that
+        // workspace so heartbeat only routes the bundle to chains there.
+        const goalCols = db.prepare('PRAGMA table_info(goals)').all().map(col => col.name);
+        if (!goalCols.includes('test_bundle_id')) db.exec("ALTER TABLE goals ADD COLUMN test_bundle_id TEXT NOT NULL DEFAULT ''");
+        if (!goalCols.includes('test_bundle_workspace_id')) db.exec("ALTER TABLE goals ADD COLUMN test_bundle_workspace_id TEXT NOT NULL DEFAULT ''");
+        db.exec('CREATE INDEX IF NOT EXISTS idx_goals_test_bundle ON goals(project_id, raw_requirement_id, test_bundle_id)');
+        const analyzeDescription = 'Read this raw requirement, split it into the smallest independently testable functional goals, mark which goals must be tested together with testBundle, and add them with add_goals; then complete this goal with complete_goal.';
+        db.prepare("UPDATE goals SET description = ? WHERE title = 'Analyze Requirement' AND status != 'done' AND status != 'cancelled'").run(analyzeDescription);
+        // Update the Orchestrator shared-goal-board prompt section to describe
+        // test bundle marking and workspace affinity, preserving other edits.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.orch' OR id LIKE 'agent.%.orch'`).all();
+        const changedSkillVersions = new Map();
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const nextItems = [];
+          let skipping = false;
+          for (const line of current) {
+            const text = String(line);
+            if (text.trim() === '## Shared Goal Board') { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text.trim())) skipping = false;
+            if (!skipping) nextItems.push(line);
+          }
+          nextItems.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          if (latest && JSON.stringify(current) === JSON.stringify(nextItems)) continue;
+          const nextVersion = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, nextVersion, latest?.name || 'Orchestrator', latest?.description || '',
+            serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'test bundles: mark goals that must be tested together and lock them to one workspace'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, row.id);
+          changedSkillVersions.set(row.id, nextVersion);
+        }
+        if (changedSkillVersions.size) {
+          const agentBlocks = db.prepare("SELECT id, skills FROM blocks WHERE kind = 'agent' AND skills IS NOT NULL AND skills != '[]' AND skills != ''").all();
+          for (const block of agentBlocks) {
+            let refs = [];
+            try { refs = JSON.parse(block.skills || '[]'); } catch (_) { refs = []; }
+            if (!Array.isArray(refs) || !refs.length) continue;
+            let changed = false;
+            const nextRefs = refs.map(ref => {
+              if (!ref || typeof ref !== 'object') return ref;
+              const nextVersion = changedSkillVersions.get(ref.id);
+              if (!nextVersion || Number(ref.version) === Number(nextVersion)) return ref;
+              changed = true;
+              return { ...ref, version: nextVersion };
+            });
+            if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
+          }
+        }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec('COMMIT');

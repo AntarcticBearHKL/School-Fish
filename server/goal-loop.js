@@ -42,10 +42,27 @@ function publishReleased(list) {
   }
 }
 
+function goalHeartbeatLine(goal, chain = null) {
+  const bundle = String(goal?.testBundle || '').trim();
+  let suffix = '';
+  if (bundle) {
+    const locked = String(goal.testBundleWorkspaceId || '').trim();
+    if (!locked) suffix = ` [test bundle: ${bundle}]`;
+    else if (chain && locked === chain.conversationId) suffix = ` [test bundle: ${bundle} · locked to current workspace]`;
+    else suffix = ` [test bundle: ${bundle} · locked to workspace ${locked}]`;
+  }
+  return `- ${goal.id} — ${goal.title}${suffix}`;
+}
+
+function goalEligibleForWorkspace(goal, workspaceId) {
+  const locked = String(goal?.testBundleWorkspaceId || '').trim();
+  return !locked || locked === String(workspaceId || '').trim();
+}
+
 function heartbeatMessage({ openGoals, myDoing, reminder, chain = null, project = null }) {
   const open = Array.isArray(openGoals) ? openGoals : [];
   const doing = Array.isArray(myDoing) ? myDoing : [];
-  const formatGoals = list => list.slice(0, 10).map(goal => `- ${goal.id} — ${goal.title}`).join('\n') || '(none)';
+  const formatGoals = list => list.slice(0, 10).map(goal => goalHeartbeatLine(goal, chain)).join('\n') || '(none)';
   return featurePrompts.renderFeaturePrompt('goal_heartbeat', {
     projectName: project?.name || '',
     workspaceTitle: chain?.conversationTitle || '',
@@ -148,10 +165,6 @@ function tick() {
       const openGoals = goals.filter(goal => goal.status === 'open');
       const doingGoals = goals.filter(goal => goal.status === 'doing');
       if (!openGoals.length && !doingGoals.length) continue;
-      const boardSignature = JSON.stringify({
-        open: openGoals.map(goal => goal.id).sort(),
-        doing: doingGoals.map(goal => `${goal.id}:${goal.claimedByChainId || ''}`).sort(),
-      });
 
       const blockCache = new Map();
       for (const chain of chains) {
@@ -162,6 +175,9 @@ function tick() {
           continue;
         }
         const myDoing = doingGoals.filter(goal => goal.claimedByChainId === chain.chainId);
+        // Test bundles locked to another workspace are not offered to this
+        // chain by heartbeat; the claim API enforces the same rule.
+        const eligibleOpen = openGoals.filter(goal => goalEligibleForWorkspace(goal, chain.conversationId));
         const lastWake = Number(lastWakeByChain.get(chain.chainId)) || 0;
         if (now - lastWake < WAKE_COOLDOWN_MS) continue;
 
@@ -183,7 +199,7 @@ function tick() {
           }
           idleReminderCounts.set(reminderKey, attempts + 1);
           try {
-            if (wakeChain(project, chain, { openGoals, myDoing, reminder: true })) {
+            if (wakeChain(project, chain, { openGoals: eligibleOpen, myDoing, reminder: true })) {
               lastWakeByChain.set(chain.chainId, now);
             }
           } catch (error) {
@@ -192,10 +208,14 @@ function tick() {
           continue;
         }
 
-        if (!openGoals.length) continue;
+        if (!eligibleOpen.length) continue;
+        const boardSignature = JSON.stringify({
+          open: eligibleOpen.map(goal => goal.id).sort(),
+          doing: doingGoals.map(goal => `${goal.id}:${goal.claimedByChainId || ''}:${goal.testBundleWorkspaceId || ''}`).sort(),
+        });
         if (chainSeenBoardSignature.get(chain.chainId) === boardSignature) continue;
         try {
-          if (wakeChain(project, chain, { openGoals, myDoing: [], reminder: false })) {
+          if (wakeChain(project, chain, { openGoals: eligibleOpen, myDoing: [], reminder: false })) {
             lastWakeByChain.set(chain.chainId, now);
             chainSeenBoardSignature.set(chain.chainId, boardSignature);
           }

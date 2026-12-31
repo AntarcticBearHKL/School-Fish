@@ -291,6 +291,9 @@ function dispatchTasks(parentBlockId, args = {}) {
       if (!goal || goal.projectId !== ctx.project.id) {
         throw Object.assign(new Error(`tasks[${i}].goalIds references a goal that does not exist or does not belong to the current project: ${goalId}`), { status: 400 });
       }
+      if (goal.testBundleWorkspaceId && goal.testBundleWorkspaceId !== parent.conversationId) {
+        throw Object.assign(new Error(`Goal ${goalId} is in test bundle "${goal.testBundle}", which is locked to workspace ${goal.testBundleWorkspaceId}; only chains in that workspace may work on it`), { status: 400 });
+      }
     }
   }
   if (!ctx.path || !ctx.worktreeId) throw Object.assign(new Error('current node has no worktree to fork subtasks from'), { status: 400 });

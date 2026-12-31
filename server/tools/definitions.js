@@ -386,7 +386,7 @@ const KNOWLEDGE_TOOLS = [
   ),
   fn(
     'goal_board',
-    'Read and update the project-shared goal board. All chains in all workspaces of a project see and share the same board. Every raw requirement automatically gets an open "Analyze Requirement" goal under it; any chain may claim that goal, decompose the requirement into more goals with add_goals (new goals appear under the requirement and in the flat goals list), and complete the analysis goal. Goals are the work units: chains look at the board themselves and claim one open goal with claim_goal, implement it (use dispatch_tasks for implementation), and finish it with complete_goal. When all goals of a requirement are done, the requirement is marked done automatically; adding a new goal to a done requirement reopens it. Actions: "list" returns the whole project board plus your chain id and your claimed goals; "claim_goal" atomically claims an open goal for your chain; "release_goal" releases a goal you claimed; "complete_goal" marks your claimed goal done (optional progressNote/note); "add_goals" adds goals under a requirement (defaults to the requirement of your currently claimed goal); "update_goal"/"update_goals" update goal fields; "update_requirement"/"mark_requirement" update raw requirement fields.',
+    'Read and update the project-shared goal board. All chains in all workspaces of a project see and share the same board. Every raw requirement automatically gets an open "Analyze Requirement" goal under it; any chain may claim that goal, decompose the requirement into more goals with add_goals (new goals appear under the requirement and in the flat goals list), and complete the analysis goal. Goals are the work units: chains look at the board themselves and claim one open goal with claim_goal, implement it (use dispatch_tasks for implementation), and finish it with complete_goal. When decomposing, apply minimal functional slicing and set testBundle on every implementation goal: goals that must be built, merged and tested together share the exact same testBundle value; independently testable goals use distinct values. A test bundle is locked to the workspace of the first claiming chain (shown as testBundleWorkspaceId); heartbeat only offers bundle goals to chains in that workspace, and claim_goal rejects claims from other workspaces so the workspace Main Chain can merge and test the bundle together. When all goals of a requirement are done, the requirement is marked done automatically; adding a new goal to a done requirement reopens it. Actions: "list" returns the whole project board plus your chain id and your claimed goals; "claim_goal" atomically claims an open goal for your chain; "release_goal" releases a goal you claimed; "complete_goal" marks your claimed goal done (optional progressNote/note); "add_goals" adds goals under a requirement (defaults to the requirement of your currently claimed goal) with testBundle per goal; "update_goal"/"update_goals" update goal fields including testBundle; "update_requirement"/"mark_requirement" update raw requirement fields.',
     {
       action: { type: 'string', enum: ['list', 'claim_goal', 'release_goal', 'complete_goal', 'add_goals', 'update_goal', 'update_goals', 'update_requirement', 'mark_requirement'], description: 'Board action (default list)' },
       goals: arr('For add_goals: list of goals to add', {
@@ -395,6 +395,7 @@ const KNOWLEDGE_TOOLS = [
           title: str('Short decoupled goal title'),
           description: str('What must be achieved, scope and acceptance criteria'),
           rawRequirementId: str('Optional raw requirement id this goal decomposes'),
+          testBundle: str('Test package name for this goal. Required for implementation goals: goals that must be tested together must use the exact same testBundle value; independently testable goals use distinct values. Omit for pure analysis/planning goals.'),
           dependsOn: arr('Optional goal ids this goal depends on', { type: 'string' }),
           priority: num('Optional priority (higher first)'),
           progress: num('Optional initial progress 0-100'),
@@ -411,6 +412,7 @@ const KNOWLEDGE_TOOLS = [
           progressNote: str('Analysis conclusion for this goal based on merged task results'),
           title: str('Optional new title'),
           description: str('Optional new description'),
+          testBundle: str('Optional new test bundle name (empty string clears it)'),
           dependsOn: arr('Optional goal ids this goal depends on', { type: 'string' }),
           priority: num('Optional priority (higher first)'),
         },
@@ -419,6 +421,7 @@ const KNOWLEDGE_TOOLS = [
       title: str('Single goal title for add_goals, or new title for update_goal'),
       description: str('Goal description'),
       rawRequirementId: str('Raw requirement id for add_goals (defaults to the requirement of your claimed goal)'),
+      testBundle: str('Test package name for a single goal added with add_goals, or new testBundle for update_goal'),
       goalId: str('Goal id for claim_goal / release_goal / complete_goal / update_goal'),
       note: str('Completion note for complete_goal'),
       requirementId: str('Raw requirement id for update_requirement / mark_requirement'),
