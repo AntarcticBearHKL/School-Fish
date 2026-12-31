@@ -201,11 +201,15 @@
 
   function configure(next) { callbacks = { ...callbacks, ...(next || {}) }; }
 
+  let rhsiSig = '';
   function renderRhsi(projects) {
     if (!rhsiEl) return;
     const state = YAH.state.state;
     const rhsiProject = projects.find(project => project.kind === 'rhsi');
-    if (!rhsiProject) { rhsiEl.innerHTML = ''; return; }
+    if (!rhsiProject) {
+      if (rhsiSig !== '') { rhsiSig = ''; rhsiEl.innerHTML = ''; }
+      return;
+    }
     const collapsed = collapsedProjects.has(rhsiProject.id);
     const automationActive = !!state.automationActive;
     const roots = (rhsiProject.roots || []).slice().sort((a, b) => {
@@ -223,7 +227,7 @@
         </button>
       </div>`;
     }).join('');
-    rhsiEl.innerHTML = `<section class="project-group${collapsed ? ' collapsed' : ''}" data-project="${esc(rhsiProject.id)}">
+    const html = `<section class="project-group${collapsed ? ' collapsed' : ''}" data-project="${esc(rhsiProject.id)}">
       <div class="project-row" data-open-project="${esc(rhsiProject.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(rhsiProject.directories?.join(' · ') || rhsiProject.name)}">
         <span class="project-name">${esc(rhsiProject.name)}</span>
         <div class="project-icons">
@@ -239,6 +243,65 @@
         ${rows}
       </div>
     </section>`;
+    if (html === rhsiSig) return;
+    rhsiSig = html;
+    rhsiEl.innerHTML = html;
+  }
+
+  // Keyed sidebar DOM: project sections and workspace rows are created once and
+  // patched in place. Streaming/project updates usually touch one row's count or
+  // active class instead of rebuilding every project/workspace/ring node.
+  const projectSections = new Map();
+  function createProjectSection(project) {
+    const section = document.createElement('section');
+    section.className = 'project-group';
+    section.dataset.project = project.id;
+    section.innerHTML = `<div class="project-row" data-open-project="${esc(project.id)}" aria-expanded="true">
+        <span class="project-name"></span>
+        <div class="project-icons">
+          <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
+          <button class="project-icon-btn" type="button" data-new-workspace="${esc(project.id)}" aria-label="New Workspace" data-tip="New Workspace">${ICONS.plus}</button>
+          <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="Environment Variables" data-tip="Environment Variables">${ICONS.env}</button>
+          <button class="project-icon-btn" type="button" data-goal-board="${esc(project.id)}" aria-label="Goal Board" data-tip="Goal Board">${ICONS.goal}</button>
+          <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="Long-Term Memory" data-tip="Long-Term Memory">${ICONS.memory}</button>
+        </div>
+      </div>
+      <div class="project-roots"></div>`;
+    return {
+      section,
+      header: section.querySelector('.project-row'),
+      nameEl: section.querySelector('.project-name'),
+      rootsEl: section.querySelector('.project-roots'),
+      rowEls: new Map(),
+      rowSigs: new Map(),
+    };
+  }
+
+  function rootRowHtml(root, active) {
+    const title = root.title || 'Untitled';
+    const branch = String(root.branch || '').trim();
+    const branchLabel = branch || '—';
+    const chainTotal = Math.max(0, Number(root.chainCount) || 0);
+    const workingChains = Math.max(0, Math.min(chainTotal, Number(root.workingChainCount) || 0));
+    const ratio = chainTotal > 0 ? workingChains / chainTotal : 0;
+    const radius = 7;
+    const circumference = 2 * Math.PI * radius;
+    const dashOffset = circumference * (1 - ratio);
+    const statsTitle = `${chainTotal} chain${chainTotal === 1 ? '' : 's'} · ${workingChains} working`;
+    const tip = `${title} / ${branchLabel}\n${statsTitle}`;
+    return `<div class="root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
+      <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(tip)}">
+        <span class="root-title">${esc(title)}</span>
+        <span class="root-branch${branch ? '' : ' empty'}" title="Chain branch: ${esc(branchLabel)}"><span class="root-branch-sep">/</span>${esc(branchLabel)}</span>
+        <span class="root-stats${workingChains > 0 ? ' working' : ''}${chainTotal ? '' : ' empty'}" title="${esc(statsTitle)}" aria-label="${esc(statsTitle)}">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle class="root-stats-track" cx="10" cy="10" r="${radius}"></circle>
+            <circle class="root-stats-fill" cx="10" cy="10" r="${radius}" style="stroke-dasharray:${circumference.toFixed(2)};stroke-dashoffset:${dashOffset.toFixed(2)}"></circle>
+          </svg>
+          <b>${chainTotal}</b>
+        </span>
+      </button>
+    </div>`;
   }
 
   function render() {
@@ -252,52 +315,57 @@
     if (pruned) saveCollapsedProjects();
     renderRhsi(projects);
     const normalProjects = projects.filter(project => project.kind !== 'rhsi');
-    projectsEl.innerHTML = normalProjects.length ? normalProjects.map(project => {
-      const roots = Array.isArray(project.roots) ? project.roots : [];
+    const desiredIds = new Set(normalProjects.map(project => project.id));
+    for (const [id, cached] of [...projectSections.entries()]) {
+      if (desiredIds.has(id)) continue;
+      cached.section.remove();
+      projectSections.delete(id);
+    }
+    normalProjects.forEach((project, index) => {
+      let cached = projectSections.get(project.id);
+      if (!cached) {
+        cached = createProjectSection(project);
+        projectSections.set(project.id, cached);
+      }
       const collapsed = collapsedProjects.has(project.id);
-      const rows = roots.map(root => {
+      cached.section.classList.toggle('collapsed', collapsed);
+      cached.header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      cached.header.title = project.directories?.join(' · ') || project.name || '';
+      if (cached.nameEl.textContent !== (project.name || '')) cached.nameEl.textContent = project.name || '';
+
+      const roots = Array.isArray(project.roots) ? project.roots : [];
+      const seen = new Set();
+      let rootIndex = 0;
+      for (const root of roots) {
+        seen.add(root.id);
         const active = !state.automationActive && root.id === state.activeConversationId;
-        const title = root.title || 'Untitled';
-        const branch = String(root.branch || '').trim();
-        const branchLabel = branch || '—';
-        const chainTotal = Math.max(0, Number(root.chainCount) || 0);
-        const workingChains = Math.max(0, Math.min(chainTotal, Number(root.workingChainCount) || 0));
-        const ratio = chainTotal > 0 ? workingChains / chainTotal : 0;
-        const radius = 7;
-        const circumference = 2 * Math.PI * radius;
-        const dashOffset = circumference * (1 - ratio);
-        const statsTitle = `${chainTotal} chain${chainTotal === 1 ? '' : 's'} · ${workingChains} working`;
-        const tip = `${title} / ${branchLabel}\n${statsTitle}`;
-        return `<div class="root-item${active ? ' active' : ''}" data-conversation-row="${esc(root.id)}">
-          <button class="root-row${active ? ' active' : ''}" type="button" data-conversation="${esc(root.id)}" title="${esc(tip)}">
-            <span class="root-title">${esc(title)}</span>
-            <span class="root-branch${branch ? '' : ' empty'}" title="Chain branch: ${esc(branchLabel)}"><span class="root-branch-sep">/</span>${esc(branchLabel)}</span>
-            <span class="root-stats${workingChains > 0 ? ' working' : ''}${chainTotal ? '' : ' empty'}" title="${esc(statsTitle)}" aria-label="${esc(statsTitle)}">
-              <svg viewBox="0 0 20 20" aria-hidden="true">
-                <circle class="root-stats-track" cx="10" cy="10" r="${radius}"></circle>
-                <circle class="root-stats-fill" cx="10" cy="10" r="${radius}" style="stroke-dasharray:${circumference.toFixed(2)};stroke-dashoffset:${dashOffset.toFixed(2)}"></circle>
-              </svg>
-              <b>${chainTotal}</b>
-            </span>
-          </button>
-        </div>`;
-      }).join('');
-      return `<section class="project-group${collapsed ? ' collapsed' : ''}" data-project="${esc(project.id)}">
-        <div class="project-row" data-open-project="${esc(project.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(project.directories?.join(' · ') || project.name)}">
-          <span class="project-name">${esc(project.name)}</span>
-          <div class="project-icons">
-            <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
-            <button class="project-icon-btn" type="button" data-new-workspace="${esc(project.id)}" aria-label="New Workspace" data-tip="New Workspace">${ICONS.plus}</button>
-            <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="Environment Variables" data-tip="Environment Variables">${ICONS.env}</button>
-            <button class="project-icon-btn" type="button" data-goal-board="${esc(project.id)}" aria-label="Goal Board" data-tip="Goal Board">${ICONS.goal}</button>
-            <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="Long-Term Memory" data-tip="Long-Term Memory">${ICONS.memory}</button>
-          </div>
-        </div>
-        <div class="project-roots">
-          ${rows}
-        </div>
-      </section>`;
-    }).join('') : '';
+        const html = rootRowHtml(root, active);
+        let rowEl = cached.rowEls.get(root.id);
+        if (!rowEl || cached.rowSigs.get(root.id) !== html) {
+          const template = document.createElement('template');
+          template.innerHTML = html.trim();
+          const next = template.content.firstElementChild;
+          if (!next) continue;
+          if (rowEl && rowEl.parentNode === cached.rootsEl) rowEl.replaceWith(next);
+          rowEl = next;
+          cached.rowEls.set(root.id, rowEl);
+          cached.rowSigs.set(root.id, html);
+        }
+        const current = cached.rootsEl.children[rootIndex];
+        if (current !== rowEl) cached.rootsEl.insertBefore(rowEl, current || null);
+        rootIndex += 1;
+      }
+      for (const [id, el] of [...cached.rowEls.entries()]) {
+        if (seen.has(id)) continue;
+        el.remove();
+        cached.rowEls.delete(id);
+        cached.rowSigs.delete(id);
+      }
+      while (cached.rootsEl.children.length > rootIndex) cached.rootsEl.lastElementChild.remove();
+      const currentSection = projectsEl.children[index];
+      if (currentSection !== cached.section) projectsEl.insertBefore(cached.section, currentSection || null);
+    });
+    while (projectsEl.children.length > normalProjects.length) projectsEl.lastElementChild.remove();
   }
 
   rhsiEl?.addEventListener('contextmenu', ev => {

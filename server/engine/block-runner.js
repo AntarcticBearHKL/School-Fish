@@ -13,27 +13,108 @@ const summaryJobs = require('./summary');
 const workIndex = require('../work-index');
 const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled']);
 
-const STREAM_FLUSH_MS = 100;
+const STREAM_FLUSH_MS = 250;
+const STREAM_STATS_MS = 500;
 
 function publishBlock(block) {
-  if (block) events.publish({ type: 'block', block });
+  if (!block) return;
+  // Terminal Blocks are immutable snapshots. Their process transcript stays
+  // in SQLite for the detail window, but is omitted from the SSE payload so a
+  // burst of finishing workers does not ship megabytes to every client.
+  const payload = TERMINAL_STATUSES.has(block.status) && Array.isArray(block.process) && block.process.length
+    ? { ...block, process: [] }
+    : block;
+  events.publish({ type: 'block', block: payload });
 }
 function publishProjects() {
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
+}
+
+function streamSnapshot(process) {
+  return (Array.isArray(process) ? process : []).map(item => ({
+    ref: item,
+    text: item && typeof item === 'object' && typeof item.text === 'string' ? item.text : null,
+    streaming: !!(item && typeof item === 'object' && item.streaming),
+    ms: item && typeof item === 'object' && item.ms !== undefined ? item.ms : undefined,
+  }));
+}
+
+// Build minimal edits against the last published transcript snapshot. Streamed
+// thinking/text is sent as appended deltas, newly added tool items are spliced
+// in only at the changed tail, and the whole Block is never re-serialized for
+// SSE during streaming.
+function diffStreamOps(previous, current) {
+  const ops = [];
+  const list = Array.isArray(current) ? current : [];
+  let prefix = 0;
+  while (prefix < previous.length && prefix < list.length && previous[prefix].ref === list[prefix]) {
+    const snap = previous[prefix];
+    const item = list[prefix];
+    if (snap.text !== null) {
+      const nextText = typeof item.text === 'string' ? item.text : '';
+      const nextStreaming = !!item.streaming;
+      const streamingChanged = snap.streaming !== nextStreaming;
+      const msChanged = item.ms !== snap.ms;
+      if (nextText !== snap.text) {
+        const op = nextText.startsWith(snap.text)
+          ? { op: 'update', index: prefix, append: nextText.slice(snap.text.length) }
+          : { op: 'update', index: prefix, text: nextText };
+        if (streamingChanged) op.streaming = nextStreaming;
+        if (msChanged) op.ms = item.ms;
+        ops.push(op);
+      } else if (streamingChanged || msChanged) {
+        const op = { op: 'update', index: prefix };
+        if (streamingChanged) op.streaming = nextStreaming;
+        if (msChanged) op.ms = item.ms;
+        ops.push(op);
+      }
+    }
+    prefix += 1;
+  }
+  if (prefix < previous.length || prefix < list.length) {
+    ops.push({
+      op: 'splice',
+      index: prefix,
+      deleteCount: previous.length - prefix,
+      items: list.slice(prefix),
+    });
+  }
+  return ops;
 }
 
 function createSaver(blockId, runtime) {
   let timer = null;
-  const flush = (publish = true) => {
+  let snapshot = streamSnapshot(runtime.process);
+  let lastStatsAt = 0;
+  const flush = (publish = true, options = {}) => {
     if (timer) { clearTimeout(timer); timer = null; }
-    store.updateBlock(blockId, { process: runtime.process });
-    store.recomputeBlockStats(blockId);
-    if (publish) publishBlock(store.getBlock(blockId));
+    const current = Array.isArray(runtime.process) ? runtime.process : [];
+    const ops = diffStreamOps(snapshot, current);
+    snapshot = streamSnapshot(current);
+    const updatedAt = store.updateBlockProcess(blockId, current);
+    const nowMs = Date.now();
+    const streamOnly = options?.streamOnly === true;
+    let stats = null;
+    if (!streamOnly || nowMs - lastStatsAt >= STREAM_STATS_MS) {
+      stats = store.recomputeBlockStats(blockId, { process: current });
+      lastStatsAt = nowMs;
+    }
+    if (publish && ops.length) {
+      events.publish({
+        type: 'block-stream',
+        blockId,
+        ops,
+        processCount: current.length,
+        updatedAt: updatedAt || nowMs,
+        ...(stats ? { stats } : {}),
+      });
+    }
+    return stats;
   };
   return {
     soon() {
       if (timer) return;
-      timer = setTimeout(() => { timer = null; flush(true); }, STREAM_FLUSH_MS);
+      timer = setTimeout(() => { timer = null; flush(true, { streamOnly: true }); }, STREAM_FLUSH_MS);
     },
     flush,
     cancel() { if (timer) { clearTimeout(timer); timer = null; } },
@@ -360,8 +441,7 @@ function finishDispatch(blockId, groupId, runtime) {
   delete meta.goalLoopGuard;
   delete meta.mergedMain;
   delete meta.mergedBranch;
-  const updated = store.updateBlock(blockId, { inputMeta: meta, result: summary, process: runtime.process });
-  if (updated) publishBlock(updated);
+  store.updateBlock(blockId, { inputMeta: meta, result: summary, process: runtime.process });
   return markBlockTerminal(blockId, 'done', { result: summary, endedAt: Date.now() });
 }
 

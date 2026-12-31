@@ -16,7 +16,7 @@ const store = require('./store');
 const events = require('./engine/events');
 
 const HEARTBEAT_INTERVAL_MS = Math.max(3000, Number(process.env.YAH_GOAL_HEARTBEAT_MS) || 12000);
-const WAKE_COOLDOWN_MS = Math.max(1000, Number(process.env.YAH_GOAL_WAKE_COOLDOWN_MS) || HEARTBEAT_INTERVAL_MS);
+const WAKE_COOLDOWN_MS = Math.max(1000, Number(process.env.YAH_GOAL_WAKE_COOLDOWN_MS) || 45000);
 const LEASE_MS = Math.max(60000, Number(process.env.YAH_GOAL_LEASE_MS) || 30 * 60 * 1000);
 const MAX_IDLE_REMINDERS = 3;
 
@@ -25,6 +25,10 @@ let soonTimer = null;
 let ticking = false;
 const lastWakeByChain = new Map();
 const idleReminderCounts = new Map();
+// Last goal-board version each idle chain was woken for. Re-waking only
+// happens when the board actually changes (new goal, completion, claim change)
+// instead of broadcasting a heartbeat every interval for an unchanged board.
+const chainSeenBoardSignature = new Map();
 
 function publishGoals(projectId, conversationId = '') {
   try { events.publish({ type: 'goals', projectId, conversationId }); } catch (_) {}
@@ -112,9 +116,9 @@ function wakeChain(project, chain, options = {}) {
       ...(myDoing.length ? { claimedGoalIds: myDoing.map(goal => goal.id) } : {}),
     },
   });
-  if (block) {
-    try { events.publish({ type: 'projects', projects: store.listProjects() }); } catch (_) {}
-  }
+  // A heartbeat block does not change workspace/chain counts; its normal
+  // terminal event publishes the coalesced project list later. Never trigger
+  // a full projects broadcast just for waking an idle chain.
   return block;
 }
 
@@ -149,6 +153,10 @@ function tick() {
       const openGoals = goals.filter(goal => goal.status === 'open');
       const doingGoals = goals.filter(goal => goal.status === 'doing');
       if (!openGoals.length && !doingGoals.length) continue;
+      const boardSignature = JSON.stringify({
+        open: openGoals.map(goal => goal.id).sort(),
+        doing: doingGoals.map(goal => `${goal.id}:${goal.claimedByChainId || ''}`).sort(),
+      });
 
       const blockCache = new Map();
       for (const chain of chains) {
@@ -190,9 +198,11 @@ function tick() {
         }
 
         if (!openGoals.length) continue;
+        if (chainSeenBoardSignature.get(chain.chainId) === boardSignature) continue;
         try {
           if (wakeChain(project, chain, { openGoals, myDoing: [], reminder: false })) {
             lastWakeByChain.set(chain.chainId, now);
+            chainSeenBoardSignature.set(chain.chainId, boardSignature);
           }
         } catch (error) {
           console.error(`goal heartbeat wake failed for chain ${chain.chainId}:`, error?.message || error);
@@ -242,6 +252,7 @@ function stopController() {
   if (soonTimer) { clearTimeout(soonTimer); soonTimer = null; }
   lastWakeByChain.clear();
   idleReminderCounts.clear();
+  chainSeenBoardSignature.clear();
 }
 
 module.exports = {

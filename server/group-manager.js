@@ -438,7 +438,7 @@ function dispatchTasks(parentBlockId, args = {}) {
   });
   publishBlock(updatedGroup);
   for (const item of created) publishBlock(store.getBlock(item.blockId));
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
 
   // Start every thread right away; they are independent of the orchestrator
   // node's done state (the orchestrator freezes right after this tool round).
@@ -700,7 +700,7 @@ async function completeGroup(groupId) {
     });
     publishBlock(updatedGroup);
     publishBlock(next);
-    events.publish({ type: 'projects', projects: store.listProjects() });
+    events.scheduleProjects();
     try { require('./engine/lifecycle').updateConversationLifecycle(group.conversationId); } catch (_) {}
     // Start the normal next node now that its parent group is done.
     setImmediate(() => {

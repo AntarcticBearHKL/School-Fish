@@ -68,8 +68,12 @@
     return best ? best.color : PALETTE[0];
   }
 
+  let lastAssignKey = '';
+  let lastAssignColors = new Map();
   function assign(blocks) {
     const list = Array.isArray(blocks) ? blocks : [];
+    const assignKey = list.map(block => `${block?.id || ''}\u0001${block?.parentBlockId || ''}\u0001${worktreeIdOf(block)}`).join('\u0002');
+    if (assignKey === lastAssignKey) return lastAssignColors;
     const byId = new Map(list.map(block => [block.id, block]));
     const colors = new Map();
     const used = new Set();
@@ -108,6 +112,8 @@
         forksByParent.get(forkFrom).push(color);
       }
     }
+    lastAssignKey = assignKey;
+    lastAssignColors = colors;
     return colors;
   }
 

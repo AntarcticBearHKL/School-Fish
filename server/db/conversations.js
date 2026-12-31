@@ -39,15 +39,58 @@ function getConversation(id, options = {}) {
   // array (live running/waiting Blocks keep it for streaming UI updates).
   const compact = options.compact !== false;
   const blocks = blocksRepo.listBlocks(id, { compact });
+  // A running Block can accumulate a very large transcript. Conversation
+  // payloads carry only the recent tail plus its absolute process offset; the
+  // stream protocol uses absolute indices, and the detail window still fetches
+  // the complete Block through its own endpoint.
+  if (compact) {
+    const tailLimit = Math.max(20, Number(options.processTail) || 60);
+    for (const block of blocks) {
+      if (!block || !['running', 'waiting'].includes(block.status)) continue;
+      const process = Array.isArray(block.process) ? block.process : [];
+      if (process.length > tailLimit) {
+        block.processOffset = process.length - tailLimit;
+        block.process = process.slice(-tailLimit);
+      }
+      // Bound individual live text/tool blobs in the conversation snapshot;
+      // full transcripts remain available through GET /api/blocks/:id and via
+      // incremental block-stream appends.
+      block.process = block.process.map(item => {
+        if (!item || typeof item !== 'object') return item;
+        let copy = item;
+        if (typeof copy.text === 'string' && copy.text.length > 8000) {
+          copy = { ...copy, text: copy.text.slice(-8000) };
+        }
+        if (typeof copy.output === 'string' && copy.output.length > 4000) {
+          if (copy === item) copy = { ...copy };
+          copy.output = copy.output.slice(0, 4000);
+        }
+        return copy;
+      });
+    }
+  }
   const skillMap = {};
+  const wanted = new Map();
   for (const block of blocks) {
     for (const ref of block.skills || []) {
-      const key = `${ref.id}@${ref.version}`;
-      if (skillMap[key]) continue;
-      const version = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(ref.id, Number(ref.version) || 0);
-      if (version) {
-        skillMap[key] = { id: ref.id, version: version.version, name: version.name, description: version.description, content: parseSkillContent(version.content) };
-      }
+      if (!ref?.id) continue;
+      const key = `${ref.id}@${Number(ref.version) || 0}`;
+      if (!wanted.has(key)) wanted.set(key, { id: ref.id, version: Number(ref.version) || 0 });
+    }
+  }
+  if (wanted.size) {
+    const skillIds = [...new Set([...wanted.values()].map(ref => ref.id))];
+    const rows = db.prepare(`SELECT * FROM skill_versions WHERE skill_id IN (${skillIds.map(() => '?').join(',')})`).all(...skillIds);
+    for (const version of rows) {
+      const key = `${version.skill_id}@${version.version}`;
+      if (!wanted.has(key) || skillMap[key]) continue;
+      skillMap[key] = {
+        id: version.skill_id,
+        version: version.version,
+        name: version.name,
+        description: version.description,
+        content: parseSkillContent(version.content),
+      };
     }
   }
   return { ...conv, blocks, skillVersions: skillMap };

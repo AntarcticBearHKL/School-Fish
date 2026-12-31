@@ -290,5 +290,71 @@
     }
     return ({ queued: 'Queued', running: 'Running', done: 'Done', error: 'Failed', cancelled: 'Cancelled', paused: 'Paused' })[status] || status;
   }
-  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay };
+  // Apply a lightweight `block-stream` edit list to a local Block transcript.
+  // Server indices are absolute positions in the full process array; a Block
+  // loaded from a compact conversation response may only carry a recent tail,
+  // tracked by `processOffset`. Local memory is capped to the same tail size.
+  const MAX_LOCAL_PROCESS_ITEMS = 80;
+  function applyBlockStream(block, event) {
+    if (!block || !event) return false;
+    const ops = Array.isArray(event.ops) ? event.ops : [];
+    if (!Array.isArray(block.process)) block.process = [];
+    const process = block.process;
+    let offset = Math.max(0, Number(block.processOffset) || 0);
+    for (const op of ops) {
+      if (!op || typeof op !== 'object') continue;
+      if (op.op === 'update') {
+        const abs = Math.max(0, Number(op.index) || 0);
+        const local = abs - offset;
+        if (local < 0 || local >= process.length) continue;
+        const item = process[local];
+        if (!item || typeof item !== 'object') continue;
+        if (op.item && typeof op.item === 'object') {
+          process[local] = op.item;
+          continue;
+        }
+        if (typeof op.append === 'string') item.text = String(item.text || '') + op.append;
+        if (op.text !== undefined) item.text = String(op.text || '');
+        if (op.streaming !== undefined) item.streaming = !!op.streaming;
+        if (op.ms !== undefined) item.ms = op.ms;
+      } else if (op.op === 'splice') {
+        const abs = Math.max(0, Number(op.index) || 0);
+        const del = Math.max(0, Number(op.deleteCount) || 0);
+        const items = Array.isArray(op.items) ? op.items : [];
+        if (abs + del <= offset) {
+          offset = Math.max(0, offset + items.length - del);
+          continue;
+        }
+        if (abs >= offset) {
+          const localIndex = abs - offset;
+          const localDel = Math.min(del, Math.max(0, process.length - localIndex));
+          process.splice(localIndex, localDel, ...items);
+          continue;
+        }
+        // The edit overlaps the start of the retained local tail: keep old
+        // items before the splice, inserted items that land at/after offset,
+        // then the surviving old suffix.
+        const keepBefore = process.slice(0, Math.max(0, abs - offset));
+        const insertedStart = Math.max(0, offset - abs);
+        const inserted = insertedStart < items.length ? items.slice(insertedStart) : [];
+        const suffixStart = Math.max(0, abs + del - offset);
+        const suffix = process.slice(suffixStart);
+        process.splice(0, process.length, ...keepBefore, ...inserted, ...suffix);
+        if (!process.length) offset = Math.max(0, Number(event.processCount) || 0);
+      }
+    }
+    if (process.length > MAX_LOCAL_PROCESS_ITEMS) {
+      const drop = process.length - MAX_LOCAL_PROCESS_ITEMS;
+      process.splice(0, drop);
+      offset += drop;
+    }
+    block.processOffset = offset;
+    if (event.stats && typeof event.stats === 'object') {
+      block.stats = { ...(block.stats || {}), ...event.stats };
+    }
+    if (event.updatedAt) block.updatedAt = event.updatedAt;
+    return true;
+  }
+
+  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay, applyBlockStream };
 })();

@@ -23,8 +23,8 @@ const active = new Map();
 const deleting = new Set();
 let booted = false;
 
-function publishProjects(projects = store.listProjects()) {
-  events.publish({ type: 'projects', projects });
+function publishProjects() {
+  events.scheduleProjects();
 }
 
 function parentReady(block) {
@@ -966,7 +966,7 @@ function init() {
     }
   }
   booted = true;
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
   // Legacy tasks left waiting on the removed MergeManager queue: their model
   // work is already done, so release them as completed. Parallel thread
   // branches are merged by the fusion Orchestrator from now on.

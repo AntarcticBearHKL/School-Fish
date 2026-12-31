@@ -26,6 +26,14 @@
   let pendingItems = [];
   let pendingRefreshTimer = 0;
   let mainView = 'canvas';
+  const conversationCache = new Map();
+  const CONVERSATION_CACHE_LIMIT = 12;
+  let conversationFetchController = null;
+  let visualFlushRaf = 0;
+  let pendingStreamBlockIds = new Set();
+  let pendingFullCanvas = false;
+  let pendingDrawer = false;
+  let pendingProjectsEvent = null;
   function normalizeMainView(view) {
     return view === 'goals' ? 'goals' : view === 'backgrounds' ? 'backgrounds' : 'canvas';
   }
@@ -284,6 +292,7 @@
       S.projects = res.projects || [];
       const matched = S.activeConversationId ? findRootInProjects(S.activeConversationId) : null;
       if (S.activeConversationId && !matched) {
+        conversationCache.delete(S.activeConversationId);
         S.activeConversationId = null;
         S.conversation = null;
         YAH.state.setConversation(null);
@@ -307,42 +316,69 @@
   }
 
   /* ---------- conversation selection ---------- */
+  function cacheConversation(conv) {
+    if (!conv?.id) return;
+    conversationCache.delete(conv.id);
+    conversationCache.set(conv.id, conv);
+    while (conversationCache.size > CONVERSATION_CACHE_LIMIT) {
+      conversationCache.delete(conversationCache.keys().next().value);
+    }
+  }
+
+  function applyActiveConversation(conv) {
+    if (!conv?.id) return;
+    const previousProjectId = S.activeProjectId || S.conversation?.projectId || null;
+    S.activeConversationId = conv.id;
+    S.activeProjectId = conv.projectId;
+    saveActive();
+    cacheConversation(conv);
+    YAH.state.setConversation(conv);
+    YAH.sidebar.render();
+    YAH.canvas.render();
+    YAH.questionDrawer.render();
+    if (previousProjectId !== conv.projectId) syncGoalView();
+  }
+
   async function selectConversation(conversationId) {
     if (!conversationId) return;
     const seq = ++conversationSelectSeq;
     closeAutomationView();
+    if (conversationFetchController) {
+      try { conversationFetchController.abort(); } catch (_) {}
+    }
+    const controller = new AbortController();
+    conversationFetchController = controller;
     const startedAt = performance.now();
+    const cached = conversationCache.get(conversationId) || null;
+    // Show the last known snapshot immediately; the network refresh below
+    // replaces it with authoritative state without blocking the switch.
+    if (cached) applyActiveConversation(cached);
     try {
-      const res = await api.getConversation(conversationId);
-      // A newer click won the race; never let an older response overwrite it.
+      const res = await api.getConversation(conversationId, { signal: controller.signal });
       if (seq !== conversationSelectSeq) return;
-      const conv = res.conversation;
-      S.activeConversationId = conversationId;
-      S.activeProjectId = conv.projectId;
-      saveActive();
-      YAH.state.setConversation(conv);
-      YAH.sidebar.render();
-      YAH.canvas.resetView();
-      YAH.canvas.render();
-      YAH.questionDrawer.render();
-      syncGoalView();
+      const conv = res?.conversation;
+      if (!conv) return;
+      applyActiveConversation(conv);
       YAH.perf?.event?.('task-open', performance.now() - startedAt, {
         conversationId,
         blocks: Array.isArray(conv.blocks) ? conv.blocks.length : 0,
+        cached: !!cached,
       });
     } catch (error) {
-      if (seq !== conversationSelectSeq) return;
-      toast(error.message || 'Failed to load workspace');
+      if (error?.name === 'AbortError' || controller.signal.aborted || seq !== conversationSelectSeq) return;
+      if (!cached) toast(error.message || 'Failed to load workspace');
+    } finally {
+      if (conversationFetchController === controller) conversationFetchController = null;
     }
   }
 
   function replaceConversation(conversation) {
     if (!conversation) return;
+    cacheConversation(conversation);
     YAH.state.setConversation(conversation);
     YAH.sidebar.render();
     YAH.canvas.render();
     YAH.questionDrawer.render();
-    syncGoalView();
   }
 
   async function switchToTask(conversationId, blockId = '') {
@@ -356,10 +392,15 @@
   function handleTaskForked(res) {
     if (!res?.conversation) return;
     conversationSelectSeq += 1;
+    if (conversationFetchController) {
+      try { conversationFetchController.abort(); } catch (_) {}
+    }
     closeAutomationView();
     if (Array.isArray(res.projects)) S.projects = res.projects;
+    const previousProjectId = S.activeProjectId || S.conversation?.projectId || null;
     S.activeConversationId = res.conversation.id;
     S.activeProjectId = res.conversation.projectId;
+    cacheConversation(res.conversation);
     YAH.state.setConversation(res.conversation);
     if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
     else YAH.state.clearSelection();
@@ -367,7 +408,7 @@
     YAH.sidebar.render();
     YAH.canvas.render();
     YAH.questionDrawer.render();
-    syncGoalView();
+    if (previousProjectId !== res.conversation.projectId) syncGoalView();
     if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
     toast('Forked workspace created', 'success');
   }
@@ -376,6 +417,7 @@
     if (!res) return;
     if (Array.isArray(res.projects)) S.projects = res.projects;
     if (res.conversation && S.conversation?.id === res.conversation.id) {
+      cacheConversation(res.conversation);
       YAH.state.setConversation(res.conversation);
     }
     YAH.sidebar.render();
@@ -803,19 +845,102 @@
   }
 
   /* ---------- events ---------- */
+  function handleProjectsPayload(event) {
+    const activeIdBefore = S.activeConversationId;
+    const hadConversation = !!S.conversation;
+    YAH.state.replaceProjectList(event.projects || []);
+    let conversationChanged = false;
+    const matched = S.activeConversationId ? findRootInProjects(S.activeConversationId) : null;
+    if (matched && S.conversation) {
+      if (S.conversation.title !== matched.root.title) {
+        S.conversation.title = matched.root.title;
+        conversationChanged = true;
+      }
+      const nextStatus = matched.root.requirementStatus || S.conversation.status;
+      if (S.conversation.status !== nextStatus) {
+        S.conversation.status = nextStatus;
+        conversationChanged = true;
+      }
+      if (matched.root.requirementInput && S.conversation.requirementInput !== matched.root.requirementInput) {
+        S.conversation.requirementInput = matched.root.requirementInput;
+        conversationChanged = true;
+      }
+    }
+    if (hadConversation && !S.conversation) {
+      if (activeIdBefore) conversationCache.delete(activeIdBefore);
+      const project = (S.projects || []).find(item => item.kind !== 'rhsi' && item.id === S.activeProjectId)
+        || (S.projects || []).find(item => item.kind !== 'rhsi' && (item.roots || []).length)
+        || (S.projects || []).find(item => (item.roots || []).length);
+      const pick = project ? pickPreferredRoot(project) : null;
+      YAH.sidebar.render();
+      YAH.automation?.onProjectsChanged?.();
+      syncGoalView();
+      if (pick) selectConversation(pick.id);
+      return { skipCanvas: true, canvas: false, drawer: false };
+    }
+    YAH.sidebar.render();
+    YAH.automation?.onProjectsChanged?.();
+    syncGoalView();
+    return { skipCanvas: false, canvas: conversationChanged, drawer: conversationChanged };
+  }
+
+  function scheduleVisualFlush() {
+    if (visualFlushRaf) return;
+    visualFlushRaf = requestAnimationFrame(flushVisualUpdates);
+  }
+
+  function flushVisualUpdates() {
+    visualFlushRaf = 0;
+    const streamIds = pendingStreamBlockIds;
+    pendingStreamBlockIds = new Set();
+    const projectsEvent = pendingProjectsEvent;
+    pendingProjectsEvent = null;
+    let fullCanvas = pendingFullCanvas;
+    pendingFullCanvas = false;
+    let drawer = pendingDrawer;
+    pendingDrawer = false;
+    if (projectsEvent) {
+      const result = handleProjectsPayload(projectsEvent);
+      if (result.skipCanvas) return;
+      if (result.canvas) fullCanvas = true;
+      if (result.drawer) drawer = true;
+    }
+    if (streamIds.size) {
+      // Streaming only patches the changed card(s), never the whole chain panel.
+      // On a full repaint, invalidate the mutated Block's cached card instead.
+      for (const id of streamIds) {
+        if (fullCanvas) YAH.canvas.invalidateBlock?.(id);
+        else YAH.canvas.updateStreamBlock?.(id);
+      }
+    }
+    if (fullCanvas) {
+      YAH.canvas.render();
+      YAH.questionDrawer.render();
+      return;
+    }
+    if (drawer) YAH.questionDrawer.render();
+  }
+
   function startEvents() {
     if (eventSource) eventSource.close();
     eventSource = api.subscribeEvents(event => {
+      if (event.type === 'block-stream') {
+        const block = S.conversation ? YAH.state.blockById(event.blockId) : null;
+        if (!block) return;
+        YAH.dom.applyBlockStream(block, event);
+        pendingStreamBlockIds.add(block.id);
+        scheduleVisualFlush();
+        return;
+      }
       YAH.automation?.onEvent?.(event);
       YAH.backgroundView?.onEvent?.(event);
       if (event.type === 'block') {
         const changed = event.block;
         if (changed) YAH.board?.onBlockUpdate?.(changed);
-        if (changed) YAH.goalView?.onBlockUpdate?.(changed);
         if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
           schedulePendingRefresh();
         }
-      } else if (event.type === 'blocks.deleted' || event.type === 'blocks.cancelled' || event.type === 'projects') {
+      } else if (event.type === 'blocks.deleted' || event.type === 'blocks.cancelled') {
         schedulePendingRefresh();
       }
       if (event.type === 'board') {
@@ -833,28 +958,11 @@
         return;
       }
       if (event.type === 'projects') {
-        const hadConversation = !!S.conversation;
-        YAH.state.replaceProjectList(event.projects || []);
-        const matched = S.activeConversationId ? findRootInProjects(S.activeConversationId) : null;
-        if (matched && S.conversation) {
-          S.conversation.title = matched.root.title;
-          S.conversation.status = matched.root.requirementStatus || S.conversation.status;
-          S.conversation.requirementInput = matched.root.requirementInput || S.conversation.requirementInput;
-        }
-        if (hadConversation && !S.conversation) {
-          YAH.canvas.resetView();
-          const project = (S.projects || []).find(item => item.kind !== 'rhsi' && item.id === S.activeProjectId)
-            || (S.projects || []).find(item => item.kind !== 'rhsi' && (item.roots || []).length)
-            || (S.projects || []).find(item => (item.roots || []).length);
-          const pick = project ? pickPreferredRoot(project) : null;
-          if (pick) { selectConversation(pick.id); return; }
-        }
-        YAH.sidebar.render();
-        YAH.automation?.onProjectsChanged?.();
-        YAH.canvas.render();
-        YAH.questionDrawer.render();
-        syncGoalView();
-      } else if (event.type === 'block') {
+        pendingProjectsEvent = event;
+        scheduleVisualFlush();
+        return;
+      }
+      if (event.type === 'block') {
         const block = event.block;
         if (!block || !S.conversation || block.conversationId !== S.conversation.id) return;
         // Drop the matching skeleton placeholder as soon as the real block
@@ -863,23 +971,26 @@
           && (item.parentBlockId === block.parentBlockId || !item.parentBlockId)
           && String(item.input || '') === String(block.input || ''));
         if (temp) removeOptimisticBlock(temp.id);
-        const existed = !!YAH.state.blockById(block.id);
         YAH.state.upsertBlock(block);
-        if (!existed) {
-          api.getConversation(S.conversation.id).then(res => {
-            if (S.conversation && res.conversation.id === S.conversation.id) replaceConversation(res.conversation);
-          }).catch(() => {});
-        }
-        YAH.canvas.render();
-        YAH.questionDrawer.render();
+        pendingFullCanvas = true;
+        pendingDrawer = true;
+        scheduleVisualFlush();
       } else if (event.type === 'blocks.cancelled') {
         if (!S.conversation) return;
         let changed = false;
         for (const id of event.blockIds || []) {
           const block = YAH.state.blockById(id);
-          if (block) { block.status = 'cancelled'; changed = true; }
+          if (block) {
+            block.status = 'cancelled';
+            YAH.canvas.invalidateBlock?.(id);
+            changed = true;
+          }
         }
-        if (changed) YAH.canvas.render();
+        if (changed) {
+          pendingFullCanvas = true;
+          pendingDrawer = true;
+          scheduleVisualFlush();
+        }
       } else if (event.type === 'blocks.deleted') {
         if (!S.conversation || event.conversationId !== S.conversation.id) return;
         if (!(event.blockIds || []).some(id => YAH.state.blockById(id))) return;
@@ -935,6 +1046,7 @@
       toast(res?.changed ? `Workspace published to ${target}` : `Target branch ${target} is already up to date`, 'success');
     },
     onConversationDeleted: async conversationId => {
+      conversationCache.delete(conversationId);
       const wasActive = S.activeConversationId === conversationId;
       if (wasActive) {
         S.activeConversationId = null;

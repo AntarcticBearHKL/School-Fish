@@ -33,4 +33,5 @@ module.exports = {
   deleteBlock: lifecycle.deleteBlock,
   subscribe: events.subscribe,
   publish: events.publish,
+  scheduleProjects: events.scheduleProjects,
 };

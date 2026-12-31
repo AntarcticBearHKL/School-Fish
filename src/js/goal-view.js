@@ -53,6 +53,7 @@
   let seq = 0;
   let refreshTimer = 0;
   let notice = '';
+  let renderedHtml = null;
 
   function currentProjectId() {
     const state = YAH.state?.state || {};
@@ -288,9 +289,14 @@
     if (scrollEl) {
       const previousScroll = scrollEl.scrollTop;
       if (loaded) {
-        scrollEl.innerHTML = renderHtml();
+        const html = renderHtml();
+        if (html !== renderedHtml) {
+          renderedHtml = html;
+          scrollEl.innerHTML = html;
+        }
         scrollEl.scrollTop = previousScroll;
-      } else if (!loading) {
+      } else if (!loading && renderedHtml !== '') {
+        renderedHtml = '';
         scrollEl.innerHTML = '<div class="empty">—</div>';
       }
     }
@@ -336,6 +342,7 @@
       projectId = pid;
       loaded = false;
       archivedLoading = false;
+      renderedHtml = null;
       board = { rawRequirements: [], activeGoals: [], goals: [], archivedRequirements: [], archivedTotal: 0, archivedHasMore: false, reports: [], conversations: {} };
       if (scrollEl) { scrollEl.scrollTop = 0; scrollEl.innerHTML = '<div class="empty">Loading…</div>'; }
     }
@@ -391,7 +398,11 @@
     if (visible) load(false);
   }
   function sync() {
-    if (visible) load(false);
+    if (!visible) return;
+    // Workspace switches inside the same project share this board; only reload
+    // when the active project actually changed.
+    const pid = currentProjectId();
+    if (pid !== projectId) load(false);
   }
   refreshBtn?.addEventListener('click', () => {
     refreshBtn.classList.add('spin');
@@ -432,9 +443,6 @@
       const pid = currentProjectId();
       if (event?.projectId && pid && event.projectId !== pid) return;
       scheduleRefresh();
-    },
-    onBlockUpdate() {
-      if (visible) scheduleRefresh();
     },
   };
 })();

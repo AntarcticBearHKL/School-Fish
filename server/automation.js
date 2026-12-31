@@ -348,7 +348,7 @@ function triggerAutomation(auto, options = {}) {
       createdAt: ts,
     });
     engine.publish({ type: 'automations' });
-    engine.publish({ type: 'projects', projects: store.listProjects() });
+    engine.scheduleProjects?.();
     return { run, automation: updated, conversation: result.conversation, block: result.block };
   } catch (error) {
     try {

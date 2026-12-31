@@ -283,7 +283,7 @@ async function runSummary(blockId, generation) {
         } catch (error) {
           console.error('agent memory save failed:', error?.message || error);
         }
-        events.publish({ type: 'block', block: updated });
+        events.publish({ type: 'block', block: { ...updated, process: [] } });
         try {
           workIndex.indexBlock(updated);
           events.publish({ type: 'work-index', projectId: projectId || '' });
@@ -305,7 +305,7 @@ async function runSummary(blockId, generation) {
     summaryAgentId: agentId,
     summarySkillId: skill?.id || summarySkillIdFor(agentId),
   });
-  if (failed) events.publish({ type: 'block', block: failed });
+  if (failed) events.publish({ type: 'block', block: { ...failed, process: [] } });
 }
 
 function scheduleSummary(blockId) {

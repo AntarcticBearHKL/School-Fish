@@ -207,6 +207,15 @@ function updateBlock(id, patch = {}) {
   return getBlock(id);
 }
 
+// Streaming transcript persistence: write only the process JSON without
+// loading/parsing the whole Block row first or returning it afterwards.
+function updateBlockProcess(id, process) {
+  const ts = now();
+  const changed = getDb().prepare('UPDATE blocks SET process = ?, updated_at = ? WHERE id = ?')
+    .run(JSON.stringify(Array.isArray(process) ? process : []), ts, String(id || '')).changes;
+  return changed > 0 ? ts : 0;
+}
+
 function setBlockStatus(id, status, extra = {}) {
   const block = getBlock(id);
   if (!block) return null;
@@ -360,7 +369,7 @@ function deleteBlocks(ids) {
 }
 
 module.exports = {
-  getBlock, listBlocks, listGroupBlocks, getAgentBlock, getCompactedBlocks, countBlocks, createBlock, updateBlock,
+  getBlock, listBlocks, listGroupBlocks, getAgentBlock, getCompactedBlocks, countBlocks, createBlock, updateBlock, updateBlockProcess,
   listQueuedChildren, listBlocksWithStatus, cancelQueuedDescendants,
   getChain, getBlockDetail, collectBlockCascade, deleteBlocks, archiveBlocksInto,
   normalizeCompactSkills,

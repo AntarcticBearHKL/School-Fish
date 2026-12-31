@@ -81,8 +81,14 @@
   let chainEntryEls = new Map();
   let chainEntrySigs = new Map();
   let currentTaskTitle = 'Untitled Workspace';
-  let popoverSandboxCache = new Map();
+  let popoverSandboxState = { unavailable: false, error: '' };
   let popoverSandboxSeq = 0;
+  const scrollByScope = new Map();
+  let lastRailSig = '';
+  let lastPopoverSig = '';
+  let lastBoardProjectId = null;
+  let lastForkOriginSig = '';
+  let cardHtmlCache = new WeakMap();
   let auxSelectedId = '';
   let floatingToolbarSig = '';
   let forkBlockId = '';
@@ -330,6 +336,7 @@
     if (!conv) {
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
+      lastForkOriginSig = '';
       return;
     }
     const forked = (allBlocks || []).find(b => b && b.inputMeta?.forkedFrom);
@@ -337,10 +344,15 @@
       const ff = forked.inputMeta.forkedFrom;
       forkOrigin = ff;
       forkOriginBtn.hidden = false;
-      forkOriginBtn.innerHTML = `<span class="fork-origin-text">↳ Forked from <b>${YAH.dom.esc(ff.taskTitle || 'Workspace')}</b><span class="fork-origin-block"> · ${YAH.dom.esc(ff.blockTitle || ff.blockId || 'Block')}</span></span>`;
+      const forkSig = `${ff.conversationId || ''}|${ff.blockId || ''}|${ff.taskTitle || ''}|${ff.blockTitle || ''}`;
+      if (forkSig !== lastForkOriginSig) {
+        lastForkOriginSig = forkSig;
+        forkOriginBtn.innerHTML = `<span class="fork-origin-text">↳ Forked from <b>${YAH.dom.esc(ff.taskTitle || 'Workspace')}</b><span class="fork-origin-block"> · ${YAH.dom.esc(ff.blockTitle || ff.blockId || 'Block')}</span></span>`;
+      }
       forkOriginBtn.title = 'Go back to the source workspace and locate the source Block';
     } else if (forkOriginBtn) {
       forkOrigin = null;
+      lastForkOriginSig = '';
       forkOriginBtn.hidden = true;
       forkOriginBtn.textContent = '';
     }
@@ -399,53 +411,71 @@
     if (reqFilterBtn) reqFilterBtn.classList.toggle('on', reqPopoverOpen);
   }
 
+  function sandboxStateFrom(status) {
+    const unavailable = !!status && (status.available === false || !!status.error);
+    return {
+      unavailable,
+      error: unavailable ? `Sandbox unavailable: ${status?.error || 'helper unavailable'}` : '',
+    };
+  }
+
   function popoverSandboxOf(chain) {
     try {
       const ctx = YAH.sandbox?.getContext?.();
       const current = YAH.sandbox?.getStatus?.();
-      if (ctx?.chainId === chain.id && current) {
-        const unavailable = current.available === false || !!current.error;
-        const state = { unavailable, error: unavailable ? `Sandbox unavailable: ${current.error || 'helper unavailable'}` : '' };
-        popoverSandboxCache.set(chain.id, state);
-        return state;
-      }
+      if (ctx?.chainId === chain.id && current) return sandboxStateFrom(current);
     } catch (_) {}
-    return popoverSandboxCache.get(chain.id) || { unavailable: false, error: '' };
+    return popoverSandboxState;
   }
 
+  // Sandbox availability is runtime-wide, so opening the chain popover uses the
+  // already loaded status or performs at most one fallback request instead of
+  // fanning out one request per chain.
   async function refreshPopoverSandbox(chains) {
-    const api = YAH.api;
-    if (!api?.getSandboxStatus || !Array.isArray(chains) || !chains.length) return;
-    const seq = ++popoverSandboxSeq;
-    await Promise.all(chains.map(async chain => {
-      try {
-        const status = await api.getSandboxStatus({ chainId: chain.id });
-        const unavailable = status?.available === false || !!status?.error;
-        popoverSandboxCache.set(chain.id, {
-          unavailable,
-          error: unavailable ? `Sandbox unavailable: ${status?.error || 'helper unavailable'}` : '',
-        });
-      } catch (error) {
-        popoverSandboxCache.set(chain.id, {
-          unavailable: true,
-          error: `Sandbox unavailable: ${String(error?.message || error || 'Failed to read status')}`,
-        });
+    if (!Array.isArray(chains) || !chains.length) return;
+    try {
+      const current = YAH.sandbox?.getStatus?.();
+      if (current) {
+        const next = sandboxStateFrom(current);
+        const changed = next.unavailable !== popoverSandboxState.unavailable || next.error !== popoverSandboxState.error;
+        popoverSandboxState = next;
+        if (changed && chainPopoverOpen) {
+          lastPopoverSig = '';
+          renderChainPopover(currentChains, allBlocksOfActive(), currentChainId, currentTaskTitle);
+        }
+        return;
       }
-    }));
-    if (seq !== popoverSandboxSeq || !chainPopoverOpen) return;
+    } catch (_) {}
+    const api = YAH.api;
+    if (!api?.getSandboxStatus) return;
+    const seq = ++popoverSandboxSeq;
+    try {
+      const status = await api.getSandboxStatus({ chainId: currentChainId });
+      if (seq !== popoverSandboxSeq) return;
+      popoverSandboxState = sandboxStateFrom(status);
+    } catch (error) {
+      if (seq !== popoverSandboxSeq) return;
+      popoverSandboxState = {
+        unavailable: true,
+        error: `Sandbox unavailable: ${String(error?.message || error || 'Failed to read status')}`,
+      };
+    }
+    if (!chainPopoverOpen) return;
     renderChainPopover(currentChains, allBlocksOfActive(), currentChainId, currentTaskTitle);
   }
 
   function renderChainPopover(chains, allBlocks, chainId, taskTitle) {
     if (!chainPopoverListEl) return;
     if (!chains.length) {
+      if (lastPopoverSig === 'empty') return;
+      lastPopoverSig = 'empty';
       chainPopoverListEl.innerHTML = '<div class="chain-popover-empty">No chains yet</div>';
       return;
     }
     const { esc } = YAH.dom;
     const title = taskTitle || 'Untitled Workspace';
     const ringSize = 2 * Math.PI * 6.5;
-    chainPopoverListEl.innerHTML = chains.map(chain => {
+    const html = chains.map(chain => {
       const active = chain.id === chainId;
       const running = chain.status === 'running';
       const branch = chain.branch || 'Unnamed branch';
@@ -477,6 +507,9 @@
         </span>
       </button>`;
     }).join('');
+    if (html === lastPopoverSig) return;
+    lastPopoverSig = html;
+    chainPopoverListEl.innerHTML = html;
   }
 
   function railPositionPct(index) {
@@ -527,6 +560,9 @@
 
   function renderReqRail(reqs, reqId) {
     if (!reqTrackEl) return;
+    const sig = reqs.map((req, index) => `${req.id}|${req.id === reqId ? '1' : '0'}|${req.status === 'running' ? 'run' : ''}|${index === reqs.length - 1 ? 'last' : ''}`).join(';');
+    if (sig === lastRailSig) return;
+    lastRailSig = sig;
     hideRailPreview();
     reqTrackEl.classList.toggle('dense', reqs.length > 12);
     if (!reqs.length) {
@@ -580,6 +616,11 @@
   // click never replaces the DOM node under the pointer and double-click
   // reliably reaches the same card.
   function renderCard(block, allBlocks, isQ) {
+    const cacheable = !!block && typeof block === 'object' && block.kind !== 'group';
+    if (cacheable) {
+      const cached = cardHtmlCache.get(block);
+      if (cached && cached.isQ === !!isQ) return cached.html;
+    }
     const role = block.kind === 'group' ? 'group' : block.kind === 'compact' ? 'compact' : YAH.nodeCard.roleOf(block);
     const parts = YAH.nodeCard.chainParts
       ? YAH.nodeCard.chainParts(block, role, allBlocks, { question: isQ })
@@ -587,7 +628,9 @@
     const inner = `${parts.status || ''}${parts.title || ''}${parts.body || ''}${parts.merge || ''}${parts.foot || ''}`;
     const draggable = !(block.inputMeta?.optimistic || block.inputMeta?.virtual);
     const cls = cardClass(block, isQ, null);
-    return `<div class="${cls}" data-block-id="${YAH.dom.esc(block.id)}"${draggable ? ' draggable="true"' : ''}>${inner}</div>`;
+    const html = `<div class="${cls}" data-block-id="${YAH.dom.esc(block.id)}"${draggable ? ' draggable="true"' : ''}>${inner}</div>`;
+    if (cacheable) cardHtmlCache.set(block, { isQ: !!isQ, html });
+    return html;
   }
 
   function renderGroupChildren(group, allBlocks) {
@@ -609,8 +652,29 @@
     }
   }
 
-  function applyChainEntries(entries, selectedSet) {
+  function applyChainEntries(entries, selectedSet, replaceAll = false) {
     if (!listEl) return;
+    if (replaceAll) {
+      // Build the whole new chain off-document, then swap it in one operation.
+      // This avoids clearing the panel first (no intermediate blank layout).
+      const fragment = document.createDocumentFragment();
+      const nextEls = new Map();
+      const nextSigs = new Map();
+      for (const entry of entries) {
+        const template = document.createElement('template');
+        template.innerHTML = entry.html.trim();
+        const next = template.content.firstElementChild;
+        if (!next) continue;
+        nextEls.set(entry.key, next);
+        nextSigs.set(entry.key, entry.html);
+        fragment.appendChild(next);
+      }
+      listEl.replaceChildren(fragment);
+      chainEntryEls = nextEls;
+      chainEntrySigs = nextSigs;
+      applyChainSelection(selectedSet);
+      return;
+    }
     const seen = new Set();
     let index = 0;
     for (const entry of entries) {
@@ -655,7 +719,7 @@
     const conv = YAH.state.state.conversation;
     const allBlocks = conv?.blocks || [];
     const convId = conv?.id || '';
-    const chains = chainsOf(allBlocks);
+    const chains = Array.isArray(options.chains) ? options.chains : chainsOf(allBlocks);
     const convChanged = convId !== lastConvId;
     const previousChainId = selectedChainId;
     const previousLastChainId = lastChainId;
@@ -685,7 +749,7 @@
 
     const currentChain = chains.find(chain => chain.id === chainId) || null;
     const chainChanged = convChanged || chainId !== previousChainId;
-    const reqs = requirementsOfChain(currentChain, allBlocks);
+    const reqs = Array.isArray(options.reqs) ? options.reqs : requirementsOfChain(currentChain, allBlocks);
     const reqKey = `${convId}:${chainId}`;
     const previousReqId = selectedReqId;
     const previousLastReqId = lastReqId;
@@ -757,17 +821,19 @@
     const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
     const previousScroll = scrollEl ? scrollEl.scrollTop : 0;
     const listScope = `${convId}|${chainId}|${reqId}`;
-    if (listScope !== lastListScope) {
-      lastListScope = listScope;
-      chainEntryEls.clear();
-      chainEntrySigs.clear();
-      if (listEl) listEl.innerHTML = '';
+    const scopeChanged = listScope !== lastListScope;
+    if (scrollEl && lastListScope) {
+      scrollByScope.delete(lastListScope);
+      scrollByScope.set(lastListScope, previousScroll);
+      while (scrollByScope.size > 80) scrollByScope.delete(scrollByScope.keys().next().value);
     }
-    applyChainEntries(entries, selectedSet);
+    if (scopeChanged) lastListScope = listScope;
+    applyChainEntries(entries, selectedSet, scopeChanged);
     lastConvId = convId;
     if (reqChanged) {
       closeFork();
-      if (scrollEl) scrollEl.scrollTop = 0;
+      // Each workspace/chain/requirement scope keeps its own scroll position.
+      if (scrollEl) scrollEl.scrollTop = scopeChanged && scrollByScope.has(listScope) ? scrollByScope.get(listScope) : 0;
     } else if (scrollEl && wasNearBottom && !options.keepScroll) {
       scrollEl.scrollTop = scrollEl.scrollHeight;
     } else if (scrollEl && options.keepScroll) {
@@ -775,7 +841,63 @@
     }
 
     updateFloatingToolbar();
-    try { YAH.board?.render?.(); } catch (_) {}
+    // The canvas board is project-scoped: reload it only when the active
+    // workspace's project changes, never on every chain/card repaint.
+    const boardProjectId = conv?.projectId || '';
+    if (boardProjectId !== lastBoardProjectId) {
+      lastBoardProjectId = boardProjectId;
+      try { YAH.board?.render?.(); } catch (_) {}
+    }
+  }
+
+  function replaceChainEntry(key, html) {
+    const el = chainEntryEls.get(key);
+    if (!el || !el.isConnected || chainEntrySigs.get(key) === html) return false;
+    const template = document.createElement('template');
+    template.innerHTML = html.trim();
+    const next = template.content.firstElementChild;
+    if (!next) return false;
+    el.replaceWith(next);
+    chainEntryEls.set(key, next);
+    chainEntrySigs.set(key, html);
+    return true;
+  }
+
+  function invalidateBlockCache(blockId) {
+    const block = (YAH.state.state.conversation?.blocks || []).find(item => item.id === blockId);
+    if (block) cardHtmlCache.delete(block);
+  }
+
+  // Lightweight streaming update: patch only the card(s) affected by this
+  // Block instead of recomputing every chain/card on each stream frame.
+  function updateStreamBlock(blockId) {
+    const conv = YAH.state.state.conversation;
+    const allBlocks = conv?.blocks || [];
+    const block = allBlocks.find(item => item.id === blockId);
+    if (!block) return false;
+    cardHtmlCache.delete(block);
+    const byId = new Map(allBlocks.map(item => [item.id, item]));
+    const isQ = isQuestionStart(block, byId);
+    let patched = false;
+    if (chainEntryEls.has(`card:${block.id}`)) {
+      patched = replaceChainEntry(`card:${block.id}`, renderCard(block, allBlocks, isQ)) || patched;
+    }
+    const groupId = block.kind === 'group' ? block.id : String(block.inputMeta?.threadGroupId || '');
+    if (groupId) {
+      const group = allBlocks.find(item => item.id === groupId);
+      if (group) {
+        if (group.id !== block.id && chainEntryEls.has(`card:${group.id}`)) {
+          patched = replaceChainEntry(`card:${group.id}`, renderCard(group, allBlocks, isQuestionStart(group, byId))) || patched;
+        }
+        if (expandedGroups.has(group.id) && chainEntryEls.has(`children:${group.id}`)) {
+          patched = replaceChainEntry(`children:${group.id}`, renderGroupChildren(group, allBlocks)) || patched;
+        }
+      }
+    }
+    if (patched) applyChainSelection(new Set(selectedIds()));
+    setHeader(conv, allBlocks, activeChain);
+    updateFloatingToolbar();
+    return true;
   }
 
   function selectChain(chainId, { keepSelection = false, reqId = '' } = {}) {
@@ -800,7 +922,7 @@
       selectedReqByChain.set(`${convId}:${resolved}`, targetReqId);
       selectedReqId = targetReqId;
     }
-    render({ chainId: resolved, reqId: targetReqId });
+    render({ chainId: resolved, reqId: targetReqId, chains, reqs });
     return true;
   }
 
@@ -1131,7 +1253,7 @@
         selectedReqByChain.set(`${conv.id}:${owner.id}`, reqId);
         selectedReqId = reqId;
       }
-      render({ chainId: owner.id, reqId, keepScroll: true, preserveGroups: true });
+      render({ chainId: owner.id, reqId, keepScroll: true, preserveGroups: true, chains, reqs });
     }
     const card = listEl?.querySelector(`.chain-card[data-block-id="${CSS.escape(blockId)}"]`);
     if (!card) return false;
@@ -1245,6 +1367,8 @@
   YAH.canvas = {
     configure,
     render,
+    updateStreamBlock,
+    invalidateBlock: invalidateBlockCache,
     renderStatusPill,
     resetView,
     refit,

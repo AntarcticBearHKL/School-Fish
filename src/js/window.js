@@ -126,6 +126,7 @@
     let pendingSubmitted = false;
     let lastPendingId = '';
     let detailTimer = 0;
+    let streamRaf = 0;
 
     function resolveSkill(ref) {
       const key = `${ref.id}@${ref.version}`;
@@ -725,10 +726,28 @@
       }, 300);
     }
 
+    function scheduleStreamRebuild() {
+      if (streamRaf) return;
+      streamRaf = requestAnimationFrame(() => {
+        streamRaf = 0;
+        if (block) rebuild({ keepScroll: true });
+      });
+    }
+
     api.subscribeEvents(event => {
       if (!block) return;
-      if (event.type === 'block' && event.block?.id === blockId) {
-        block = event.block;
+      if (event.type === 'block-stream' && event.blockId === blockId) {
+        YAH.dom.applyBlockStream(block, event);
+        scheduleStreamRebuild();
+      } else if (event.type === 'block' && event.block?.id === blockId) {
+        const next = event.block;
+        // Terminal/summary events omit the process transcript to keep SSE
+        // payloads light; keep the already loaded transcript until the full
+        // detail refresh arrives.
+        if ((!Array.isArray(next.process) || !next.process.length) && Array.isArray(block.process) && block.process.length) {
+          next.process = block.process;
+        }
+        block = next;
         rebuild({ keepScroll: true });
         scheduleDetailRefresh();
       } else if (event.type === 'blocks.cancelled' && (event.blockIds || []).includes(blockId)) {
@@ -2775,7 +2794,7 @@
       if (event.type === 'goals' || event.type === 'report') {
         if (event.projectId && event.projectId !== projectId) return;
         scheduleRefresh();
-      } else if (event.type === 'block' || event.type === 'projects' || event.type === 'blocks.deleted' || event.type === 'blocks.archived') {
+      } else if (event.type === 'blocks.deleted' || event.type === 'blocks.archived') {
         scheduleRefresh();
       }
     });

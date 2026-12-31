@@ -3,8 +3,9 @@
 (function () {
   const YAH = (window.YAH = window.YAH || {});
 
-  async function request(method, path, body) {
-    const options = { method, headers: {} };
+  async function request(method, path, body, requestOptions = null) {
+    const options = { method, headers: {}, ...(requestOptions || {}) };
+    if (!options.headers) options.headers = {};
     if (body !== undefined) {
       options.headers['content-type'] = 'application/json';
       options.body = JSON.stringify(body);
@@ -44,7 +45,7 @@
     createProject: (payload) => request('POST', '/api/projects', payload),
     updateProject: (id, payload) => request('PATCH', `/api/projects/${encodeURIComponent(id)}`, payload),
     deleteProject: (id) => request('DELETE', `/api/projects/${encodeURIComponent(id)}`),
-    getConversation: (id) => request('GET', `/api/conversations/${encodeURIComponent(id)}`),
+    getConversation: (id, options = {}) => request('GET', `/api/conversations/${encodeURIComponent(id)}`, undefined, options.signal ? { signal: options.signal } : null),
     getConversationWorkspace: (id) => request('GET', `/api/conversations/${encodeURIComponent(id)}/workspace`),
     renameConversation: (id, title) => request('PATCH', `/api/conversations/${encodeURIComponent(id)}`, { title }),
     deleteConversation: (id) => request('DELETE', `/api/conversations/${encodeURIComponent(id)}`),

@@ -545,7 +545,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   }
   if (segments[1] === 'conversations' && segments[2] && segments[3] === 'publish' && !segments[4] && method === 'POST') {
     const result = publish.publishConversation(segments[2], body?.targetBranch);
-    engine.publish({ type: 'projects', projects: result.projects });
+    engine.scheduleProjects();
     return json(res, 200, result);
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'board') {
@@ -575,7 +575,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'env' && !segments[4] && method === 'PUT') {
     const project = store.updateProjectEnv(segments[2], body?.env ?? []);
     if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-    engine.publish({ type: 'projects', projects: store.listProjects() });
+    engine.scheduleProjects();
     return json(res, 200, { project, projects: store.listProjects() });
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'blocks' && method === 'POST') {
@@ -628,7 +628,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       try { board.clearProject(segments[2]); } catch (_) {}
       store.deleteProject(segments[2]);
       rhsi.syncProjects();
-      engine.publish({ type: 'projects', projects: store.listProjects() });
+      engine.scheduleProjects();
       return json(res, 200, { ok: true, projects: store.listProjects() });
     }
   }
@@ -655,7 +655,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       throw Object.assign(new Error('Workspace cannot be renamed'), { status: 403 });
     }
     const conversation = store.updateConversationTitle(segments[2], body.title || '');
-    engine.publish({ type: 'projects', projects: store.listProjects() });
+    engine.scheduleProjects();
     return json(res, 200, { conversation });
   }
   if (segments[1] === 'conversations' && segments[2] && segments[3] === 'workspace' && !segments[4] && method === 'GET') {
@@ -682,7 +682,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     }
     try { board.clearConversation(segments[2]); } catch (_) {}
     store.deleteConversation(segments[2]);
-    engine.publish({ type: 'projects', projects: store.listProjects() });
+    engine.scheduleProjects();
     return json(res, 200, { ok: true, projects: store.listProjects() });
   }
   if (segments[1] === 'conversations' && segments[2] && segments[3] === 'blocks' && method === 'POST') {

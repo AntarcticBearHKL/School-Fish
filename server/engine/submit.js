@@ -107,7 +107,7 @@ function createTask(projectId, options = {}) {
     agentBlock = createAgentBlock(conv.id, agent.id);
   }
   const conversation = store.getConversation(conv.id);
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
   return { conversation, agentBlock };
 }
 
@@ -121,7 +121,7 @@ function addAgentNode(conversationId, agentId = 'worker') {
   const agent = resolveAgentForProject(conv.projectId, agentId, 'worker');
   const block = createAgentBlock(conv.id, agent.id);
   events.publish({ type: 'block', block });
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
   return { block, conversation: store.getConversation(conv.id), projects: store.listProjects() };
 }
 
@@ -163,7 +163,7 @@ function createCompactBlock(input = {}) {
   if (archivedBlockIds.length) {
     events.publish({ type: 'blocks.archived', blockIds: archivedBlockIds, compactId: block.id, conversationId });
   }
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
   return { block: full, conversation: store.getConversation(conversationId), archivedBlockIds };
 }
 
@@ -290,7 +290,7 @@ function submitBlock(input = {}) {
       store.updateRawRequirement(rawRequirement.id, { sourceBlockId: done.id });
       events.publish({ type: 'block', block: done });
       events.publish({ type: 'goals', projectId, conversationId });
-      events.publish({ type: 'projects', projects: store.listProjects() });
+      events.scheduleProjects();
       return done;
     }
   }
@@ -358,7 +358,7 @@ function submitBlock(input = {}) {
   }
   events.publish({ type: 'block', block });
   if (rawRequirement) events.publish({ type: 'goals', projectId, conversationId });
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  if (!extraMeta.goalHeartbeat) events.scheduleProjects();
   lifecycle.startIfReady(block.id);
   return block;
 }
@@ -390,7 +390,7 @@ function submitRawRequirement(projectId, conversationId, input, options = {}) {
     sourceBlockId: '',
   });
   events.publish({ type: 'goals', projectId: project.id, conversationId: convId });
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
   try { require('../goal-loop').scheduleSoon?.(); } catch (_) {}
   return {
     rawRequirement: store.getRawRequirement(rawRequirement.id),
@@ -414,7 +414,7 @@ function createRequirement(projectId, conversationId, input, options = {}) {
   const agentBlock = store.getAgentBlock(convId) || ensureAgentBlock(convId, 'orch');
   store.updateConversationRequirement(convId, text);
   store.updateConversationStatus(convId, 'doing');
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
   const extraMeta = options?.inputMeta && typeof options.inputMeta === 'object' ? options.inputMeta : {};
   const sender = options?.sender && typeof options.sender === 'object' ? options.sender : { kind: 'user', name: 'User' };
   const block = submitBlock({
@@ -516,7 +516,7 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
       },
     },
   });
-  events.publish({ type: 'projects', projects: store.listProjects() });
+  events.scheduleProjects();
   return {
     conversation: store.getConversation(conv.id),
     block,

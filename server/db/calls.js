@@ -112,10 +112,15 @@ function deleteCall(id) {
   return getDb().prepare('DELETE FROM calls WHERE id = ?').run(id).changes > 0;
 }
 
-function recomputeBlockStats(blockId) {
+function recomputeBlockStats(blockId, options = {}) {
   const blocks = require('./blocks');
-  const block = blocks.getBlock(blockId);
-  if (!block) return null;
+  const providedProcess = Array.isArray(options?.process) ? options.process : null;
+  let process = providedProcess;
+  if (!process) {
+    const block = blocks.getBlock(blockId);
+    if (!block) return null;
+    process = block.process || [];
+  }
   // Stats only read token/duration columns; never gunzip the request blobs.
   const calls = listCalls(blockId, { phase: 'work', includePayload: false });
   const nowMs = now();
@@ -142,9 +147,9 @@ function recomputeBlockStats(blockId) {
     if (call.status === 'ok' && callTokens > 0) contextTokens = callTokens;
   }
   let toolCalls = 0, toolFailures = 0, toolDurationMs = 0;
-  for (const item of block.process || []) {
-    if (item.kind === 'tool_call') toolCalls += 1;
-    if (item.kind === 'tool_result') {
+  for (const item of process) {
+    if (item && item.kind === 'tool_call') toolCalls += 1;
+    if (item && item.kind === 'tool_result') {
       toolDurationMs += Math.max(0, Number(item.durationMs) || 0);
       if (item.ok === false) toolFailures += 1;
     }

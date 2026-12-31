@@ -24,6 +24,7 @@
   let seq = 0;
   let refreshTimer = 0;
   let notice = '';
+  let renderedHtml = null;
 
   function currentProjectId() {
     const state = YAH.state?.state || {};
@@ -73,9 +74,14 @@
     if (scrollEl) {
       const previousScroll = scrollEl.scrollTop;
       if (loaded) {
-        scrollEl.innerHTML = renderHtml();
+        const html = renderHtml();
+        if (html !== renderedHtml) {
+          renderedHtml = html;
+          scrollEl.innerHTML = html;
+        }
         scrollEl.scrollTop = previousScroll;
-      } else if (!loading) {
+      } else if (!loading && renderedHtml !== '') {
+        renderedHtml = '';
         scrollEl.innerHTML = '<div class="empty">—</div>';
       }
     }
@@ -96,6 +102,7 @@
     if (pid !== projectId) {
       projectId = pid;
       loaded = false;
+      renderedHtml = null;
       jobs = [];
       if (scrollEl) { scrollEl.scrollTop = 0; scrollEl.innerHTML = '<div class="empty">Loading…</div>'; }
     }
@@ -139,7 +146,9 @@
     if (visible) load(false);
   }
   function sync() {
-    if (visible) load(false);
+    if (!visible) return;
+    const pid = currentProjectId();
+    if (pid !== projectId) load(false);
   }
   async function stopJob(jobId) {
     const pid = projectId || currentProjectId();
@@ -179,9 +188,12 @@
       if (!visible || !event) return;
       const pid = currentProjectId();
       if (event.projectId && pid && event.projectId !== pid) return;
-      if (event.type === 'block' || event.type === 'blocks.deleted' || event.type === 'blocks.cancelled' || event.type === 'projects' || event.type === 'background') {
-        scheduleRefresh();
-      }
+      // Only background-service lifecycle changes refresh this panel. Generic
+      // streaming Block/Projects traffic is irrelevant to the job list.
+      const backgroundChanged = event.type === 'background'
+        || (event.type === 'block' && event.block?.kind === 'background')
+        || event.type === 'blocks.deleted';
+      if (backgroundChanged) scheduleRefresh();
     },
   };
 })();

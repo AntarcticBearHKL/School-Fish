@@ -21,38 +21,50 @@ function projectFromRow(row) {
   };
 }
 
-function chainStatsForProject(db, projectId) {
+// One recursive SQL pass computes chain/working counts for every conversation.
+// Earlier versions scanned all blocks in JS once per project and then queried
+// each root's Agent branch separately (N+1) on every projects refresh.
+function chainStatsForConversations(db) {
   const rows = db.prepare(`
-    SELECT b.id, b.conversation_id, b.parent_block_id, b.kind, b.status
-    FROM blocks b JOIN conversations c ON c.id = b.conversation_id
-    WHERE c.project_id = ?
-  `).all(projectId);
-  const byConv = new Map();
-  for (const row of rows) {
-    if (!byConv.has(row.conversation_id)) byConv.set(row.conversation_id, []);
-    byConv.get(row.conversation_id).push(row);
-  }
+    WITH RECURSIVE
+      active_blocks(id, conversation_id, parent_id) AS (
+        SELECT id, conversation_id, parent_block_id
+        FROM blocks
+        WHERE kind NOT IN ('agent', 'background', 'compact')
+          AND status IN ('queued', 'running', 'waiting')
+      ),
+      walk(block_id, conversation_id, node_id, parent_id, depth) AS (
+        SELECT id, conversation_id, id, parent_id, 0 FROM active_blocks
+        UNION ALL
+        SELECT w.block_id, w.conversation_id, p.id, p.parent_block_id, w.depth + 1
+        FROM walk w JOIN blocks p ON p.id = w.parent_id
+        WHERE w.depth < 64
+      ),
+      working AS (
+        SELECT DISTINCT w.conversation_id, r.id AS root_id
+        FROM walk w JOIN blocks r ON r.id = w.node_id
+        WHERE r.kind = 'agent' AND (r.parent_block_id IS NULL OR r.parent_block_id = '')
+      ),
+      root_counts AS (
+        SELECT conversation_id, COUNT(*) AS chain_count
+        FROM blocks
+        WHERE kind = 'agent' AND (parent_block_id IS NULL OR parent_block_id = '')
+        GROUP BY conversation_id
+      ),
+      working_counts AS (
+        SELECT conversation_id, COUNT(*) AS working_count
+        FROM working
+        GROUP BY conversation_id
+      )
+    SELECT rc.conversation_id, rc.chain_count, COALESCE(wc.working_count, 0) AS working_count
+    FROM root_counts rc
+    LEFT JOIN working_counts wc ON wc.conversation_id = rc.conversation_id
+  `).all();
   const stats = new Map();
-  for (const [conversationId, blocks] of byConv) {
-    const byId = new Map(blocks.map(block => [block.id, block]));
-    const roots = blocks.filter(block => block.kind === 'agent' && !block.parent_block_id);
-    const working = new Set();
-    for (const block of blocks) {
-      if (!block || block.kind === 'agent' || block.kind === 'background' || block.kind === 'compact') continue;
-      if (!['queued', 'running', 'waiting'].includes(block.status)) continue;
-      let current = block;
-      const seen = new Set();
-      let rootId = '';
-      while (current && !seen.has(current.id)) {
-        seen.add(current.id);
-        if (current.kind === 'agent' && !current.parent_block_id) { rootId = current.id; break; }
-        current = current.parent_block_id ? byId.get(current.parent_block_id) : null;
-      }
-      if (rootId) working.add(rootId);
-    }
-    stats.set(conversationId, {
-      chainCount: roots.length,
-      workingChainCount: roots.filter(root => working.has(root.id)).length,
+  for (const row of rows) {
+    stats.set(row.conversation_id, {
+      chainCount: Math.max(0, Number(row.chain_count) || 0),
+      workingChainCount: Math.max(0, Number(row.working_count) || 0),
     });
   }
   return stats;
@@ -62,21 +74,31 @@ function listProjects() {
   const db = getDb();
   const rows = db.prepare('SELECT * FROM projects ORDER BY sort_order ASC, created_at ASC').all();
   const allProjects = rows.map(projectFromRow);
+  const conversationRows = db.prepare(`
+    SELECT c.id AS conversation_id, c.project_id, c.title, c.status AS requirement_status,
+           c.requirement_input, c.rhsi_scope, c.rhsi_meta,
+           c.created_at AS conversation_created_at, c.updated_at AS conversation_updated_at,
+           (
+             SELECT b.input_meta FROM blocks b
+             WHERE b.conversation_id = c.id AND b.kind = 'agent'
+               AND (b.parent_block_id IS NULL OR b.parent_block_id = '')
+             ORDER BY b.seq ASC LIMIT 1
+           ) AS agent_meta
+    FROM conversations c
+    ORDER BY c.created_at ASC, c.rowid ASC
+  `).all();
+  const rootsByProject = new Map();
+  for (const row of conversationRows) {
+    if (!rootsByProject.has(row.project_id)) rootsByProject.set(row.project_id, []);
+    rootsByProject.get(row.project_id).push(row);
+  }
+  const chainStats = chainStatsForConversations(db);
   return allProjects.map(project => {
-    const roots = db.prepare(`
-      SELECT c.id AS conversation_id, c.title, c.status AS requirement_status, c.requirement_input,
-             c.rhsi_scope, c.rhsi_meta,
-             c.created_at AS conversation_created_at, c.updated_at AS conversation_updated_at
-      FROM conversations c
-      WHERE c.project_id = ?
-      ORDER BY c.created_at ASC, c.rowid ASC
-    `).all(project.id);
-    const chainStats = chainStatsForProject(db, project.id);
+    const roots = rootsByProject.get(project.id) || [];
     project.roots = roots.map(r => {
       let branch = '';
       try {
-        const agentRow = db.prepare("SELECT input_meta FROM blocks WHERE conversation_id = ? AND kind = 'agent' AND parent_block_id IS NULL ORDER BY seq ASC LIMIT 1").get(r.conversation_id);
-        const meta = agentRow ? JSON.parse(agentRow.input_meta || '{}') : {};
+        const meta = r.agent_meta ? JSON.parse(r.agent_meta || '{}') : {};
         branch = String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : ''));
       } catch (_) {}
       const isWorkspace = project.kind !== 'rhsi';
@@ -94,7 +116,7 @@ function listProjects() {
         branch,
         ...workspaceInfo,
         chainCount: counts.chainCount,
-        workingChainCount: counts.workingChainCount,
+        workingChainCount: Math.min(counts.chainCount, counts.workingChainCount),
         status: r.requirement_status || 'done',
         requirementStatus: r.requirement_status || 'done',
         requirementInput: r.requirement_input || '',

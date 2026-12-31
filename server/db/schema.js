@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 51;
+const SCHEMA_VERSION = 52;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -91,6 +91,10 @@ CREATE TABLE IF NOT EXISTS blocks (
 );
 CREATE INDEX IF NOT EXISTS idx_blocks_parent ON blocks(parent_block_id);
 CREATE INDEX IF NOT EXISTS idx_blocks_status ON blocks(status);
+CREATE INDEX IF NOT EXISTS idx_blocks_conversation_seq ON blocks(conversation_id, seq);
+CREATE INDEX IF NOT EXISTS idx_blocks_conversation_kind_seq ON blocks(conversation_id, kind, seq);
+CREATE INDEX IF NOT EXISTS idx_blocks_conversation_status ON blocks(conversation_id, status);
+CREATE INDEX IF NOT EXISTS idx_blocks_kind_parent ON blocks(kind, parent_block_id, conversation_id);
 
 CREATE TABLE IF NOT EXISTS calls (
   id TEXT PRIMARY KEY,
