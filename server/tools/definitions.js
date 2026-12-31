@@ -369,7 +369,7 @@ const KNOWLEDGE_TOOLS = [
   ),
   fn(
     'dispatch_tasks',
-    'Split the current orchestration task into parallel Worker subtasks and dispatch them in one batch. After this call the current node finishes immediately; the system creates a parallel task node with at least one subtask. When every subtask is done, a result-synthesis node (an orchestrator at the top level) is created automatically to receive the packed results. Each subtask gets its own worktree/branch forked from the current branch and inherits the context of the current node\'s chain. Use goalIds to link tasks to goal-board goals, and dependsOn (1-based task indexes or titles within this batch) to enforce ordering: dependent tasks wait for their prerequisites, start from the prerequisite branch, and only run after it is done. Every unfinished goal on the goal board (status open/doing) must be referenced by at least one task in this batch, otherwise the call is rejected and lists the uncovered goals; goalIds must reference real goals of this task. Subtasks should have independent responsibilities and avoid editing the same files at the same time.',
+    'Split the current orchestration task into parallel Worker subtasks and dispatch them in one batch. After this call the current node finishes immediately; the system creates a parallel task node with at least one subtask. When every subtask is done, a result-synthesis node (an orchestrator at the top level) is created automatically to receive the packed results. Each subtask gets its own worktree/branch forked from the current branch and inherits the context of the current node\'s chain. Use goalIds to link tasks to the goal(s) your chain claimed on the project-shared goal board, and dependsOn (1-based task indexes or titles within this batch) to enforce ordering: dependent tasks wait for their prerequisites, start from the prerequisite branch, and only run after it is done. goalIds must reference real goals of this project; you only need to cover the goal(s) you claimed. Subtasks should have independent responsibilities and avoid editing the same files at the same time.',
     {
       tasks: arr('List of subtasks to dispatch (at least 1, no upper limit). Each entry is a self-contained task description; subtasks also inherit the context of the parent node\'s chain.', {
         type: 'object',
@@ -386,9 +386,9 @@ const KNOWLEDGE_TOOLS = [
   ),
   fn(
     'goal_board',
-    'Read and update the current task\'s immediate goal board. The board has rawRequirements (original user requirements with completion status/note and linked reports) and goals (decoupled goals with status open/doing/done/blocked/cancelled, progress 0-100, progressNote analysis, dependencies and linked tasks). Actions: "list" returns the board; "add_goals" decomposes requirements into decoupled goals (provide goals array or a single title/description; pass rawRequirementId; optional dependsOn goal ids, priority, progress, progressNote); "update_goal" updates one goal; "update_goals" batch-updates multiple goals (progress, progressNote, status, title, description, dependsOn, priority) in one call; "update_requirement" updates a raw requirement status (planned/doing/done/cancelled) and completionNote; "mark_requirement" is an alias for updating a raw requirement status. Workflow: list -> add_goals for pending raw requirements -> dispatch_tasks covering all unfinished goals -> merge results -> analyze task completion -> update_goals to sync every goal\'s progress and status -> when all goals of a requirement are done, judge the requirement itself: add more goals if incomplete, or send a completion report with send_report (which marks the requirement done).',
+    'Read and update the project-shared goal board. All chains in all workspaces of a project see and share the same board. Every raw requirement automatically gets an open "分析需求" goal under it; any chain may claim that goal, decompose the requirement into more goals with add_goals (new goals appear under the requirement and in the flat goals list), and complete the analysis goal. Goals are the work units: chains look at the board themselves and claim one open goal with claim_goal, implement it (use dispatch_tasks for implementation), and finish it with complete_goal. When all goals of a requirement are done, the requirement is marked done automatically; adding a new goal to a done requirement reopens it. Actions: "list" returns the whole project board plus your chain id and your claimed goals; "claim_goal" atomically claims an open goal for your chain; "release_goal" releases a goal you claimed; "complete_goal" marks your claimed goal done (optional progressNote/note); "add_goals" adds goals under a requirement (defaults to the requirement of your currently claimed goal); "update_goal"/"update_goals" update goal fields; "update_requirement"/"mark_requirement" update raw requirement fields.',
     {
-      action: { type: 'string', enum: ['list', 'add_goals', 'update_goal', 'update_goals', 'update_requirement', 'mark_requirement'], description: 'Board action (default list)' },
+      action: { type: 'string', enum: ['list', 'claim_goal', 'release_goal', 'complete_goal', 'add_goals', 'update_goal', 'update_goals', 'update_requirement', 'mark_requirement'], description: 'Board action (default list)' },
       goals: arr('For add_goals: list of goals to add', {
         type: 'object',
         properties: {
@@ -418,8 +418,9 @@ const KNOWLEDGE_TOOLS = [
       }),
       title: str('Single goal title for add_goals, or new title for update_goal'),
       description: str('Goal description'),
-      rawRequirementId: str('Raw requirement id for add_goals'),
-      goalId: str('Goal id for update_goal'),
+      rawRequirementId: str('Raw requirement id for add_goals (defaults to the requirement of your claimed goal)'),
+      goalId: str('Goal id for claim_goal / release_goal / complete_goal / update_goal'),
+      note: str('Completion note for complete_goal'),
       requirementId: str('Raw requirement id for update_requirement / mark_requirement'),
       completionNote: str('Requirement completion assessment note for update_requirement'),
       status: { type: 'string', description: 'Goal status (open/doing/done/blocked/cancelled) or raw requirement status (pending/planned/doing/done/cancelled)' },

@@ -11,7 +11,7 @@ const agentScope = require('../agent-scope');
 function sendReportTool() {
   return {
     name: 'send_report',
-    description: 'Send a completion report to the user. Use this when a requirement is judged complete (after all its goals are done and verified). The report is saved and shown to the user immediately. Pass requirementId to link the report to a raw requirement and mark that requirement done (this is what ends its goal loop). If the requirement is not actually complete yet, do NOT call send_report; add more goals with goal_board instead.',
+    description: 'Send a completion report to the user for a project-shared requirement. Use this when a requirement is verified complete (all its goals are done). The report is saved and shown to the user immediately. Pass requirementId to link the report to a raw requirement and mark that requirement done. If the requirement is not actually complete yet, do NOT call send_report; add more goals with goal_board instead.',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -32,8 +32,8 @@ function sendReportTool() {
       let requirement = null;
       if (requirementId) {
         requirement = store.getRawRequirement(requirementId);
-        if (!requirement || requirement.projectId !== projectId || (requirement.conversationId && requirement.conversationId !== conversationId)) {
-          throw new Error('raw requirement not found in this task');
+        if (!requirement || requirement.projectId !== projectId) {
+          throw new Error('raw requirement not found in this project');
         }
       }
       const report = store.createRequirementReport({
@@ -53,7 +53,7 @@ function sendReportTool() {
       }
       try { events.publish({ type: 'goals', projectId, conversationId }); } catch (_) {}
       try { events.publish({ type: 'report', report, requirement, projectId, conversationId }); } catch (_) {}
-      return { ok: true, report, requirement, board: store.boardForConversation(conversationId, projectId) };
+      return { ok: true, report, requirement, board: store.boardForProject(projectId) };
     },
   };
 }

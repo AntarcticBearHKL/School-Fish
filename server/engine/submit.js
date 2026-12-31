@@ -363,10 +363,10 @@ function submitBlock(input = {}) {
   return block;
 }
 
-// Submit a requirement directly to the project's raw-requirement / goal-board
-// layer (the input box's "目标板" target). It never creates a duplicate canvas
-// requirement block when a goal loop is already active or can be continued;
-// only an idle conversation with no Orchestrator block gets a kickoff block.
+// Submit a requirement to the project-shared goal board. Every requirement
+// automatically receives an open "分析需求" goal; all chains of all workspaces
+// see it on the shared board and the fixed goal controller heartbeats idle
+// chains so they can look at the board and claim a goal themselves.
 function submitRawRequirement(projectId, conversationId, input, options = {}) {
   const project = store.getProject(String(projectId || '').trim());
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
@@ -380,7 +380,9 @@ function submitRawRequirement(projectId, conversationId, input, options = {}) {
     const created = createTask(project.id, { agentId: 'orch' });
     convId = created.conversation.id;
   }
-  const agentBlock = store.getAgentBlock(convId) || ensureAgentBlock(convId, 'orch');
+  // Ensure the workspace has at least one chain root so the heartbeat
+  // controller can wake it to look at the shared board.
+  if (!store.getAgentBlock(convId)) ensureAgentBlock(convId, 'orch');
   const rawRequirement = store.createRawRequirement({
     projectId: project.id,
     conversationId: convId,
@@ -388,33 +390,12 @@ function submitRawRequirement(projectId, conversationId, input, options = {}) {
     sourceBlockId: '',
   });
   events.publish({ type: 'goals', projectId: project.id, conversationId: convId });
-  const activeLoop = store.listBlocks(convId, { compact: true })
-    .some(block => (block.kind === 'task' || block.kind === 'group') && !['done', 'error', 'cancelled'].includes(block.status));
-  if (activeLoop) {
-    return { rawRequirement, conversation: store.getConversation(convId), block: null, projects: store.listProjects() };
-  }
-  let kicked = false;
-  try { kicked = require('../goal-loop').kick(convId); } catch (_) { kicked = false; }
-  if (kicked) {
-    return { rawRequirement, conversation: store.getConversation(convId), block: null, projects: store.listProjects() };
-  }
-  const block = submitBlock({
-    conversationId: convId,
-    parentBlockId: agentBlock.id,
-    input: text,
-    agentId: 'orch',
-    sender: options.sender || { kind: 'user', name: '用户' },
-    inputMeta: {
-      requirement: true,
-      question: text,
-      rawRequirementId: rawRequirement.id,
-      ...(options.inputMeta && typeof options.inputMeta === 'object' ? options.inputMeta : {}),
-    },
-  });
+  events.publish({ type: 'projects', projects: store.listProjects() });
+  try { require('../goal-loop').scheduleSoon?.(); } catch (_) {}
   return {
     rawRequirement: store.getRawRequirement(rawRequirement.id),
     conversation: store.getConversation(convId),
-    block,
+    block: null,
     projects: store.listProjects(),
   };
 }

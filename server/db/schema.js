@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 49;
+const SCHEMA_VERSION = 50;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -278,6 +278,11 @@ CREATE TABLE IF NOT EXISTS goals (
   progress_note TEXT NOT NULL DEFAULT '',
   depends_on TEXT NOT NULL DEFAULT '[]',
   source_block_id TEXT NOT NULL DEFAULT '',
+  claimed_by_chain_id TEXT NOT NULL DEFAULT '',
+  claimed_by_conversation_id TEXT NOT NULL DEFAULT '',
+  claimed_by_block_id TEXT NOT NULL DEFAULT '',
+  claimed_at INTEGER,
+  lease_expires_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   completed_at INTEGER
@@ -1693,6 +1698,79 @@ function ensureSchema() {
           for (let i = 0; i < conversations.length; i += 1) {
             db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(`workspace ${i + 1}`, conversations[i].id);
           }
+        }
+      }
+      if (version > 0 && version < 50) {
+        // v50: project-shared goal board with self-claimed goals, automatic
+        // "分析需求" goal per requirement, and visible Orchestrator workflow
+        // update from per-conversation goal loop to shared goal claiming.
+        const colsOf = table => db.prepare(`PRAGMA table_info(${table})`).all().map(col => col.name);
+        const addCol = (table, col, ddl) => { if (!colsOf(table).includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`); };
+        addCol('goals', 'claimed_by_chain_id', "claimed_by_chain_id TEXT NOT NULL DEFAULT ''");
+        addCol('goals', 'claimed_by_conversation_id', "claimed_by_conversation_id TEXT NOT NULL DEFAULT ''");
+        addCol('goals', 'claimed_by_block_id', "claimed_by_block_id TEXT NOT NULL DEFAULT ''");
+        addCol('goals', 'claimed_at', 'claimed_at INTEGER');
+        addCol('goals', 'lease_expires_at', 'lease_expires_at INTEGER');
+        // Existing raw requirements that have no goals yet get the same
+        // initial analysis goal as newly created requirements.
+        const rawsWithoutGoals = db.prepare(`SELECT r.* FROM raw_requirements r
+          WHERE NOT EXISTS (SELECT 1 FROM goals g WHERE g.raw_requirement_id = r.id AND g.status != 'cancelled')`).all();
+        for (const raw of rawsWithoutGoals) {
+          const ts = now();
+          db.prepare(`INSERT INTO goals
+              (id, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, progress, progress_note, depends_on, source_block_id, created_at, updated_at, completed_at)
+              VALUES (?, ?, ?, ?, '', '分析需求', ?, 'open', 0, 0, '', '[]', ?, ?, ?, NULL)`).run(
+            newId('goal'), raw.project_id, raw.conversation_id || '', raw.id,
+            '阅读这条原始需求，把它拆解为清晰的解耦目标并用 add_goals 写回目标板；完成后用 complete_goal 完成本目标。',
+            raw.source_block_id || '', ts, ts
+          );
+        }
+        // Keep requirement status consistent with existing goals.
+        const rawRows = db.prepare('SELECT id FROM raw_requirements').all();
+        for (const raw of rawRows) {
+          const goals = db.prepare('SELECT status FROM goals WHERE raw_requirement_id = ?').all(raw.id);
+          if (!goals.length) continue;
+          if (goals.every(goal => goal.status === 'done')) {
+            db.prepare("UPDATE raw_requirements SET status = 'done', updated_at = ? WHERE id = ? AND status != 'done'").run(now(), raw.id);
+          } else {
+            db.prepare("UPDATE raw_requirements SET status = 'doing', updated_at = ? WHERE id = ? AND status IN ('pending', 'planned')").run(now(), raw.id);
+          }
+        }
+        // Update Orchestrator prompts to the shared-goal-board workflow while
+        // keeping the migration versioned and visible in the Agent window.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.orch' OR id LIKE 'agent.%.orch'`).all();
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const nextItems = [];
+          let skipping = false;
+          for (const line of current) {
+            const text = String(line);
+            if (text.trim() === '## 目标循环' || text.trim() === '## 共享目标板') { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text.trim())) skipping = false;
+            if (!skipping) nextItems.push(line);
+          }
+          // Replace the old "all requirements belong to this Orchestrator" lines.
+          const patched = nextItems.map(line => {
+            const text = String(line);
+            if (text.includes('所有新需求都先由你处理')) {
+              return '- 你是 Orchestrator：负责协调当前链的工作：查看项目共享目标板、自行认领目标、拆分并分派执行任务、整合上下文与结果、合并子分支并同步目标状态。';
+            }
+            if (text.includes('新需求首次处理时必须调用 `dispatch_tasks`')) {
+              return '- 认领需要实现的目标后，通过 dispatch_tasks 分派执行节点，不要自己直接实现；纯规划类目标（例如分析需求、拆分目标）可以直接用 goal_board 完成。';
+            }
+            return line;
+          });
+          patched.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Orchestrator', latest?.description || '', serializeSkillItems(patched), hashSkillItems(patched), ts, 'shared goal board self-claim workflow'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

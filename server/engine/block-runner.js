@@ -307,11 +307,12 @@ async function runWorkLoop(blockId, runtime, signal, saver) {
       const current = store.getBlock(blockId);
       const needsDispatch = current?.kind === 'task'
         && current.inputMeta?.agentId === 'orch'
+        && current.inputMeta?.goalHeartbeat !== true
         && !current.inputMeta?.dispatchGroupId
         && (!current.inputMeta?.groupResultOf || current.inputMeta?.redispatchRequested === true);
       if (needsDispatch && Number(runtime.orchNudgeCount || 0) < 2) {
         runtime.orchNudgeCount = Number(runtime.orchNudgeCount || 0) + 1;
-        const feedback = '系统反馈：所有新需求必须由 Orchestrator 先分析拆分并调用 dispatch_tasks 发布至少一个执行任务，不能直接结束。请立即调用 dispatch_tasks。';
+        const feedback = '系统反馈：需要实现的任务必须由 Orchestrator 先分析拆分并调用 dispatch_tasks 发布至少一个执行任务，不能直接结束；纯规划类任务可以直接结束。请按需调用 dispatch_tasks。';
         runtime.process.push({ kind: 'feedback', round, text: feedback, at: Date.now() });
         runtime.working.push({ role: 'assistant', content: finalResult });
         runtime.working.push({ role: 'user', content: feedback });

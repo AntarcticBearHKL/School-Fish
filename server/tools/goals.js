@@ -1,9 +1,11 @@
 'use strict';
 
-// goal_board: Orchestrator-facing access to the immediate goal layer.
-// Raw user requirements live on the board until decomposed into decoupled
-// goals; goals carry implementation progress updated after every merged round
-// and stay open until the Orchestrator assesses requirement completion.
+// goal_board: project-shared goal board access for chains. All chains of all
+// workspaces in a project see the same board. A chain looks at the shared
+// board, claims one open goal itself when it wants to work on it, optionally
+// decomposes a requirement into more goals, and completes the goal when done.
+// The server only provides atomic claim/release/complete operations; it does
+// not assign work or rank chains.
 const store = require('../store');
 const events = require('../engine/events');
 const agentScope = require('../agent-scope');
@@ -18,57 +20,175 @@ function cleanStatus(value) {
   return String(value || '').trim().toLowerCase();
 }
 
+function chainRootFor(ctx) {
+  const blockId = String(ctx?.blockId || '').trim();
+  if (!blockId) return null;
+  try {
+    const chain = store.getChain(blockId, { compact: true });
+    return chain.find(block => block && block.kind === 'agent' && !block.parentBlockId)
+      || chain.find(block => block && block.kind === 'agent')
+      || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function goalBoardTool() {
   return {
     name: 'goal_board',
-    description: 'Read and update the current task\'s immediate goal board. The board has rawRequirements (original user requirements with completion status/note and linked reports) and goals (decoupled goals with status open/doing/done/blocked/cancelled, progress 0-100, progressNote analysis, dependencies and linked tasks). Actions: "list" returns the board; "add_goals" decomposes requirements into decoupled goals (provide goals array or a single title/description; pass rawRequirementId; optional dependsOn goal ids, priority, progress, progressNote); "update_goal" updates one goal; "update_goals" batch-updates multiple goals (progress, progressNote, status, title, description, dependsOn, priority) in one call; "update_requirement" updates a raw requirement status (planned/doing/done/cancelled) and completionNote; "mark_requirement" is an alias for updating a raw requirement status. Workflow: list -> add_goals for pending raw requirements -> dispatch_tasks covering all unfinished goals -> merge results -> analyze task completion -> update_goals to sync every goal\'s progress and status -> when all goals of a requirement are done, judge the requirement itself: add more goals if incomplete, or send a completion report with send_report (which marks the requirement done).',
+    description: 'Read and update the project-shared goal board. All chains in all workspaces of a project share the same board. The board has rawRequirements (original requirements with status, progress, linked goals and reports) and goals (work units with status open/doing/done/blocked/cancelled, progress, claimedByChainId/claimedByConversationId, rawRequirementId, dependencies, linked tasks). Actions: "list" returns the whole project board plus your chain id and goals you currently claimed; "claim_goal" atomically claims one open goal for your chain; "release_goal" releases a goal you claimed; "complete_goal" marks a goal you claimed as done (and automatically marks its requirement done when all goals of that requirement are done); "add_goals" adds more goals under a requirement (defaults to the requirement of your currently claimed goal); "update_goal"/"update_goals" update goal status/progress/notes; "update_requirement"/"mark_requirement" update a raw requirement. Claim before completing, never touch a goal claimed by another chain, and use dispatch_tasks to implement claimed goals (except pure planning goals like analyzing a requirement).',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 30000,
     async execute(args, ctx) {
-      requireOrchestrator(ctx, 'goal_board');
+      requireRequester(ctx);
       const conversationId = String(ctx?.conversationId || '').trim();
       if (!conversationId) throw new Error('goal_board requires a conversation context');
       const conv = store.getConversationRow(conversationId);
       if (!conv) throw new Error('conversation not found');
       const projectId = String(ctx?.projectId || conv.project_id || '').trim();
       const sourceBlockId = String(ctx?.blockId || '').trim();
+      const chainRoot = chainRootFor(ctx);
+      const chainId = String(chainRoot?.id || '').trim();
       const action = String(args?.action || 'list').trim().toLowerCase();
       const publish = () => {
         try { events.publish({ type: 'goals', projectId, conversationId }); } catch (_) {}
       };
-      const board = () => store.boardForConversation(conversationId, projectId);
+      const scheduleSoon = () => {
+        try { require('../goal-loop').scheduleSoon?.(); } catch (_) {}
+      };
+      const board = () => store.boardForProject(projectId);
       const findGoal = goalId => {
         const goal = store.getGoal(String(goalId || '').trim());
-        if (!goal || goal.projectId !== projectId || (goal.conversationId && goal.conversationId !== conversationId)) return null;
+        if (!goal || goal.projectId !== projectId) return null;
         return goal;
       };
       const findRequirement = requirementId => {
         const raw = store.getRawRequirement(String(requirementId || '').trim());
-        if (!raw || raw.projectId !== projectId || (raw.conversationId && raw.conversationId !== conversationId)) return null;
+        if (!raw || raw.projectId !== projectId) return null;
         return raw;
       };
+      const myClaimedGoals = () => {
+        if (!chainId) return [];
+        return store.listGoals({ projectId, statuses: ['doing'], limit: 500 })
+          .filter(goal => goal.claimedByChainId === chainId);
+      };
+      const defaultClaimedGoal = () => myClaimedGoals()
+        .sort((a, b) => (Number(b.claimedAt) || 0) - (Number(a.claimedAt) || 0))[0] || null;
 
       if (action === 'list') {
-        return { ok: true, ...board() };
+        const current = board();
+        return {
+          ok: true,
+          ...current,
+          chainId,
+          chainConversationId: conversationId,
+          myClaimedGoals: chainId ? current.goals.filter(goal => goal.status === 'doing' && goal.claimedByChainId === chainId) : [],
+        };
+      }
+
+      if (action === 'claim_goal') {
+        if (!chainId) throw new Error('无法识别当前链：当前 Block 不在链的 Agent 根节点下');
+        const goalId = String(args?.goalId || args?.id || '').trim();
+        if (!goalId) throw new Error('claim_goal requires goalId');
+        const goal = findGoal(goalId);
+        if (!goal) throw new Error('goal not found in this project');
+        const claimed = store.claimGoal(goal.id, {
+          chainId,
+          conversationId,
+          blockId: sourceBlockId,
+          leaseMs: store.DEFAULT_CLAIM_LEASE_MS,
+        });
+        publish();
+        return { ok: true, goal: claimed, chainId, board: board() };
+      }
+
+      if (action === 'release_goal') {
+        if (!chainId) throw new Error('无法识别当前链：当前 Block 不在链的 Agent 根节点下');
+        let goalId = String(args?.goalId || args?.id || '').trim();
+        if (!goalId) {
+          const active = defaultClaimedGoal();
+          if (!active) throw new Error('release_goal requires goalId (no active claimed goal)');
+          goalId = active.id;
+        }
+        const goal = findGoal(goalId);
+        if (!goal) throw new Error('goal not found in this project');
+        if (goal.status === 'done') throw new Error('目标已完成，不能释放');
+        if (goal.status === 'doing' && goal.claimedByChainId && goal.claimedByChainId !== chainId) {
+          throw new Error(`目标由其他链认领（${goal.claimedByChainId}），不能释放`);
+        }
+        const released = store.releaseGoal(goal.id, { chainId });
+        publish();
+        scheduleSoon();
+        return { ok: true, goal: released, board: board() };
+      }
+
+      if (action === 'complete_goal') {
+        if (!chainId) throw new Error('无法识别当前链：当前 Block 不在链的 Agent 根节点下');
+        let goalId = String(args?.goalId || args?.id || '').trim();
+        if (!goalId) {
+          const active = defaultClaimedGoal();
+          if (!active) throw new Error('complete_goal requires goalId (no active claimed goal)');
+          goalId = active.id;
+        }
+        const goal = findGoal(goalId);
+        if (!goal) throw new Error('goal not found in this project');
+        if (goal.status === 'done') {
+          return { ok: true, goal, alreadyDone: true, board: board() };
+        }
+        if (goal.status === 'open') throw new Error('目标尚未认领，请先用 claim_goal 认领');
+        if (goal.status !== 'doing') throw new Error(`目标状态为 ${goal.status}，不能完成`);
+        if (goal.claimedByChainId && goal.claimedByChainId !== chainId) {
+          throw new Error(`目标由其他链认领（${goal.claimedByChainId}），不能由当前链完成`);
+        }
+        const note = args?.progressNote !== undefined
+          ? args.progressNote
+          : (args?.note !== undefined ? args.note : (args?.completionNote || ''));
+        const done = store.completeGoal(goal.id, {
+          chainId,
+          conversationId,
+          blockId: sourceBlockId,
+          note,
+        });
+        publish();
+        scheduleSoon();
+        const raw = done?.rawRequirementId ? store.getRawRequirement(done.rawRequirementId) : null;
+        return { ok: true, goal: done, rawRequirement: raw, board: board() };
       }
 
       if (action === 'add_goals') {
         const input = Array.isArray(args?.goals) && args.goals.length
           ? args.goals
-          : [{ title: args?.title, description: args?.description, rawRequirementId: args?.rawRequirementId, dependsOn: args?.dependsOn, priority: args?.priority, progress: args?.progress, progressNote: args?.progressNote }];
+          : [{
+              title: args?.title,
+              description: args?.description,
+              rawRequirementId: args?.rawRequirementId,
+              dependsOn: args?.dependsOn,
+              priority: args?.priority,
+              progress: args?.progress,
+              progressNote: args?.progressNote,
+            }];
+        const activeClaim = defaultClaimedGoal();
+        let defaultRawId = String(args?.rawRequirementId || activeClaim?.rawRequirementId || '').trim();
+        if (!defaultRawId) {
+          const openRaws = store.listRawRequirements({ projectId, limit: 500 })
+            .filter(raw => raw.status !== 'done' && raw.status !== 'cancelled');
+          if (openRaws.length === 1) defaultRawId = openRaws[0].id;
+        }
         const added = [];
-        const pendingBefore = store.listRawRequirements({ projectId, conversationId, statuses: ['pending'], limit: 1 })[0] || null;
         for (const item of input) {
           if (!item || typeof item !== 'object') continue;
           const title = String(item.title || '').trim();
           if (!title) continue;
-          let rawRequirementId = String(item.rawRequirementId || '').trim();
+          let rawRequirementId = String(item.rawRequirementId || defaultRawId || '').trim();
           if (rawRequirementId) {
             const raw = findRequirement(rawRequirementId);
-            if (!raw) rawRequirementId = '';
+            if (!raw) throw new Error(`raw requirement not found in this project: ${rawRequirementId}`);
+            rawRequirementId = raw.id;
           }
-          if (!rawRequirementId && pendingBefore) rawRequirementId = pendingBefore.id;
+          if (!rawRequirementId) {
+            throw new Error('add_goals requires rawRequirementId (or claim a goal under the requirement first)');
+          }
           const dependsOn = (Array.isArray(item.dependsOn) ? item.dependsOn : [])
             .map(value => String(value || '').trim())
             .filter(value => value && findGoal(value));
@@ -88,6 +208,7 @@ function goalBoardTool() {
         }
         if (!added.length) throw new Error('add_goals requires at least one goal with a title');
         publish();
+        scheduleSoon();
         return { ok: true, added, board: board() };
       }
 
@@ -112,6 +233,7 @@ function goalBoardTool() {
         }
         if (!updated.length) throw new Error(`${action} requires at least one valid goal update`);
         publish();
+        scheduleSoon();
         return { ok: true, updated, board: board() };
       }
 
@@ -119,7 +241,7 @@ function goalBoardTool() {
         const requirementId = String(args?.requirementId || args?.rawRequirementId || '').trim();
         if (!requirementId) throw new Error('requirementId is required');
         const current = findRequirement(requirementId);
-        if (!current) throw new Error('raw requirement not found in this task');
+        if (!current) throw new Error('raw requirement not found in this project');
         const patch = { sourceBlockId };
         if (Object.prototype.hasOwnProperty.call(args || {}, 'status')) {
           const status = cleanStatus(args.status);
@@ -143,6 +265,10 @@ function goalBoardTool() {
       throw new Error(`unsupported goal_board action: ${action}`);
     },
   };
+}
+
+function requireRequester(ctx) {
+  requireOrchestrator(ctx, 'goal_board');
 }
 
 module.exports = { goalBoardTool };

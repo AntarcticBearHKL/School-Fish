@@ -41,6 +41,11 @@ function goalFromRow(row) {
     progressNote: row.progress_note || '',
     dependsOn: parseArray(row.depends_on, []).map(String).filter(Boolean),
     sourceBlockId: row.source_block_id || '',
+    claimedByChainId: row.claimed_by_chain_id || '',
+    claimedByConversationId: row.claimed_by_conversation_id || '',
+    claimedByBlockId: row.claimed_by_block_id || '',
+    claimedAt: row.claimed_at ? Number(row.claimed_at) : null,
+    leaseExpiresAt: row.lease_expires_at ? Number(row.lease_expires_at) : null,
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
     completedAt: row.completed_at ? Number(row.completed_at) : null,
@@ -62,6 +67,16 @@ function createRawRequirement(input = {}) {
       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`).run(
     id, projectId, conversationId, String(input.sourceBlockId || ''), clip(text, 20000), ts, ts
   );
+  // Every requirement immediately gets one open "分析需求" goal under it so
+  // any chain can claim it and decompose the requirement into more goals.
+  createGoal({
+    projectId,
+    conversationId,
+    rawRequirementId: id,
+    title: '分析需求',
+    description: '阅读这条原始需求，把它拆解为清晰的解耦目标并用 add_goals 写回目标板；完成后用 complete_goal 完成本目标。',
+    sourceBlockId: String(input.sourceBlockId || ''),
+  });
   return getRawRequirement(id);
 }
 
@@ -113,6 +128,28 @@ function markRawRequirementPlanned(id, sourceBlockId = '') {
   return updateRawRequirement(id, { status: 'planned', sourceBlockId: sourceBlockId || current.sourceBlockId });
 }
 
+// A requirement is done exactly when all goals belonging to it are done.
+// Adding a new goal to a done requirement reopens it until that goal is done.
+function syncRequirementStatus(rawRequirementId) {
+  const raw = getRawRequirement(rawRequirementId);
+  if (!raw) return null;
+  const rows = getDb().prepare('SELECT status FROM goals WHERE raw_requirement_id = ?').all(raw.id);
+  if (!rows.length) return raw;
+  const allDone = rows.every(row => String(row.status || '') === 'done');
+  if (allDone) {
+    if (raw.status === 'done') return raw;
+    return updateRawRequirement(raw.id, {
+      status: 'done',
+      completionNote: raw.completionNote || `需求下的 ${rows.length} 个目标已全部完成`,
+    });
+  }
+  if (raw.status === 'cancelled') return raw;
+  if (raw.status !== 'doing') {
+    return updateRawRequirement(raw.id, { status: 'doing' });
+  }
+  return raw;
+}
+
 /* ---------------- goals ---------------- */
 
 function createGoal(input = {}) {
@@ -140,7 +177,9 @@ function createGoal(input = {}) {
     status, Number(input.priority) || 0, progress, progressNote, JSON.stringify(dependsOn), String(input.sourceBlockId || ''),
     ts, ts, status === 'done' ? ts : null
   );
-  if (raw && raw.status === 'pending') markRawRequirementPlanned(raw.id, String(input.sourceBlockId || ''));
+  if (rawRequirementId) {
+    try { syncRequirementStatus(rawRequirementId); } catch (_) {}
+  }
   return getGoal(id);
 }
 
@@ -164,15 +203,168 @@ function updateGoal(id, patch = {}) {
   const priority = patch.priority !== undefined ? Number(patch.priority) || 0 : current.priority;
   const ts = now();
   const completedAt = status === 'done' ? (current.completedAt || ts) : null;
+  const clearClaim = status === 'open';
   getDb().prepare(`UPDATE goals SET
-      title = ?, description = ?, status = ?, priority = ?, progress = ?, progress_note = ?, depends_on = ?, parent_goal_id = ?, raw_requirement_id = ?, completed_at = ?, updated_at = ?
+      title = ?, description = ?, status = ?, priority = ?, progress = ?, progress_note = ?, depends_on = ?, parent_goal_id = ?, raw_requirement_id = ?, completed_at = ?, updated_at = ?${clearClaim ? ", claimed_by_chain_id = '', claimed_by_conversation_id = '', claimed_by_block_id = '', claimed_at = NULL, lease_expires_at = NULL" : ''}
     WHERE id = ?`).run(
     title, description, status, priority, progress, progressNote, JSON.stringify(dependsOn),
     patch.parentGoalId !== undefined ? String(patch.parentGoalId || '') : current.parentGoalId,
     patch.rawRequirementId !== undefined ? String(patch.rawRequirementId || '') : current.rawRequirementId,
     completedAt, ts, current.id
   );
+  const updated = getGoal(current.id);
+  if (updated?.rawRequirementId) {
+    try { syncRequirementStatus(updated.rawRequirementId); } catch (_) {}
+  }
+  return updated;
+}
+
+/* ---------------- claim / release / complete ---------------- */
+
+const DEFAULT_CLAIM_LEASE_MS = 30 * 60 * 1000;
+
+function claimGoal(goalId, input = {}) {
+  const current = getGoal(goalId);
+  if (!current) throw Object.assign(new Error('goal not found'), { status: 404 });
+  const chainId = String(input.chainId || '').trim();
+  const conversationId = String(input.conversationId || '').trim();
+  const blockId = String(input.blockId || '').trim();
+  if (!chainId) throw new Error('chainId is required to claim a goal');
+  if (current.status === 'done') throw new Error('目标已完成，不能认领');
+  if (current.status === 'cancelled' || current.status === 'blocked') {
+    throw new Error(`目标当前状态为 ${current.status}，不能认领`);
+  }
+  if (current.status === 'doing' && current.claimedByChainId && current.claimedByChainId !== chainId) {
+    throw new Error(`目标已被其他链认领（${current.claimedByChainId}）`);
+  }
+  const ts = now();
+  const leaseMs = Math.max(60000, Number(input.leaseMs) || DEFAULT_CLAIM_LEASE_MS);
+  getDb().prepare(`UPDATE goals SET
+      status = 'doing',
+      claimed_by_chain_id = ?,
+      claimed_by_conversation_id = ?,
+      claimed_by_block_id = ?,
+      claimed_at = COALESCE(claimed_at, ?),
+      lease_expires_at = ?,
+      updated_at = ?
+    WHERE id = ? AND status IN ('open', 'doing')`).run(
+    chainId,
+    conversationId || current.claimedByConversationId || current.conversationId || '',
+    blockId || current.claimedByBlockId || '',
+    ts,
+    ts + leaseMs,
+    ts,
+    current.id
+  );
   return getGoal(current.id);
+}
+
+function releaseGoal(goalId, input = {}) {
+  const current = getGoal(goalId);
+  if (!current) throw Object.assign(new Error('goal not found'), { status: 404 });
+  if (current.status === 'done') throw new Error('目标已完成，不能释放');
+  const chainId = String(input.chainId || '').trim();
+  if (current.status === 'doing' && current.claimedByChainId && chainId && current.claimedByChainId !== chainId) {
+    throw new Error(`目标不属于当前链（认领链：${current.claimedByChainId}）`);
+  }
+  const ts = now();
+  getDb().prepare(`UPDATE goals SET
+      status = 'open', claimed_by_chain_id = '', claimed_by_conversation_id = '', claimed_by_block_id = '',
+      claimed_at = NULL, lease_expires_at = NULL, updated_at = ?
+    WHERE id = ?`).run(ts, current.id);
+  return getGoal(current.id);
+}
+
+function completeGoal(goalId, input = {}) {
+  const current = getGoal(goalId);
+  if (!current) throw Object.assign(new Error('goal not found'), { status: 404 });
+  if (current.status === 'done') return current;
+  const chainId = String(input.chainId || '').trim();
+  if (current.status === 'doing' && current.claimedByChainId && chainId && current.claimedByChainId !== chainId) {
+    throw new Error(`目标由其他链认领（${current.claimedByChainId}），不能由当前链完成`);
+  }
+  const ts = now();
+  const progressNote = input.note !== undefined
+    ? clip(String(input.note || '').trim(), 2000)
+    : current.progressNote;
+  const conversationId = String(input.conversationId || '').trim();
+  const blockId = String(input.blockId || '').trim();
+  getDb().prepare(`UPDATE goals SET
+      status = 'done', progress = 100, progress_note = ?, completed_at = ?, updated_at = ?,
+      claimed_by_chain_id = CASE WHEN claimed_by_chain_id = '' THEN ? ELSE claimed_by_chain_id END,
+      claimed_by_conversation_id = CASE WHEN claimed_by_conversation_id = '' THEN ? ELSE claimed_by_conversation_id END,
+      claimed_by_block_id = CASE WHEN claimed_by_block_id = '' THEN ? ELSE claimed_by_block_id END,
+      claimed_at = COALESCE(claimed_at, ?),
+      lease_expires_at = NULL
+    WHERE id = ?`).run(
+    progressNote, ts, ts, chainId, conversationId, blockId, ts, current.id
+  );
+  if (current.rawRequirementId) {
+    try { syncRequirementStatus(current.rawRequirementId); } catch (_) {}
+  }
+  return getGoal(current.id);
+}
+
+function releaseExpiredGoalClaims(nowTs = now()) {
+  const db = getDb();
+  const rows = db.prepare("SELECT * FROM goals WHERE status = 'doing' AND lease_expires_at IS NOT NULL AND lease_expires_at > 0 AND lease_expires_at < ?").all(Number(nowTs) || now());
+  if (!rows.length) return [];
+  const ts = now();
+  const released = [];
+  for (const row of rows) {
+    db.prepare(`UPDATE goals SET status = 'open', claimed_by_chain_id = '', claimed_by_conversation_id = '',
+        claimed_by_block_id = '', claimed_at = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`).run(ts, row.id);
+    const goal = getGoal(row.id);
+    if (goal) released.push(goal);
+  }
+  return released;
+}
+
+function extendChainGoalLeases(chainId, leaseMs = DEFAULT_CLAIM_LEASE_MS, nowTs = now()) {
+  const cid = String(chainId || '').trim();
+  if (!cid) return 0;
+  const ts = Number(nowTs) || now();
+  const result = getDb().prepare("UPDATE goals SET lease_expires_at = ?, updated_at = ? WHERE status = 'doing' AND claimed_by_chain_id = ?")
+    .run(ts + Math.max(60000, Number(leaseMs) || DEFAULT_CLAIM_LEASE_MS), ts, cid);
+  return Number(result.changes) || 0;
+}
+
+function listProjectChains(projectId) {
+  const rows = getDb().prepare(`
+    SELECT b.id AS chain_id, b.conversation_id, b.input_meta AS agent_meta,
+           c.project_id, c.title AS conversation_title, c.created_at AS conversation_created_at
+    FROM blocks b JOIN conversations c ON c.id = b.conversation_id
+    WHERE c.project_id = ? AND b.kind = 'agent' AND (b.parent_block_id IS NULL OR b.parent_block_id = '')
+    ORDER BY c.created_at ASC, b.seq ASC
+  `).all(String(projectId || ''));
+  return rows.map(row => {
+    let meta = {};
+    try {
+      const parsed = JSON.parse(row.agent_meta || '{}');
+      if (parsed && typeof parsed === 'object') meta = parsed;
+    } catch (_) { meta = {}; }
+    return {
+      chainId: row.chain_id,
+      conversationId: row.conversation_id,
+      projectId: row.project_id,
+      conversationTitle: row.conversation_title || '',
+      agentId: String(meta.agentId || ''),
+      agentName: String(meta.agentName || meta.agentId || 'Agent'),
+      worktreeId: String(meta.worktreeId || ''),
+      worktreeBranch: String(meta.worktreeBranch || ''),
+    };
+  });
+}
+
+function projectOpenWork(projectId) {
+  const pid = String(projectId || '').trim();
+  if (!pid) return { openGoals: 0, doingGoals: 0, blockedGoals: 0, openRequirements: 0, hasWork: false };
+  const db = getDb();
+  const openGoals = Number(db.prepare("SELECT COUNT(*) AS n FROM goals WHERE project_id = ? AND status = 'open'").get(pid).n) || 0;
+  const doingGoals = Number(db.prepare("SELECT COUNT(*) AS n FROM goals WHERE project_id = ? AND status = 'doing'").get(pid).n) || 0;
+  const blockedGoals = Number(db.prepare("SELECT COUNT(*) AS n FROM goals WHERE project_id = ? AND status = 'blocked'").get(pid).n) || 0;
+  const openRequirements = Number(db.prepare("SELECT COUNT(*) AS n FROM raw_requirements WHERE project_id = ? AND status NOT IN ('done','cancelled')").get(pid).n) || 0;
+  return { openGoals, doingGoals, blockedGoals, openRequirements, hasWork: openGoals > 0 || doingGoals > 0 || openRequirements > 0 };
 }
 
 function listGoals(options = {}) {
@@ -325,7 +517,11 @@ function boardForProject(projectId) {
   const goals = listGoals({ projectId: pid, limit: 500 }).map(goal => decorateGoal(goal));
   const reports = listRequirementReports({ projectId: pid, limit: 300 });
   const rawRequirements = rawBase.map(raw => decorateRawRequirement(raw, goals, reports));
-  const convIds = new Set([...rawRequirements, ...goals, ...reports].map(item => item.conversationId).filter(Boolean));
+  const convIds = new Set();
+  for (const item of [...rawRequirements, ...goals, ...reports]) {
+    if (item.conversationId) convIds.add(item.conversationId);
+    if (item.claimedByConversationId) convIds.add(item.claimedByConversationId);
+  }
   const conversations = {};
   const db = getDb();
   for (const id of convIds) {
@@ -359,15 +555,24 @@ module.exports = {
   RAW_STATUSES,
   GOAL_STATUSES,
   OPEN_GOAL_STATUSES,
+  DEFAULT_CLAIM_LEASE_MS,
   createRawRequirement,
   getRawRequirement,
   listRawRequirements,
   updateRawRequirement,
   markRawRequirementPlanned,
+  syncRequirementStatus,
   createGoal,
   getGoal,
   updateGoal,
   listGoals,
+  claimGoal,
+  releaseGoal,
+  completeGoal,
+  releaseExpiredGoalClaims,
+  extendChainGoalLeases,
+  listProjectChains,
+  projectOpenWork,
   linkGoalTask,
   listGoalTasks,
   decorateGoal,

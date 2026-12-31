@@ -608,3 +608,18 @@ body.electron.window-maximized #app.subwin {
 .gbw-window .goal-report-body th { background: #f7f5f2; font-weight: 600; }
 .gbw-window .goal-card-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 9px; color: #a0a5ad; font-size: 10.8px; }
 .gbw-window .goal-id { font-family: var(--mono); font-size: 10.2px; color: #8f959e; }
+.gbw-window .goal-chip.open, .gbw-window .goal-chip.raw-pending { background: #fdf4e7; color: #a66c1e; }
+.gbw-window .goal-chip.doing, .gbw-window .goal-chip.raw-doing, .gbw-window .goal-chip.raw-planned { background: #edf3ee; color: #3f7a52; }
+.gbw-window .goal-fold { margin-bottom: 16px; border: 1px solid #ebe7e1; border-radius: 11px; background: #fffdfb; overflow: hidden; }
+.gbw-window .goal-fold-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 13px; border: 0; background: #f7f4f0; color: #4b5563; font-family: var(--font); font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
+.gbw-window .goal-fold-head:hover { background: #f3efea; }
+.gbw-window .goal-fold-arrow { width: 12px; flex: none; color: #8b919a; font-size: 11px; }
+.gbw-window .goal-fold-title { letter-spacing: 0.04em; }
+.gbw-window .goal-fold-head em { margin-left: auto; font-style: normal; color: #7e858f; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.gbw-window .goal-fold-body { padding: 12px 13px 14px; }
+.gbw-window .goal-fold-body[hidden] { display: none !important; }
+.gbw-window .goal-raw-goals-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #eae5de; }
+.gbw-window .goal-raw-no-goals { margin-top: 8px; color: #b3b7be; font-size: 11.5px; }
+.gbw-window .goal-raw .goal-card { background: #fcfbf9; border-color: #ece8e2; }
+.gbw-window .goal-claimed, .gbw-window .goal-requirement-ref { margin-top: 5px; color: #8b919a; font-size: 11px; }
+.gbw-window .goal-requirement-ref { color: #7b8a9a; }

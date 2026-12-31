@@ -512,3 +512,21 @@ body.automation-active .board-panel .background-dock { display: none !important;
 .goal-view .goal-report-body th { background: #f7f5f2; font-weight: 600; }
 .goal-view .goal-card-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 9px; color: #a0a5ad; font-size: 10.8px; }
 .goal-view .goal-id { font-family: var(--mono); font-size: 10.2px; color: #8f959e; }
+.goal-view .goal-chip.open, .goal-view .goal-chip.raw-pending { background: #fdf4e7; color: #a66c1e; }
+.goal-view .goal-chip.doing, .goal-view .goal-chip.raw-doing, .goal-view .goal-chip.raw-planned { background: #edf3ee; color: #3f7a52; }
+.goal-view .goal-chip.done, .goal-view .goal-chip.raw-done { background: #eef3ef; color: #4f8a60; }
+.goal-view .goal-chip.blocked { background: #fbf0ef; color: #b45549; }
+.goal-view .goal-chip.cancelled, .goal-view .goal-chip.raw-cancelled { background: #f0eeea; color: #8b9098; }
+.goal-view .goal-fold { margin-bottom: 16px; border: 1px solid #ebe7e1; border-radius: 11px; background: #fffdfb; overflow: hidden; }
+.goal-view .goal-fold-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 13px; border: 0; background: #f7f4f0; color: #4b5563; font-family: var(--font); font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
+.goal-view .goal-fold-head:hover { background: #f3efea; }
+.goal-view .goal-fold-arrow { width: 12px; flex: none; color: #8b919a; font-size: 11px; }
+.goal-view .goal-fold-title { letter-spacing: 0.04em; }
+.goal-view .goal-fold-head em { margin-left: auto; font-style: normal; color: #7e858f; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.goal-view .goal-fold-body { padding: 12px 13px 14px; }
+.goal-view .goal-fold-body[hidden] { display: none !important; }
+.goal-view .goal-raw-goals-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #eae5de; }
+.goal-view .goal-raw-no-goals { margin-top: 8px; color: #b3b7be; font-size: 11.5px; }
+.goal-view .goal-raw .goal-card { background: #fcfbf9; border-color: #ece8e2; }
+.goal-view .goal-claimed, .goal-view .goal-requirement-ref { margin-top: 5px; color: #8b919a; font-size: 11px; }
+.goal-view .goal-requirement-ref { color: #7b8a9a; }
