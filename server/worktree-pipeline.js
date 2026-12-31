@@ -155,14 +155,23 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
   // they are and are surfaced by the merge completeness check below.
   const unresolvedFusionMerge = isFusionTask && !!(gitOps.mergeHead(ctx.path) || gitOps.unmergedFiles(ctx.path).length);
 
-  // 1. checkpoint commit of everything the task changed
+  // 1. checkpoint commit of everything the task changed.
+  // Workspace initialization is machine-local environment setup only: never
+  // commit tracked build/package-file edits or local config into the workspace
+  // branch. Tracked edits are discarded and ignored local files stay local.
   let commit = { committed: false, hash: gitOps.revParse(ctx.path, 'HEAD') || '' };
+  const isWorkspaceInit = String(meta.mainChainJob || '') === 'workspace_init';
   if (!unresolvedFusionMerge) {
-    const title = (task.input || '').split(/\r?\n/)[0].slice(0, 48).trim();
-    commit = gitOps.commitAll(ctx.path, `YAH: ${title || 'task'} (${task.id})`);
-    if (commit.error) {
-      const message = `Auto-commit failed: ${commit.error}`;
-      return { action: 'fail', error: message };
+    if (isWorkspaceInit) {
+      gitOps.discardTrackedChanges(ctx.path);
+      commit = { committed: false, hash: gitOps.revParse(ctx.path, 'HEAD') || '' };
+    } else {
+      const title = (task.input || '').split(/\r?\n/)[0].slice(0, 48).trim();
+      commit = gitOps.commitAll(ctx.path, `YAH: ${title || 'task'} (${task.id})`);
+      if (commit.error) {
+        const message = `Auto-commit failed: ${commit.error}`;
+        return { action: 'fail', error: message };
+      }
     }
   }
 

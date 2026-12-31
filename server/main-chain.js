@@ -198,9 +198,11 @@ function createChainMergeRequest(conversationId, chain, options = {}) {
   const workspaceHead = gitOps.revParse(info.path, 'HEAD') || '';
   if (!workspaceHead) return null;
   // The system decides directly whether there is anything to merge: only a
-  // chain branch with commits not yet contained in the workspace branch gets
-  // a merge request/task. Already-integrated chains create no task at all.
+  // chain branch with actual content changes relative to the workspace branch
+  // gets a merge request/task. Already-integrated or empty-history branches
+  // create no task at all.
   if (gitOps.isAncestor(info.path, chainHead, workspaceHead)) return null;
+  if (!gitOps.hasBranchChanges(info.path, workspaceHead, chainHead)) return null;
   const latest = store.latestRequestForSource(cid, 'merge_chain', chain.id);
   if (!options.force && store.hasOpenRequest(cid, 'merge_chain', chain.id)) return null;
   if (!options.force && latest && latest.sourceHead === chainHead
@@ -282,7 +284,7 @@ function inspectMergeRequest(request) {
   if (!chainHead) return { needed: false, reason: `Chain branch ${branch} no longer exists` };
   const workspaceHead = gitOps.revParse(info.path, 'HEAD') || '';
   if (!workspaceHead) return { needed: false, reason: 'Workspace branch is unavailable' };
-  if (gitOps.isAncestor(info.path, chainHead, workspaceHead)) {
+  if (gitOps.isAncestor(info.path, chainHead, workspaceHead) || !gitOps.hasBranchChanges(info.path, workspaceHead, chainHead)) {
     return { needed: false, reason: `Chain branch ${branch} has no unmerged changes` };
   }
   return { needed: true, chainHead, workspaceHead, branch };
@@ -306,10 +308,93 @@ function missingChainsForWorkspace(conversationId) {
     if (!branch) continue;
     const tip = gitOps.revParse(wsPath, `refs/heads/${branch}`) || '';
     if (!tip) continue;
-    if (gitOps.isAncestor(wsPath, tip, wsHead)) continue;
+    if (gitOps.isAncestor(wsPath, tip, wsHead) || !gitOps.hasBranchChanges(wsPath, wsHead, tip)) continue;
     missing.push({ chainId: root.id, chainBranch: branch, chainTitle: meta.title || meta.agentName || root.id });
   }
   return missing;
+}
+
+function workspaceHasActiveTasks(conversationId) {
+  const rows = store.listBlocks(conversationId, { compact: true });
+  return rows.some(block => (
+    block
+    && (block.kind === 'task' || block.kind === 'group')
+    && !['done', 'error', 'cancelled'].includes(block.status)
+  ));
+}
+
+function fetchOriginMain(workspacePath, mainBranch) {
+  if (!workspacePath || !mainBranch) return '';
+  try {
+    gitOps.run(workspacePath, ['fetch', 'origin', mainBranch], { timeout: 30000 });
+  } catch (_) {}
+  return gitOps.revParse(workspacePath, `refs/remotes/origin/${mainBranch}`) || '';
+}
+
+// Automatic workspace -> project main publish. The Main Chain heartbeat checks
+// whether all project work is finished, every chain is merged into the
+// workspace branch, and the workspace branch carries real content changes not
+// yet present in main. If so it queues a normal workspace_publish Main Chain
+// task (serialized across workspaces of the same project).
+function checkAndQueueWorkspacePublish(conversationId, options = {}) {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return null;
+  const row = store.getConversationRow(cid);
+  if (!row) return null;
+  const project = store.getProject(row.project_id);
+  if (!project || project.kind === 'rhsi') return null;
+  if (!options.force) {
+    const openWork = store.projectOpenWork(project.id);
+    if (openWork.hasWork) return null;
+    if (workspaceHasActiveTasks(cid)) return null;
+  }
+  const conversation = { id: row.id, title: row.title || '', projectId: row.project_id };
+  let info = null;
+  try { info = worktrees.ensureWorkspaceReady(project, conversation, store.listProjects()); } catch (_) { info = null; }
+  if (!info?.path) return null;
+  const mainBranch = worktrees.ensureProjectMainBranch(project) || project.mainBranch || 'main';
+  const workspaceBranch = info.branch || projectLayout.conversationWorkspaceBranch(conversation);
+  if (!mainBranch || !workspaceBranch || mainBranch === workspaceBranch) return null;
+  const workspaceHead = gitOps.revParse(info.path, 'HEAD') || '';
+  if (!workspaceHead) return null;
+  const mainHead = fetchOriginMain(info.path, mainBranch);
+  if (!mainHead) return null;
+  if (gitOps.isAncestor(info.path, workspaceHead, mainHead)) return null;
+  if (!gitOps.hasBranchChanges(info.path, mainHead, workspaceHead)) return null;
+  let missing = [];
+  try { missing = missingChainsForWorkspace(cid); } catch (_) { missing = []; }
+  if (missing.length) return null;
+  if (!options.force && store.hasOpenRequest(cid, 'workspace_publish')) return null;
+  const latest = store.latestRequestForSource(cid, 'workspace_publish', cid);
+  if (!options.force && latest && latest.sourceHead === workspaceHead
+    && ['done', 'error', 'cancelled', 'skipped'].includes(latest.status)) return null;
+  const request = store.createRequest({
+    projectId: project.id,
+    workspaceId: cid,
+    requestType: 'workspace_publish',
+    sourceId: cid,
+    sourceBranch: workspaceBranch,
+    sourceHead: workspaceHead,
+    targetBranch: mainBranch,
+    title: `Publish workspace to ${mainBranch}`,
+    payload: { targetBranch: mainBranch, sourceHead: workspaceHead, mainHead },
+  });
+  if (request) {
+    publishGoalsForWorkspace(cid);
+    scheduleHeartbeat(100);
+  }
+  return request;
+}
+
+function projectPublishBusy(projectId, exceptWorkspaceId = '') {
+  const pid = String(projectId || '').trim();
+  if (!pid) return false;
+  for (const conv of store.listConversations(pid)) {
+    if (conv.id === exceptWorkspaceId) continue;
+    const task = activeMainTask(conv.id);
+    if (task && String(task.inputMeta?.mainChainJob || '') === 'workspace_publish') return true;
+  }
+  return false;
 }
 
 function triggerWorkspaceInit(conversationId, options = {}) {
@@ -360,15 +445,19 @@ function triggerWorkspacePublish(conversationId, targetBranch) {
   if (missing.length) {
     throw Object.assign(new Error(`Merge all chains into the workspace before publishing: ${missing.map(item => item.chainBranch).join(', ')}`), { status: 409 });
   }
+  const conversation = { id: row.id, title: row.title || '', projectId: row.project_id };
+  const info = worktrees.ensureWorkspaceReady(project, conversation, store.listProjects());
+  const sourceHead = info?.path ? gitOps.revParse(info.path, 'HEAD') : '';
   const request = store.createRequest({
     projectId: project.id,
     workspaceId: conversationId,
     requestType: 'workspace_publish',
     sourceId: conversationId,
     sourceBranch: workspaceBranch,
+    sourceHead,
     targetBranch: target,
     title: `Publish workspace to ${target}`,
-    payload: { targetBranch: target },
+    payload: { targetBranch: target, sourceHead },
   });
   if (request) publishGoalsForWorkspace(conversationId);
   scheduleHeartbeat(20);
@@ -491,8 +580,20 @@ function finalizeMainChainTask(block) {
     }
     if (jobType === 'workspace_publish') {
       const payload = block.inputMeta?.mainChainJobPayload || {};
-      rootMeta.lastPublishedBranch = payload.targetBranch || '';
-      rootMeta.lastPublishedAt = Date.now();
+      const targetBranch = String(payload.targetBranch || request?.targetBranch || '').trim();
+      const sourceHead = String(request?.sourceHead || payload.sourceHead || '').trim();
+      const row = cid ? store.getConversationRow(cid) : null;
+      const project = row ? store.getProject(row.project_id) : null;
+      const mainPath = project ? projectLayout.workspaceDirFor(project) : '';
+      const targetHead = mainPath && targetBranch ? gitOps.revParse(mainPath, `refs/heads/${targetBranch}`) : '';
+      const verified = !!(mainPath && sourceHead && targetHead && gitOps.isAncestor(mainPath, sourceHead, targetHead));
+      if (!verified) {
+        result.status = 'error';
+        result.error = `Workspace branch commit ${sourceHead || '(unknown)'} is not merged into ${targetBranch || 'target branch'}`;
+      } else {
+        rootMeta.lastPublishedBranch = targetBranch;
+        rootMeta.lastPublishedAt = Date.now();
+      }
     }
   }
   if (root) {
@@ -556,6 +657,7 @@ function pump(conversationId) {
       break;
     }
     if (!next) return;
+    if (next.requestType === 'workspace_publish' && projectPublishBusy(next.projectId, cid)) return;
     try {
       dispatchRequest(next);
     } catch (error) {
@@ -579,6 +681,11 @@ function heartbeatTick() {
       backfillIdleChainRequests();
     }
     for (const { conversation } of allNormalWorkspaces()) {
+      try {
+        checkAndQueueWorkspacePublish(conversation.id);
+      } catch (error) {
+        console.error(`auto publish check failed for ${conversation.id}:`, error?.message || error);
+      }
       pump(conversation.id);
     }
   } catch (error) {
@@ -617,6 +724,7 @@ function onTaskTerminal(block) {
       console.error(`main chain task finalize failed for ${block.id}:`, error?.message || error);
     }
     setImmediate(() => pump(block.conversationId));
+    scheduleHeartbeat(180);
     return;
   }
   // A normal work-chain task finished: when the chain becomes idle the system
@@ -653,6 +761,7 @@ module.exports = {
   mainChainBlock,
   isMainChainBlock,
   checkAndQueueMerges,
+  checkAndQueueWorkspacePublish,
   missingChainsForWorkspace,
   triggerWorkspaceInit,
   triggerChainMerge,

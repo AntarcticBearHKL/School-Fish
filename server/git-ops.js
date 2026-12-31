@@ -47,6 +47,31 @@ function isAncestor(cwd, ancestor, descendant) {
   return run(cwd, ['merge-base', '--is-ancestor', ancestor, descendant]).ok;
 }
 
+function mergeBase(cwd, refA, refB) {
+  if (!refA || !refB) return '';
+  const res = run(cwd, ['merge-base', String(refA), String(refB)]);
+  return res.ok ? res.out : '';
+}
+
+// True when tipRef introduces an actual tree change relative to the common
+// ancestor with baseRef. Used so merge publish tasks are not queued for
+// history-only commits whose tree is already identical.
+function hasBranchChanges(cwd, baseRef, tipRef) {
+  if (!baseRef || !tipRef) return false;
+  const base = mergeBase(cwd, baseRef, tipRef);
+  if (!base) return true;
+  const res = run(cwd, ['diff', '--quiet', base, String(tipRef)]);
+  if (res.status === 0) return false;
+  if (res.status === 1) return true;
+  return !isAncestor(cwd, tipRef, baseRef);
+}
+
+// Discard tracked/staged changes while keeping untracked local environment
+// files (for example local.properties) in place.
+function discardTrackedChanges(cwd) {
+  return run(cwd, ['reset', '--hard', 'HEAD']);
+}
+
 function aheadBehind(cwd, base, tip) {
   if (!base || !tip) return { ahead: 0, behind: 0 };
   const res = run(cwd, ['rev-list', '--left-right', '--count', `${base}...${tip}`]);
@@ -187,6 +212,6 @@ function fastForwardMain(workspace, branch, targetOid, expectedOld) {
 }
 
 module.exports = {
-  run, currentBranch, revParse, branchExists, isAncestor, aheadBehind, isDirty,
+  run, currentBranch, revParse, branchExists, isAncestor, mergeBase, hasBranchChanges, discardTrackedChanges, aheadBehind, isDirty,
   identityArgs, mergeHead, unmergedFiles, stageAll, checkResolvedConflicts, commitAll, mergeInto, commitMerge, abortMerge, fastForwardMain,
 };

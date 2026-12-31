@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 55;
+const SCHEMA_VERSION = 56;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -333,6 +333,23 @@ CREATE TABLE IF NOT EXISTS main_chain_requests (
   ended_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_main_chain_requests_workspace ON main_chain_requests(workspace_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS project_knowledge (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  format TEXT NOT NULL DEFAULT 'markdown',
+  updated_by TEXT NOT NULL DEFAULT '',
+  source_block_id TEXT NOT NULL DEFAULT '',
+  source_conversation_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, key)
+);
+CREATE INDEX IF NOT EXISTS idx_project_knowledge_project ON project_knowledge(project_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS requirement_reports (
   id TEXT PRIMARY KEY,
@@ -1907,6 +1924,124 @@ function ensureSchema() {
           db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
             row.id, nextVersion, latest?.name || 'Orchestrator', latest?.description || '',
             serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'test bundles: mark goals that must be tested together and lock them to one workspace'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, row.id);
+          changedSkillVersions.set(row.id, nextVersion);
+        }
+        if (changedSkillVersions.size) {
+          const agentBlocks = db.prepare("SELECT id, skills FROM blocks WHERE kind = 'agent' AND skills IS NOT NULL AND skills != '[]' AND skills != ''").all();
+          for (const block of agentBlocks) {
+            let refs = [];
+            try { refs = JSON.parse(block.skills || '[]'); } catch (_) { refs = []; }
+            if (!Array.isArray(refs) || !refs.length) continue;
+            let changed = false;
+            const nextRefs = refs.map(ref => {
+              if (!ref || typeof ref !== 'object') return ref;
+              const nextVersion = changedSkillVersions.get(ref.id);
+              if (!nextVersion || Number(ref.version) === Number(nextVersion)) return ref;
+              changed = true;
+              return { ...ref, version: nextVersion };
+            });
+            if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
+          }
+        }
+      }
+      if (version > 0 && version < 56) {
+        // v56: shared project knowledge lives in the YAH database instead of
+        // .yah/knowledge.json files inside workspace clones and branches.
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const projectLayout = require('../project-layout');
+        const parseJson = (raw, fallback) => {
+          try { const parsed = JSON.parse(raw); return parsed ?? fallback; } catch (_) { return fallback; }
+        };
+        const normalizeTags = value => {
+          const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+          return list.map(item => String(item || '').trim().slice(0, 60)).filter(Boolean).slice(0, 20);
+        };
+        const normalizeFormat = value => {
+          const format = String(value || '').trim().toLowerCase();
+          return ['markdown', 'json', 'text'].includes(format) ? format : 'markdown';
+        };
+        const upsertKnowledge = db.prepare(`INSERT INTO project_knowledge
+          (project_id, key, summary, content, category, tags, format, updated_by, source_block_id, source_conversation_id, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'legacy-workspace', '', '', ?, ?)
+          ON CONFLICT(project_id, key) DO UPDATE SET
+            summary = excluded.summary,
+            content = excluded.content,
+            category = excluded.category,
+            tags = excluded.tags,
+            format = excluded.format,
+            updated_by = excluded.updated_by,
+            updated_at = excluded.updated_at
+          WHERE excluded.updated_at >= project_knowledge.updated_at`);
+        const importKnowledgeFile = (projectId, file) => {
+          if (!projectId || !file || !fs.existsSync(file)) return;
+          let parsed = null;
+          try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { parsed = null; }
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+          for (const [key, value] of Object.entries(parsed)) {
+            const cleanKey = String(key || '').trim().slice(0, 160);
+            if (!cleanKey) continue;
+            const entry = value && typeof value === 'object' && !Array.isArray(value) ? value : { content: value };
+            const rawContent = entry.content ?? entry.value ?? '';
+            const content = String(typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent ?? '', null, 2)).slice(0, 64000);
+            const summary = String(entry.summary || '').trim().slice(0, 300) || cleanKey;
+            const category = String(entry.category || '').trim().slice(0, 80) || 'general';
+            const tags = normalizeTags(entry.tags);
+            const format = normalizeFormat(entry.format);
+            const updatedAt = Number(entry.updatedAt) || now();
+            try {
+              upsertKnowledge.run(projectId, cleanKey, summary, content, category, JSON.stringify(tags), format, updatedAt, updatedAt);
+            } catch (_) {}
+          }
+        };
+        const projectRows = db.prepare("SELECT id, name, directories, sort_order, created_at FROM projects WHERE kind != 'rhsi'").all()
+          .map(row => ({
+            id: row.id,
+            name: row.name,
+            directories: parseJson(row.directories, []),
+            sortOrder: row.sort_order,
+            createdAt: row.created_at,
+          }));
+        const projectById = new Map(projectRows.map(project => [project.id, project]));
+        const conversationRows = db.prepare('SELECT id, project_id, title FROM conversations').all();
+        for (const conversation of conversationRows) {
+          const project = projectById.get(conversation.project_id);
+          if (!project) continue;
+          const dir = projectLayout.conversationWorkspaceDir(
+            project,
+            { id: conversation.id, title: conversation.title || '' },
+            projectRows
+          );
+          if (dir) importKnowledgeFile(project.id, path.join(dir, '.yah', 'knowledge.json'));
+        }
+
+        // Update the Memory & Knowledge prompt section for every Agent.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.worker' OR id = 'agent.orch'
+             OR id LIKE 'agent.%.worker' OR id LIKE 'agent.%.orch'`).all();
+        const changedSkillVersions = new Map();
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const nextItems = [];
+          let skipping = false;
+          for (const line of current) {
+            const text = String(line);
+            if (text.trim() === '## Memory & Knowledge') { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text.trim())) skipping = false;
+            if (!skipping) nextItems.push(line);
+          }
+          nextItems.push(...defaults.KNOWLEDGE_MEMORY_PROMPT_LINES);
+          if (latest && JSON.stringify(current) === JSON.stringify(nextItems)) continue;
+          const nextVersion = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, nextVersion, latest?.name || 'Agent', latest?.description || '',
+            serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'shared project knowledge stored in YAH database'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, row.id);
           changedSkillVersions.set(row.id, nextVersion);

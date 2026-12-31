@@ -104,7 +104,14 @@ function chainBusy(chain, blockCache) {
     if (!['queued', 'running', 'waiting'].includes(block.status)) continue;
     if (blockBelongsToChain(block, chain.chainId, byId)) return true;
   }
-  return false;
+  // Do not wake work chains while the workspace Main Chain is running an
+  // init / merge / publish task in the same workspace clone.
+  return blocks.some(block => (
+    block
+    && block.kind === 'task'
+    && String(block.inputMeta?.mainChainJob || '').trim()
+    && ['queued', 'running', 'waiting'].includes(block.status)
+  ));
 }
 
 function wakeChain(project, chain, options = {}) {

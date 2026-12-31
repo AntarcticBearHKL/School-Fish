@@ -1,8 +1,9 @@
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { workspace, assertInside } = require('./common');
+// Project knowledge tools. Entries are stored in the shared YAH SQLite
+// database per project and are visible to every workspace, chain and agent.
+// They never write into repository files.
+const store = require('../store');
 
 function text(value, limit = 4000) {
   return String(value ?? '').trim().slice(0, limit);
@@ -72,13 +73,13 @@ function parseValue(args = {}) {
 function normalizeEntry(key, value) {
   if (value && typeof value === 'object' && !Array.isArray(value) && ['summary', 'content', 'value'].some(k => Object.prototype.hasOwnProperty.call(value, k))) {
     const content = contentText(value.content ?? value.value ?? '');
+    const tags = normalizeTags(value.tags);
     return {
       summary: text(value.summary, 300) || contentSummary(content, key),
       content,
       category: text(value.category, 80) || inferCategory(key),
-      tags: normalizeTags(value.tags).length ? normalizeTags(value.tags) : key.split(/[-_.\s]+/).filter(Boolean).slice(0, 8),
+      tags: tags.length ? tags : key.split(/[-_.\s]+/).filter(Boolean).slice(0, 8),
       format: normalizeFormat(value.format) || 'markdown',
-      updatedAt: Number(value.updatedAt) || Date.now(),
     };
   }
   const content = contentText(value);
@@ -88,34 +89,7 @@ function normalizeEntry(key, value) {
     category: inferCategory(key),
     tags: key.split(/[-_.\s]+/).filter(Boolean).slice(0, 8),
     format: typeof value === 'string' ? 'text' : 'json',
-    updatedAt: Date.now(),
   };
-}
-
-function knowledgeFile(ctx) {
-  const root = workspace(ctx);
-  assertInside(ctx, root);
-  let dir = path.join(root, '.yah');
-  try {
-    const existing = fs.lstatSync(dir);
-    if (existing.isSymbolicLink() || !existing.isDirectory()) dir = path.join(root, '.yah');
-  } catch (_) {}
-  fs.mkdirSync(dir, { recursive: true });
-  return path.join(dir, 'knowledge.json');
-}
-
-function readData(ctx) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(knowledgeFile(ctx), 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch (_) { return {}; }
-}
-
-function writeData(ctx, data) {
-  const file = knowledgeFile(ctx);
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  try { fs.renameSync(temp, file); } catch (_) { fs.copyFileSync(temp, file); fs.unlinkSync(temp); }
 }
 
 function normalizeKey(value) {
@@ -125,13 +99,25 @@ function normalizeKey(value) {
   return key;
 }
 
+function resolveProjectId(ctx) {
+  let projectId = String(ctx?.projectId || '').trim();
+  if (projectId) return projectId;
+  const conversationId = String(ctx?.conversationId || '').trim();
+  if (conversationId) {
+    const row = store.getConversationRow(conversationId);
+    if (row?.project_id) return String(row.project_id);
+  }
+  throw new Error('project context is required for shared project knowledge');
+}
+
 function knowledgeGet(args = {}, ctx) {
   try {
-    const data = readData(ctx);
+    const projectId = resolveProjectId(ctx);
     const key = text(args.key || args.id, 160);
-    if (!key) return JSON.stringify({ ok: true, entries: data }, null, 2);
-    const entry = data[key] || null;
-    return JSON.stringify({ ok: true, key, entry }, null, 2);
+    if (!key) return JSON.stringify({ ok: true, entries: store.getProjectKnowledgeMap(projectId) }, null, 2);
+    const entry = store.getProjectKnowledge(projectId, key);
+    const publicEntry = entry ? store.publicEntry(entry) : null;
+    return JSON.stringify({ ok: true, key, entry: publicEntry }, null, 2);
   } catch (error) {
     return `tool error: ${error.message}`;
   }
@@ -139,12 +125,19 @@ function knowledgeGet(args = {}, ctx) {
 
 function knowledgeUpdate(args = {}, ctx) {
   try {
+    const projectId = resolveProjectId(ctx);
     const key = normalizeKey(args.key || args.id);
-    const data = readData(ctx);
     const entry = normalizeEntry(key, parseValue(args));
-    data[key] = entry;
-    writeData(ctx, data);
-    return JSON.stringify({ ok: true, key, entry }, null, 2);
+    const saved = store.upsertProjectKnowledge({
+      projectId,
+      key,
+      ...entry,
+      updatedAt: Date.now(),
+      updatedBy: String(ctx?.agentId || '').trim(),
+      sourceBlockId: String(ctx?.blockId || '').trim(),
+      sourceConversationId: String(ctx?.conversationId || '').trim(),
+    });
+    return JSON.stringify({ ok: true, key, entry: store.publicEntry(saved) }, null, 2);
   } catch (error) {
     return `tool error: ${error.message}`;
   }
@@ -152,14 +145,10 @@ function knowledgeUpdate(args = {}, ctx) {
 
 function knowledgeDelete(args = {}, ctx) {
   try {
+    const projectId = resolveProjectId(ctx);
     const key = normalizeKey(args.key || args.id);
-    const data = readData(ctx);
-    const existed = Object.prototype.hasOwnProperty.call(data, key);
-    if (existed) {
-      delete data[key];
-      writeData(ctx, data);
-    }
-    return JSON.stringify({ ok: true, key, deleted: existed }, null, 2);
+    const deleted = store.deleteProjectKnowledge(projectId, key);
+    return JSON.stringify({ ok: true, key, deleted }, null, 2);
   } catch (error) {
     return `tool error: ${error.message}`;
   }

@@ -11,6 +11,7 @@ const asks = require('./db/asks');
 const knowledge = require('./db/knowledge');
 const memories = require('./db/memories');
 const goals = require('./db/goals');
+const projectKnowledge = require('./db/project-knowledge');
 const calls = require('./db/calls');
 const notifications = require('./db/notifications');
 const skills = require('./db/skills');
@@ -43,6 +44,7 @@ const api = {
   ...knowledge,
   ...memories,
   ...goals,
+  ...projectKnowledge,
   ...calls,
   ...notifications,
   ...skills,

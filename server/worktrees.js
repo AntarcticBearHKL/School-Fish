@@ -209,6 +209,24 @@ function remoteBranchExists(repoDir, branch) {
 // the workspace Main Chain) initialize the toolchain and dependency
 // environment inside this clone; no fixed resource-copy script is used.
 // Legacy worktree-based workspaces remain readable and are left in place.
+function ensureWorkspaceExcludes(pathToWorkspace) {
+  const dir = String(pathToWorkspace || '').trim();
+  if (!dir) return;
+  try {
+    const gitDir = path.join(dir, '.git');
+    if (!fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory()) return;
+    const infoDir = path.join(gitDir, 'info');
+    const excludeFile = path.join(infoDir, 'exclude');
+    fs.mkdirSync(infoDir, { recursive: true });
+    let current = '';
+    try { current = fs.readFileSync(excludeFile, 'utf8'); } catch (_) { current = ''; }
+    if (!/^\s*\.yah\/?\s*$/m.test(current)) {
+      const next = `${current}${current && !current.endsWith('\n') ? '\n' : ''}.yah/\n`;
+      fs.writeFileSync(excludeFile, next, 'utf8');
+    }
+  } catch (_) {}
+}
+
 function ensureWorkspaceReady(project, conversation, projects = store.listProjects()) {
   if (!project || !conversation || project.kind === 'rhsi') return null;
   const repo = ensureRepoReady(project);
@@ -244,6 +262,7 @@ function ensureWorkspaceReady(project, conversation, projects = store.listProjec
     const res = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: dir, encoding: 'utf8', windowsHide: true });
     if (res.status === 0) origin = String(res.stdout || '').trim();
   } catch (_) {}
+  ensureWorkspaceExcludes(dir);
   return { path: dir, branch, workspaceDir: projectRoot, origin, created, cloned: created };
 }
 

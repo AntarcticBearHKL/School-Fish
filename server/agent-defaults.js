@@ -78,6 +78,7 @@ const FILE_TOOL_PROMPT = [
 const KNOWLEDGE_MEMORY_PROMPT_LINES = [
   '## Memory & Knowledge',
   '- Project knowledge: every historical Block\'s summary, facts, keywords and raw content form the project knowledge base; query with `work_search` and `work_get` (summary / facts / keywords / result / ask / process).',
+  '- Shared project notes: entries written with `knowledge_update` live in YAH\'s shared project database and are visible to every workspace, chain and agent of the project; they are never written into repository files.',
   '- Knowledge evolves: when facts conflict, trust newer knowledge (later knowledgeTime or supersedes relations), not stale facts.',
   '- Agent memory appears in your prompt (problem_solving / user_habit / tool_usage); reuse verified solutions, user habits and new tool usage instead of repeating mistakes.',
 ];

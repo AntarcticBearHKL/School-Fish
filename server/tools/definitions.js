@@ -339,12 +339,12 @@ const OMO = [
 const KNOWLEDGE_TOOLS = [
   fn(
     'knowledge_get',
-    'Read project knowledge. Every entry has a one-line summary, full content, optional category, tags and format. Omit key to read every entry, or pass a key to read one entry.',
+    'Read shared project knowledge from YAH\'s project database. Every entry has a one-line summary, full content, optional category, tags and format. Knowledge is shared across all workspaces, chains and agents of the project and is never stored in repository files. Omit key to read every entry, or pass a key to read one entry.',
     { key: str('Knowledge key; omit to return all entries') }
   ),
   fn(
     'knowledge_update',
-    'Create or update one project knowledge entry. Write a concise one-line summary and the complete knowledge content; optionally set category, tags and format. Use a stable descriptive key. This writes project knowledge, not product code.',
+    'Create or update one shared project knowledge entry in YAH\'s project database. Write a concise one-line summary and the complete knowledge content; optionally set category, tags and format. Use a stable descriptive key. Shared knowledge is visible to every workspace, chain and agent of the project; this never writes repository or product files.',
     {
       key: str('Knowledge key, such as architecture, commands or current-status'),
       summary: str('One-line plain-text introduction shown in the knowledge list'),
@@ -363,7 +363,7 @@ const KNOWLEDGE_TOOLS = [
   ),
   fn(
     'knowledge_delete',
-    'Delete one entry from the project knowledge JSON by key.',
+    'Delete one entry from shared project knowledge by key.',
     { key: str('Knowledge key to delete') },
     ['key']
   ),
