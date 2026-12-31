@@ -21,6 +21,7 @@
   let notificationsLoaded = false;
   let notificationsLoading = false;
   let spaceSubmitting = false;
+  let workspaceCreateBusy = false;
   let conversationSelectSeq = 0;
   let optimisticSeq = 0;
   let pendingItems = [];
@@ -594,11 +595,19 @@
   async function createTask(projectId, agentId = '', agentName = '') {
     const pid = projectId || currentProjectId();
     if (!pid) { toast('Create or select a project first'); return; }
+    if (workspaceCreateBusy) return;
+    workspaceCreateBusy = true;
+    const busy = YAH.operationOverlay;
+    busy?.show({
+      title: 'Creating workspace',
+      detail: 'Cloning the project repository and preparing the Main Chain...',
+    });
     const seq = ++conversationSelectSeq;
     closeAutomationView();
     try {
       const res = await api.createTask(pid, agentId ? { agentId } : {});
-      if (seq !== conversationSelectSeq) { refreshProjects(); return; }
+      if (seq !== conversationSelectSeq) { await refreshProjects(); return; }
+      busy?.update({ detail: 'Opening the new workspace...' });
       S.projects = res.projects || S.projects;
       S.activeProjectId = res.conversation.projectId;
       S.activeConversationId = res.conversation.id;
@@ -610,10 +619,15 @@
       YAH.canvas.render();
       YAH.questionDrawer.render();
       syncGoalView();
+      busy?.hide();
       if (agentName) toast(`${agentName} created a new chain`, 'success');
       else toast(`Created ${res.conversation.title || 'workspace'}`, 'success');
     } catch (error) {
+      busy?.hide();
       toast(error.message || 'Failed to create workspace');
+    } finally {
+      workspaceCreateBusy = false;
+      busy?.hide();
     }
   }
 

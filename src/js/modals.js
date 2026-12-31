@@ -231,13 +231,21 @@
         const errorEl = bodyEl.querySelector('[data-modal-error]');
         const deleteBtn = document.getElementById('modal-delete-confirm');
         deleteBtn.addEventListener('click', async () => {
+          if (deleteBtn.disabled) return;
           deleteBtn.disabled = true;
           errorEl.textContent = '';
+          const busy = YAH.operationOverlay;
+          busy?.show({
+            title: 'Deleting workspace',
+            detail: 'Stopping active tasks, removing chains, worktrees and workspace files...',
+          });
           try {
             await YAH.api.deleteConversation(conversationId);
             await callbacks.onConversationDeleted?.(conversationId);
+            busy?.hide();
             close();
           } catch (error) {
+            busy?.hide();
             errorEl.textContent = error.message || 'Deletion failed';
             deleteBtn.disabled = false;
           }
