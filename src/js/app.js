@@ -11,6 +11,7 @@
   const spaceOverlay = document.getElementById('space-overlay');
   const spaceInput = document.getElementById('space-input');
   const spaceError = document.getElementById('space-error');
+  const spaceTargetEl = document.getElementById('space-target');
   const notifyPanel = document.getElementById('notify-panel');
   const notifyBody = document.getElementById('notify-body');
   const notifyClose = document.getElementById('notify-close');
@@ -24,6 +25,26 @@
   let optimisticSeq = 0;
   let pendingItems = [];
   let pendingRefreshTimer = 0;
+  let spaceTarget = 'canvas';
+  try {
+    const savedTarget = localStorage.getItem('yah.spaceTarget');
+    if (savedTarget === 'canvas' || savedTarget === 'goals') spaceTarget = savedTarget;
+  } catch (_) { spaceTarget = 'canvas'; }
+  const SPACE_PLACEHOLDERS = {
+    canvas: 'Write a new requirement...',
+    goals: '添加原始需求到目标板...',
+  };
+  function setSpaceTarget(target) {
+    spaceTarget = target === 'goals' ? 'goals' : 'canvas';
+    try { localStorage.setItem('yah.spaceTarget', spaceTarget); } catch (_) {}
+    spaceTargetEl?.querySelectorAll('[data-space-target]').forEach(btn => {
+      const on = btn.dataset.spaceTarget === spaceTarget;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (spaceInput) spaceInput.placeholder = SPACE_PLACEHOLDERS[spaceTarget] || SPACE_PLACEHOLDERS.canvas;
+    if (spaceError) spaceError.textContent = '';
+  }
 
   function createOptimisticBlock(conv, parentBlockId, text) {
     optimisticSeq += 1;
@@ -548,7 +569,12 @@
   }
 
   function focusComposer() {
-    if (!S.conversation) { toast('请先新建或选择一个任务'); return; }
+    if (spaceTarget === 'goals') {
+      if (!currentProjectId()) { toast('请先创建或选择一个项目'); return; }
+    } else if (!S.conversation) {
+      toast('请先新建或选择一个任务');
+      return;
+    }
     autoGrowSpace();
     requestAnimationFrame(() => spaceInput.focus());
   }
@@ -562,6 +588,43 @@
     const text = String(spaceInput.value || '').trim();
     if (!text) { spaceInput.focus(); return; }
     const activeConv = S.conversation;
+    if (spaceTarget === 'goals') {
+      const projectId = activeConv?.projectId || currentProjectId();
+      if (!projectId) { spaceError.textContent = '请先创建或选择一个项目'; return; }
+      conversationSelectSeq += 1;
+      closeAutomationView();
+      spaceSubmitting = true;
+      spaceError.textContent = '';
+      spaceInput.value = '';
+      autoGrowSpace();
+      try {
+        const res = await api.addRawRequirement(projectId, { conversationId: activeConv?.id || '', input: text });
+        S.projects = res.projects || S.projects;
+        if (res.conversation) {
+          const conv = res.conversation;
+          S.activeConversationId = conv.id;
+          S.activeProjectId = conv.projectId;
+          YAH.state.setConversation(conv);
+          if (res.block?.id) YAH.state.setSelection([res.block.id], res.block.id);
+          saveActive();
+          YAH.sidebar.render();
+          if (res.block?.id && YAH.canvas.selectChain) YAH.canvas.selectChain(res.block.id, { keepSelection: true });
+          else YAH.canvas.render();
+          YAH.questionDrawer.render();
+          if (res.block?.id) requestAnimationFrame(() => YAH.canvas.highlightBlock(res.block.id, { scroll: true, center: false }));
+        }
+        toast('已添加到目标板', 'success');
+        openGoalBoardWindow(projectId);
+      } catch (error) {
+        spaceInput.value = text;
+        autoGrowSpace();
+        spaceError.textContent = error.message || '提交失败';
+      } finally {
+        spaceSubmitting = false;
+        requestAnimationFrame(() => spaceInput.focus());
+      }
+      return;
+    }
     if (!activeConv) { spaceError.textContent = '请先新建或选择一个任务'; return; }
     conversationSelectSeq += 1;
     closeAutomationView();
@@ -951,6 +1014,15 @@
     onOpenConversation: id => selectConversation(id),
   });
 
+  spaceTargetEl?.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-space-target]');
+    if (!btn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    setSpaceTarget(btn.dataset.spaceTarget);
+    spaceInput.focus();
+  });
+  setSpaceTarget(spaceTarget);
   spaceInput.addEventListener('input', () => {
     autoGrowSpace();
     if (spaceError.textContent) spaceError.textContent = '';

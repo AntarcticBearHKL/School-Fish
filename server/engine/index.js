@@ -20,6 +20,7 @@ module.exports = {
   createTask: submit.createTask,
   addAgentNode: submit.addAgentNode,
   createRequirement: submit.createRequirement,
+  submitRawRequirement: submit.submitRawRequirement,
   createCompactBlock: submit.createCompactBlock,
   submitBlock: submit.submitBlock,
   forkTaskFromBlock: submit.forkTaskFromBlock,

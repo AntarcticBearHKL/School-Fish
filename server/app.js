@@ -429,6 +429,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const result = engine.createRequirement(segments[2], body.conversationId, body.input);
     return json(res, 201, result);
   }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'raw-requirements' && !segments[4] && method === 'POST') {
+    const result = engine.submitRawRequirement(segments[2], body?.conversationId, body?.input);
+    return json(res, 201, result);
+  }
   if (pathname === '/api/work/ask-default' && method === 'GET') {
     return json(res, 200, { prompt: workAsk.WORK_ASK_PROMPT });
   }

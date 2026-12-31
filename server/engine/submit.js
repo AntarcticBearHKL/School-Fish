@@ -234,12 +234,19 @@ function submitBlock(input = {}) {
   // rail); the running Orchestrator loop will pick it up on its next round.
   let rawRequirement = null;
   if (extraMeta.requirement === true && projectId) {
-    rawRequirement = store.createRawRequirement({
-      projectId,
-      conversationId,
-      input: inputText,
-      sourceBlockId: '',
-    });
+    const existingRawId = String(extraMeta.rawRequirementId || '').trim();
+    if (existingRawId) {
+      const existingRaw = store.getRawRequirement(existingRawId);
+      if (existingRaw && existingRaw.projectId === projectId) rawRequirement = existingRaw;
+    }
+    if (!rawRequirement) {
+      rawRequirement = store.createRawRequirement({
+        projectId,
+        conversationId,
+        input: inputText,
+        sourceBlockId: '',
+      });
+    }
     const activeLoop = store.listBlocks(conversationId, { compact: true })
       .some(block => (block.kind === 'task' || block.kind === 'group') && !['done', 'error', 'cancelled'].includes(block.status));
     if (activeLoop) {
@@ -345,6 +352,62 @@ function submitBlock(input = {}) {
   events.publish({ type: 'projects', projects: store.listProjects() });
   lifecycle.startIfReady(block.id);
   return block;
+}
+
+// Submit a requirement directly to the project's raw-requirement / goal-board
+// layer (the input box's "目标板" target). It never creates a duplicate canvas
+// requirement block when a goal loop is already active or can be continued;
+// only an idle conversation with no Orchestrator block gets a kickoff block.
+function submitRawRequirement(projectId, conversationId, input, options = {}) {
+  const project = store.getProject(String(projectId || '').trim());
+  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+  const text = String(input ?? '').trim();
+  if (!text) throw Object.assign(new Error('input is required'), { status: 400 });
+  let convId = String(conversationId || '').trim();
+  if (convId) {
+    const convRow = store.getConversationRow(convId);
+    if (!convRow || convRow.project_id !== project.id) throw Object.assign(new Error('task not found in project'), { status: 404 });
+  } else {
+    const created = createTask(project.id, { agentId: 'orch' });
+    convId = created.conversation.id;
+  }
+  const agentBlock = store.getAgentBlock(convId) || ensureAgentBlock(convId, 'orch');
+  const rawRequirement = store.createRawRequirement({
+    projectId: project.id,
+    conversationId: convId,
+    input: text,
+    sourceBlockId: '',
+  });
+  events.publish({ type: 'goals', projectId: project.id, conversationId: convId });
+  const activeLoop = store.listBlocks(convId, { compact: true })
+    .some(block => (block.kind === 'task' || block.kind === 'group') && !['done', 'error', 'cancelled'].includes(block.status));
+  if (activeLoop) {
+    return { rawRequirement, conversation: store.getConversation(convId), block: null, projects: store.listProjects() };
+  }
+  let kicked = false;
+  try { kicked = require('../goal-loop').kick(convId); } catch (_) { kicked = false; }
+  if (kicked) {
+    return { rawRequirement, conversation: store.getConversation(convId), block: null, projects: store.listProjects() };
+  }
+  const block = submitBlock({
+    conversationId: convId,
+    parentBlockId: agentBlock.id,
+    input: text,
+    agentId: 'orch',
+    sender: options.sender || { kind: 'user', name: '用户' },
+    inputMeta: {
+      requirement: true,
+      question: text,
+      rawRequirementId: rawRequirement.id,
+      ...(options.inputMeta && typeof options.inputMeta === 'object' ? options.inputMeta : {}),
+    },
+  });
+  return {
+    rawRequirement: store.getRawRequirement(rawRequirement.id),
+    conversation: store.getConversation(convId),
+    block,
+    projects: store.listProjects(),
+  };
 }
 
 // A requirement adds a new task Block under the conversation's Agent root.
@@ -473,6 +536,7 @@ module.exports = {
   addAgentNode,
   createCompactBlock,
   createRequirement,
+  submitRawRequirement,
   submitBlock,
   forkTaskFromBlock,
 };

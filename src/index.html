@@ -175,6 +175,10 @@
         <section class="space-overlay resident" id="space-overlay" aria-hidden="false">
           <div class="space-dock">
             <div class="space-box">
+              <div class="space-target" id="space-target" role="tablist" aria-label="输入目标">
+                <button type="button" role="tab" data-space-target="canvas" class="on" aria-selected="true" title="提交到当前画板任务">画板</button>
+                <button type="button" role="tab" data-space-target="goals" aria-selected="false" title="提交到项目目标板的原始需求">目标板</button>
+              </div>
               <textarea class="space-input" id="space-input" rows="1" placeholder="Write a new requirement..." spellcheck="false" autocomplete="off"></textarea>
               <div class="space-error" id="space-error"></div>
             </div>
