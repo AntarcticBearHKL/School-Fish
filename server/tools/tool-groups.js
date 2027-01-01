@@ -78,6 +78,7 @@
     ['send_report', 'memory'],
     ['design_create', 'design'],
     ['design_update', 'design'],
+    ['design_review', 'design'],
     ['design_get', 'design'],
     ['design_list', 'design'],
     ['dispatch_tasks', 'subagent'],

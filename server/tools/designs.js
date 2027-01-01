@@ -1,15 +1,15 @@
 'use strict';
 
 // Design tools: versioned HTML design artifacts that live in YAH's data
-// storage and render on the project canvas. A design goal stays in progress
-// until the user approves the design; implementation goals that depend on it
-// cannot be claimed before that approval.
+// storage and render as pure HTML windows on the project canvas. design_review
+// is a blocking control tool (like question): it pauses the current node until
+// the user sends annotations/drawings/instructions or closes the window.
 const designs = require('../designs');
 
 function designCreateTool() {
   return {
     name: 'design_create',
-    description: 'Create version 1 of the HTML design for the frontend design goal your chain currently claimed. Use this naturally while reasoning about UI work; if a key product or visual decision is ambiguous, call the question tool first and incorporate the answer. Store a complete self-contained HTML document (inline CSS/JS) that previews naturally on the project canvas. The design goal stays in progress until the user approves the design in the UI; do not call complete_goal for it. After creating, return a short summary and stop; the user will review on the canvas.',
+    description: 'Create version 1 of an HTML frontend design from any running node (no design goal needed). Store a complete self-contained HTML document (inline CSS/JS); it is published as a pure HTML window on the project canvas. Call design_review afterwards to let the user review and annotate it.',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -22,7 +22,7 @@ function designCreateTool() {
 function designUpdateTool() {
   return {
     name: 'design_update',
-    description: 'Create a new version of an existing HTML design while it is under review or has requested changes. Pass designId (or rely on the design linked to your current chain/task), baseVersion equal to the current latest version from design_get, and the complete revised self-contained HTML. Approved designs are immutable and cannot be updated. The design goal completes only when the user approves the latest version in the UI; do not call complete_goal for it.',
+    description: 'Create a new version of an existing HTML design, typically after design_review returned user feedback. Pass designId (or rely on the design linked to your current task), baseVersion equal to the current latest version, and the complete revised self-contained HTML. Call design_review again to show the new version to the user unless the review window was already closed.',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -32,10 +32,24 @@ function designUpdateTool() {
   };
 }
 
+function designReviewTool() {
+  return {
+    name: 'design_review',
+    description: 'Blocking control tool: open the HTML design review window for the user. The node waits until the user sends feedback (annotations, drawings with automatic screenshots, and/or an instruction) or closes the window. Returns action "feedback" (apply changes with design_update, then call design_review again) or "closed" (apply any final feedback and continue the task without reopening).',
+    parallelSafe: false,
+    requiresApproval: false,
+    timeoutMs: 0,
+    control: 'design_review',
+    async execute() {
+      throw new Error('design_review is a blocking control tool and cannot be executed directly');
+    },
+  };
+}
+
 function designGetTool() {
   return {
     name: 'design_get',
-    description: 'Read a frontend design: metadata, status, spec, review comments, version list, the immutable approved version when approved, and nodeIds of ALL participating design nodes. Returns one version HTML at a time in chunks: by default the approved version when approved or the latest version otherwise; use version to pick a version and htmlOffset/htmlLimit to continue when htmlComplete is false. Use designId, goalId or requirementId; otherwise the design linked to the current task/design goal is used. Other Agents can inspect each participating node yourself with work_get (summary/facts/result/ask/process) — no separate context pack is generated.',
+    description: 'Read a frontend design: metadata, status, spec, review history, version list, and nodeIds of ALL participating design nodes. Returns one version HTML at a time in chunks: by default the latest version; use version to pick a version and htmlOffset/htmlLimit to continue when htmlComplete is false. Use designId or requirementId; otherwise the design linked to the current task/chain is used. Other Agents can inspect each participating node with work_get.',
     parallelSafe: true,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -48,7 +62,7 @@ function designGetTool() {
 function designListTool() {
   return {
     name: 'design_list',
-    description: 'List frontend designs in the current project with status, latest/approved version, goalId, requirementId, participating nodeIds and comments. Filter by requirementId, goalId or status (in_review / changes_requested / approved). Use design_get to read HTML and full details.',
+    description: 'List frontend designs in the current project with status (open / in_review / closed), latest version, requirementId, active review state, participating nodeIds and review count. Filter by requirementId or status. Use design_get to read HTML and full details.',
     parallelSafe: true,
     requiresApproval: false,
     timeoutMs: 30000,
@@ -58,4 +72,4 @@ function designListTool() {
   };
 }
 
-module.exports = { designCreateTool, designUpdateTool, designGetTool, designListTool };
+module.exports = { designCreateTool, designUpdateTool, designReviewTool, designGetTool, designListTool };

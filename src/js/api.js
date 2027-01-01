@@ -128,9 +128,7 @@
       return request('GET', `/api/projects/${encodeURIComponent(projectId)}/designs${query ? `?${query}` : ''}`);
     },
     getDesign: (designId) => request('GET', `/api/designs/${encodeURIComponent(designId)}`),
-    approveDesign: (designId, payload = {}) => request('POST', `/api/designs/${encodeURIComponent(designId)}/approve`, payload),
-    requestDesignChanges: (designId, payload = {}) => request('POST', `/api/designs/${encodeURIComponent(designId)}/request-changes`, payload),
-    addDesignComment: (designId, payload = {}) => request('POST', `/api/designs/${encodeURIComponent(designId)}/comments`, payload),
+    closeDesign: (designId, payload = {}) => request('POST', `/api/designs/${encodeURIComponent(designId)}/close`, payload),
     forkBlock: (blockId, input) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/fork`, { input }),
     listSkills: (options = {}) => request('GET', `/api/skills${skillQuery(options)}`),
     createSkill: (payload, options = {}) => request('POST', `/api/skills${skillQuery(options)}`, payload),

@@ -115,13 +115,15 @@ function goalBoardTool() {
           if (project && freshRoot) {
             branchInfo = require('../worktrees').activateChainGoal(project, freshRoot, claimed);
           }
-          for (const depId of Array.isArray(claimed.dependsOn) ? claimed.dependsOn : []) {
-            const depDesign = store.designForGoal(depId);
-            if (depDesign) { linkedDesignId = depDesign.id; break; }
+          if (claimed.rawRequirementId) {
+            const latestDesign = store.getLatestDesignForRequirement(claimed.rawRequirementId);
+            if (latestDesign && latestDesign.projectId === projectId) linkedDesignId = latestDesign.id;
           }
-          if (!linkedDesignId && claimed.rawRequirementId) {
-            const approved = store.listDesigns({ projectId, requirementId: claimed.rawRequirementId, status: 'approved', limit: 1 })[0];
-            if (approved) linkedDesignId = approved.id;
+          if (!linkedDesignId) {
+            const chainDesign = store.listDesigns({ projectId, limit: 100 })
+              .filter(item => item.chainId === chainId)
+              .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))[0];
+            if (chainDesign) linkedDesignId = chainDesign.id;
           }
           if (sourceBlockId) {
             const taskBlock = store.getBlock(sourceBlockId);
@@ -190,9 +192,6 @@ function goalBoardTool() {
         if (goal.status === 'done') {
           return { ok: true, goal, alreadyDone: true, board: board() };
         }
-        if (goal.design) {
-          throw new Error('Design goals are completed automatically when the user approves the design on the canvas; do not call complete_goal for a design goal');
-        }
         if (goal.status === 'open') throw new Error('Goal has not been claimed yet; claim it with claim_goal first');
         if (goal.status !== 'doing') throw new Error(`Goal is in status ${goal.status} and cannot be completed`);
         if (goal.claimedByChainId && goal.claimedByChainId !== chainId) {
@@ -224,7 +223,6 @@ function goalBoardTool() {
               priority: args?.priority,
               progress: args?.progress,
               progressNote: args?.progressNote,
-              design: args?.design,
               testBundle: args?.testBundle !== undefined ? args.testBundle : args?.testBundleId,
             }];
         const activeClaim = defaultClaimedGoal();
@@ -252,7 +250,6 @@ function goalBoardTool() {
             .map(value => String(value || '').trim())
             .filter(value => value && findGoal(value));
           const testBundle = item.testBundle !== undefined ? item.testBundle : item.testBundleId;
-          const design = item.design === true || item.design === 1 || String(item.design) === 'true';
           const goal = store.createGoal({
             projectId,
             conversationId,
@@ -263,7 +260,6 @@ function goalBoardTool() {
             priority: item.priority,
             progress: item.progress,
             progressNote: item.progressNote,
-            design,
             testBundle,
             sourceBlockId,
           });
@@ -292,9 +288,6 @@ function goalBoardTool() {
           else if (Object.prototype.hasOwnProperty.call(item, 'testBundleId')) patch.testBundle = item.testBundleId;
           if (patch.status) patch.status = cleanStatus(patch.status);
           if (patch.status && !store.GOAL_STATUSES.includes(patch.status)) throw new Error(`invalid goal status: ${patch.status}`);
-          if (current.design && patch.status && patch.status !== current.status) {
-            throw new Error('Design goal status is managed automatically: it completes only when the user approves the design');
-          }
           if (Array.isArray(item.dependsOn)) patch.dependsOn = item.dependsOn.map(String).filter(id => id && findGoal(id));
           const goal = store.updateGoal(current.id, patch);
           if (goal) updated.push(goal);

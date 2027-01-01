@@ -169,9 +169,6 @@ function tick() {
       // longer exists go back to the open pool so some chain can claim them.
       for (const goal of goals) {
         if (goal.status !== 'doing') continue;
-        // Design goals waiting for user review stay claimed until the user
-        // approves or requests a revision from the canvas.
-        if (goal.design && store.isDesignGoalAwaitingReview(goal.id)) continue;
         if (goal.claimedByChainId && chainIds.has(goal.claimedByChainId)) continue;
         try {
           const releasedGoal = store.releaseGoal(goal.id, { chainId: goal.claimedByChainId || '' });
@@ -191,15 +188,6 @@ function tick() {
           try { store.extendChainGoalLeases(chain.chainId, LEASE_MS, now); } catch (_) {}
           continue;
         }
-        // A chain whose claimed design goal is waiting for user review is
-        // parked: it keeps that goal and is not woken for other work until the
-        // user approves the design or requests a revision.
-        const waitingReview = doingGoals.some(goal => (
-          goal.claimedByChainId === chain.chainId
-          && goal.design
-          && store.isDesignGoalAwaitingReview(goal.id)
-        ));
-        if (waitingReview) continue;
         const myDoing = doingGoals.filter(goal => goal.claimedByChainId === chain.chainId);
         // Test bundles locked to another workspace and goals with unfinished
         // dependencies are not offered to this chain by heartbeat; the claim

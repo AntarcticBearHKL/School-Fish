@@ -146,7 +146,7 @@
     const parts = [];
     if (pendingItems.length) {
       parts.push(`<div class="notify-section-title">Waiting for human action <em>${pendingItems.length}</em></div><div class="notify-pending-list">${pendingItems.map((item, index) => {
-        const kind = item.type === 'approval' ? 'Tool approval' : (item.type === 'question' ? 'Question' : 'Waiting');
+        const kind = item.type === 'approval' ? 'Tool approval' : (item.type === 'question' ? 'Question' : (item.type === 'design_review' ? 'Design review' : 'Waiting'));
         const sub = [item.projectName, item.conversationTitle, formatNotifyTime(item.createdAt)].filter(Boolean).join(' · ');
         return `<button class="notify-pending-item" type="button" data-notify-pending="${index}"><span class="notify-pending-main"><span class="notify-pending-title">${dom.esc(item.title || item.blockId || '')}</span><span class="notify-pending-sub">${dom.esc(sub)}</span></span><span class="notify-pending-kind">${dom.esc(kind)}</span></button>`;
       }).join('')}</div>`);
@@ -228,6 +228,10 @@
     if (target.projectId) S.activeProjectId = target.projectId;
     if (target.conversationId && S.conversation?.id !== target.conversationId) {
       await selectConversation(target.conversationId);
+    }
+    if (target.type === 'design_review') {
+      setMainView('canvas');
+      YAH.board?.refresh?.();
     }
     if (S.conversation?.id === target.conversationId && YAH.state.blockById(target.blockId)) {
       YAH.state.setSelection([target.blockId], target.blockId);

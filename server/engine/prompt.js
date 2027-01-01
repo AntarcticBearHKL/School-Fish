@@ -8,6 +8,7 @@ const { localTranscriptMessages } = require('../local-transcript');
 const workIndex = require('../work-index');
 const agentsRegistry = require('../agents');
 const agentScope = require('../agent-scope');
+const { resultImageMessages } = require('./tool-images');
 
 function skillDocsFromRefs(refs) {
   const docs = [];
@@ -380,11 +381,14 @@ function buildResumeRuntime(block, pending) {
   const process = Array.isArray(block.process) ? block.process : [];
   const { toolCalls, message } = assistantMessageFromRound(process, round);
   working.push(message);
+  const resultItems = [];
   for (const call of toolCalls) {
     const resultItem = [...process].reverse().find(item => item.kind === 'tool_result' && item.callId === call.id);
     if (!resultItem) continue;
     working.push(toolMessageForResult(resultItem));
+    resultItems.push(resultItem);
   }
+  for (const resultItem of resultItems) working.push(...resultImageMessages(resultItem));
   return { working, round, process };
 }
 
@@ -424,7 +428,13 @@ function buildRestartRuntime(block) {
   if (completedRound) {
     const { toolCalls: callsInRound, message } = assistantMessageFromRound(process, round);
     working.push(message);
-    for (const call of callsInRound) working.push(toolMessageForResult(resultByCallId.get(call.id)));
+    const resultItems = [];
+    for (const call of callsInRound) {
+      const resultItem = resultByCallId.get(call.id);
+      working.push(toolMessageForResult(resultItem));
+      resultItems.push(resultItem);
+    }
+    for (const resultItem of resultItems) working.push(...resultImageMessages(resultItem));
     return { working, process, rewindCallId: null };
   }
 

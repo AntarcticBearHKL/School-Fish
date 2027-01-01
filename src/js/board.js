@@ -53,7 +53,8 @@
   let noteSavePromises = new Map();
   const designVersionByItem = new Map();
   const designLatestSeen = new Map();
-  const designBusy = new Set();
+  const designReviewSeen = new Map();
+  const designReviewStates = new Map();
 
   function configure(next) {
     callbacks = { ...callbacks, ...(next || {}) };
@@ -79,11 +80,8 @@
 
   function isEditingDesign() {
     const active = document.activeElement;
-    return !!(active && active.matches && active.matches('.design-review-input'));
-  }
-
-  function designStatusLabel(status) {
-    return ({ in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved' })[status] || status || 'In review';
+    if (!active || !active.matches) return false;
+    return !!(active.matches('.design-review-input, .design-annot-input') || active.closest('.design-annot-popover'));
   }
 
   function cardBoxOf(item, kind) {
@@ -366,15 +364,61 @@
     </div>`;
   }
 
+  function annotationChipsHtml(annotations) {
+    return (Array.isArray(annotations) ? annotations : []).map((a, index) => {
+      if (a.type === 'draw') {
+        const thumb = a.screenshot ? `<img src="${esc(a.screenshot)}" alt="">` : '';
+        const label = `Drawing ${index + 1}${a.comment ? ` · ${a.comment.slice(0, 32)}` : ''}`;
+        return `<span class="design-annot-chip draw">${thumb}<span class="design-annot-chip-text">${esc(label)}</span><button type="button" data-design-annot-remove="${index}" aria-label="Remove annotation">×</button></span>`;
+      }
+      const quote = a.selectedText ? `“${a.selectedText.slice(0, 28)}”` : 'Note';
+      const comment = a.comment ? ` · ${a.comment.slice(0, 42)}` : '';
+      return `<span class="design-annot-chip text"><span class="design-annot-chip-text">${esc(quote + comment)}</span><button type="button" data-design-annot-remove="${index}" aria-label="Remove annotation">×</button></span>`;
+    }).join('');
+  }
+
+  function renderDesignPopoverHtml(popover) {
+    const quote = String(popover?.text || '').slice(0, 180);
+    return `<div class="design-annot-quote">${esc(quote || 'Selected text')}</div>
+      <textarea class="design-annot-input" rows="2" placeholder="Add a comment…" spellcheck="false">${esc(popover?.comment || '')}</textarea>
+      <div class="design-annot-actions">
+        <button type="button" class="design-annot-cancel" data-design-annot-cancel>Cancel</button>
+        <button type="button" class="design-annot-add" data-design-annot-add>Add annotation</button>
+      </div>`;
+  }
+
+  function ensureDesignReviewState(item, design) {
+    const review = design?.activeReview;
+    if (!review || !review.blockId || !review.pendingId) return null;
+    const key = `${review.blockId}:${review.pendingId}:${Number(review.version) || 0}`;
+    let state = designReviewStates.get(item.id);
+    if (!state || state.key !== key) {
+      state = {
+        itemId: item.id,
+        key,
+        blockId: review.blockId,
+        pendingId: review.pendingId,
+        designId: design.id,
+        annotations: [],
+        instruction: '',
+        drawMode: false,
+        sending: false,
+        popover: null,
+        error: '',
+        stroke: null,
+      };
+      designReviewStates.set(item.id, state);
+    }
+    return state;
+  }
+
   function renderDesignCard(item) {
     const data = item.data || {};
     const design = data.design || {};
     const designId = String(design.id || data.designId || '').trim();
     if (!designId) return '';
     const box = cardBoxOf(item, 'design');
-    const status = String(design.status || 'in_review');
     const latestVersion = Number(design.latestVersion) || 1;
-    const approvedVersion = design.approvedVersion ? Number(design.approvedVersion) : 0;
     const versions = Array.isArray(design.versions) && design.versions.length
       ? design.versions
       : [{ version: latestVersion }];
@@ -383,62 +427,45 @@
       designLatestSeen.set(item.id, latestVersion);
       designVersionByItem.set(item.id, latestVersion);
     }
+    const review = design.activeReview || null;
+    const reviewKey = review ? `${review.pendingId}:${Number(review.version) || 0}` : '';
+    if (review && designReviewSeen.get(item.id) !== reviewKey) {
+      designReviewSeen.set(item.id, reviewKey);
+      const rv = Number(review.version) || latestVersion;
+      if (versions.some(v => Number(v.version) === rv)) designVersionByItem.set(item.id, rv);
+    }
+    if (!review) designReviewSeen.delete(item.id);
     let selectedVersion = Number(designVersionByItem.get(item.id)) || latestVersion;
     if (!versions.some(v => Number(v.version) === selectedVersion)) selectedVersion = latestVersion;
+    const state = review ? ensureDesignReviewState(item, design) : null;
     const versionOptions = versions.map(v => {
       const n = Number(v.version) || 0;
-      const tags = [];
-      if (n === latestVersion) tags.push('Latest');
-      if (n === approvedVersion) tags.push('Approved');
-      return `<option value="${n}"${n === selectedVersion ? ' selected' : ''}>v${n}${tags.length ? ` · ${tags.join(' · ')}` : ''}</option>`;
+      const tags = n === latestVersion ? ' · Latest' : '';
+      return `<option value="${n}"${n === selectedVersion ? ' selected' : ''}>v${n}${tags}</option>`;
     }).join('');
-    const previewSrc = `/api/designs/${encodeURIComponent(designId)}/preview?version=${selectedVersion}`;
-    const approved = status === 'approved';
-    const pending = design.pendingRevision || null;
-    const comments = (Array.isArray(design.comments) ? design.comments : []).filter(comment => comment && comment.kind !== 'approval');
-    const shownComments = comments.slice(-3);
-    const commentsHtml = shownComments.length
-      ? `<div class="design-comments">${shownComments.map(comment => {
-          const kindLabel = comment.kind === 'change_request' ? 'Change request' : 'Comment';
-          return `<div class="design-comment ${esc(comment.kind || 'comment')}"><span class="design-comment-kind">${esc(kindLabel)}</span><span class="design-comment-body">${esc(comment.body || '')}</span></div>`;
-        }).join('')}</div>`
-      : '';
-    const busy = designBusy.has(item.id);
-    const reviewHtml = approved
-      ? `<div class="design-approved-note">Approved contract · v${approvedVersion}. Implementation goals now follow this design.</div>`
-      : pending
-        ? `<div class="design-pending-note"><span class="design-spinner" aria-hidden="true"></span><span>Revision in progress${pending.title ? ` · ${esc(pending.title.replace(/^Revise design:\s*/i, ''))}` : ''}</span></div>`
-        : `<div class="design-review">
-            <textarea class="design-review-input" data-design-comment="${esc(item.id)}" rows="2" placeholder="Request changes to v${latestVersion}..." spellcheck="false"></textarea>
-            <div class="design-review-actions">
-              <button class="design-btn primary" type="button" data-design-approve="${esc(item.id)}" data-design-id="${esc(designId)}"${busy ? ' disabled' : ''}>Approve design</button>
-              <button class="design-btn" type="button" data-design-request="${esc(item.id)}" data-design-id="${esc(designId)}"${busy ? ' disabled' : ''}>Request changes</button>
-            </div>
-            <div class="design-review-error" data-design-error="${esc(item.id)}" hidden></div>
-          </div>`;
+    const previewSrc = `/api/designs/${encodeURIComponent(designId)}/preview?version=${selectedVersion}${review ? '&annotate=1' : ''}`;
+    const chipsHtml = annotationChipsHtml(state?.annotations || []);
     const selected = selectedItemIds.has(item.id) ? ' selected' : '';
-    return `<div class="board-card design ${esc(status)}${selected}" data-item-id="${esc(item.id)}" data-kind="design" data-design-id="${esc(designId)}" data-conversation-id="${esc(design.conversationId || data.conversationId || '')}" style="left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px">
-      <div class="board-card-head design-head">
-        <span class="board-card-kind design-kind">DESIGN</span>
-        <span class="design-status ${esc(status)}">${esc(designStatusLabel(status))}</span>
-        <button class="board-card-task" type="button" data-board-task="${esc(design.conversationId || data.conversationId || '')}" data-board-block="${esc(design.createdByBlockId || '')}" title="Switch to this workspace and locate the design node">${esc(data.taskTitle || 'Workspace')}</button>
-      </div>
-      <div class="design-body" data-wheel-scroll>
-        <div class="design-title-row">
-          <div class="board-card-title design-title">${esc(design.title || 'Design')}</div>
-          <select class="design-version-select" data-design-version="${esc(item.id)}" title="Preview another version" aria-label="Preview version">${versionOptions}</select>
-        </div>
-        <div class="design-preview">
+    return `<div class="board-card design${review ? ' reviewing' : ''}${state?.drawMode ? ' drawing' : ''}${selected}" data-item-id="${esc(item.id)}" data-kind="design" data-design-id="${esc(designId)}" data-conversation-id="${esc(design.conversationId || data.conversationId || '')}" style="left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px">
+      <div class="design-window" data-design-window>
+        <div class="design-frame-wrap">
           <iframe class="design-frame" src="${previewSrc}" sandbox="allow-scripts allow-forms allow-modals allow-popups" title="${esc((design.title || 'Design') + ' preview')}" loading="lazy"></iframe>
+          <canvas class="design-draw-layer" data-design-draw-layer></canvas>
+          <div class="design-window-controls">
+            <select class="design-version-select" data-design-version="${esc(item.id)}" title="Version" aria-label="Preview version">${versionOptions}</select>
+            <button class="design-window-close" type="button" data-design-close="${esc(item.id)}" title="Close" aria-label="Close design window">×</button>
+          </div>
+          <div class="design-annot-popover" data-design-annot-popover${state?.popover ? '' : ' hidden'}>${state?.popover ? renderDesignPopoverHtml(state.popover) : ''}</div>
+          ${review ? `<div class="design-review-bar" data-design-bar>
+            <div class="design-review-chips" data-design-chips${chipsHtml ? '' : ' hidden'}>${chipsHtml}</div>
+            <div class="design-review-row">
+              <button class="design-draw-toggle${state?.drawMode ? ' active' : ''}" type="button" data-design-draw-toggle="${esc(item.id)}" title="Draw on the page — a screenshot is attached automatically" aria-pressed="${state?.drawMode ? 'true' : 'false'}"><span class="design-draw-icon">✎</span><span class="design-draw-label">${state?.drawMode ? 'Done' : 'Draw'}</span></button>
+              <textarea class="design-review-input" data-design-comment="${esc(item.id)}" rows="1" placeholder="Describe changes… (Enter to send, Shift+Enter for a new line)" spellcheck="false">${esc(state?.instruction || '')}</textarea>
+              <button class="design-review-send" type="button" data-design-send="${esc(item.id)}"${state?.sending ? ' disabled' : ''}>Send</button>
+            </div>
+            <div class="design-review-error" data-design-error${state?.error ? '' : ' hidden'}>${esc(state?.error || '')}</div>
+          </div>` : ''}
         </div>
-        <div class="design-meta">
-          <span>Latest v${latestVersion}</span>
-          ${approvedVersion ? `<span>Approved v${approvedVersion}</span>` : ''}
-          <span>${comments.length} comment${comments.length === 1 ? '' : 's'}</span>
-          <span title="${esc((design.nodeIds || []).join(', '))}">${(design.nodeIds || []).length} design node${(design.nodeIds || []).length === 1 ? '' : 's'}</span>
-        </div>
-        ${commentsHtml}
-        ${reviewHtml}
       </div>
       ${resizeHandlesHtml()}
     </div>`;
@@ -496,9 +523,16 @@
       el.remove();
       itemEls.delete(id);
       itemSigs.delete(id);
+      designReviewStates.delete(id);
+      designVersionByItem.delete(id);
+      designLatestSeen.delete(id);
+      designReviewSeen.delete(id);
     }
     applySelection();
     renderStrokes();
+    for (const [id, state] of designReviewStates) {
+      if (state.popover && itemEls.has(id)) renderDesignPopover(id);
+    }
     if (emptyEl) emptyEl.hidden = items.length > 0;
   }
 
@@ -701,7 +735,7 @@
       beginResize(ev, resizeHandle);
       return;
     }
-    if (ev.target.closest('.design-review, .design-version-select, iframe')) return;
+    if (ev.target.closest('.design-window')) return;
     if (activeTool === 'draw') {
       const p = worldPoint(ev);
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -773,73 +807,296 @@
       targets,
     };
   });
-  function setDesignError(itemId, message) {
-    const el = itemsEl?.querySelector(`[data-design-error="${CSS.escape(itemId)}"]`);
-    if (!el) return;
-    el.textContent = String(message || '');
-    el.hidden = !message;
-  }
-
-  function setDesignBusy(itemId, busy) {
-    const card = itemsEl?.querySelector(`[data-item-id="${CSS.escape(itemId)}"]`);
-    if (!card) return;
-    card.querySelectorAll('[data-design-approve],[data-design-request],[data-design-version]').forEach(btn => { btn.disabled = !!busy; });
-    card.classList.toggle('busy', !!busy);
-  }
-
-  async function approveDesignItem(itemId, designId) {
-    const item = items.find(it => it.id === itemId && it.kind === 'design');
-    if (!item || !designId || designBusy.has(itemId)) return;
-    designBusy.add(itemId);
-    setDesignBusy(itemId, true);
-    setDesignError(itemId, '');
-    try {
-      const res = await api.approveDesign(designId, {});
-      if (res?.design && item.data) {
-        item.data = { ...item.data, design: res.design };
-        item.updatedAt = Date.now();
-      }
-      designBusy.delete(itemId);
-      renderItems();
-      toast('Design approved', 'success');
-    } catch (error) {
-      designBusy.delete(itemId);
-      setDesignBusy(itemId, false);
-      setDesignError(itemId, error.message || 'Approve failed');
-      toast(error.message || 'Approve failed');
+  function renderDesignPopover(itemId) {
+    const state = designReviewStates.get(itemId);
+    const card = itemEls.get(itemId);
+    const pop = card?.querySelector('[data-design-annot-popover]');
+    if (!state || !pop) return;
+    if (!state.popover) {
+      pop.hidden = true;
+      pop.innerHTML = '';
+      return;
     }
+    if (pop.hidden || !pop.firstElementChild) {
+      pop.innerHTML = renderDesignPopoverHtml(state.popover);
+    }
+    pop.hidden = false;
+    positionDesignPopover(itemId);
   }
 
-  async function requestDesignChange(itemId, designId) {
-    const item = items.find(it => it.id === itemId && it.kind === 'design');
-    if (!item || !designId || designBusy.has(itemId)) return;
-    const input = itemsEl?.querySelector(`.design-review-input[data-design-comment="${CSS.escape(itemId)}"]`);
-    const body = String(input?.value || '').trim();
-    if (!body) {
-      setDesignError(itemId, 'Describe the changes you want before requesting a revision.');
+  function positionDesignPopover(itemId) {
+    const state = designReviewStates.get(itemId);
+    const card = itemEls.get(itemId);
+    const pop = card?.querySelector('[data-design-annot-popover]');
+    const wrap = card?.querySelector('.design-frame-wrap');
+    if (!state?.popover || !pop || !wrap) return;
+    const wrapW = wrap.clientWidth || 360;
+    const wrapH = wrap.clientHeight || 360;
+    const width = Math.min(250, Math.max(180, wrapW - 16));
+    const rect = state.popover.rect || {};
+    let left = Number(rect.x) || 16;
+    let top = (Number(rect.y) || 16) + (Number(rect.height) || 0) + 8;
+    if (left + width > wrapW - 8) left = wrapW - width - 8;
+    if (left < 8) left = 8;
+    if (top > wrapH - 136) top = Math.max(8, (Number(rect.y) || 16) - 128);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+    pop.style.width = `${Math.round(width)}px`;
+  }
+
+  function refreshDesignReviewDom(itemId) {
+    const state = designReviewStates.get(itemId);
+    const card = itemEls.get(itemId);
+    if (!state || !card) return;
+    card.classList.toggle('drawing', !!state.drawMode);
+    const chips = card.querySelector('[data-design-chips]');
+    if (chips) {
+      chips.innerHTML = annotationChipsHtml(state.annotations);
+      chips.hidden = !state.annotations.length;
+    }
+    const input = card.querySelector('.design-review-input');
+    if (input && input.value !== state.instruction) input.value = state.instruction;
+    const toggle = card.querySelector('[data-design-draw-toggle]');
+    if (toggle) {
+      toggle.classList.toggle('active', !!state.drawMode);
+      toggle.setAttribute('aria-pressed', state.drawMode ? 'true' : 'false');
+      const label = toggle.querySelector('.design-draw-label');
+      if (label) label.textContent = state.drawMode ? 'Done' : 'Draw';
+    }
+    const send = card.querySelector('[data-design-send]');
+    if (send) send.disabled = !!state.sending;
+    const err = card.querySelector('[data-design-error]');
+    if (err) {
+      err.textContent = state.error || '';
+      err.hidden = !state.error;
+    }
+    renderDesignPopover(itemId);
+  }
+
+  function closeDesignPopover(itemId) {
+    const state = designReviewStates.get(itemId);
+    if (!state) return;
+    state.popover = null;
+    const card = itemEls.get(itemId);
+    const frame = card?.querySelector('.design-frame');
+    try { frame?.contentWindow?.postMessage({ type: 'yah-design-clear-selection' }, '*'); } catch (_) {}
+    const pop = card?.querySelector('[data-design-annot-popover]');
+    if (pop) { pop.hidden = true; pop.innerHTML = ''; }
+  }
+
+  function addTextAnnotation(itemId) {
+    const state = designReviewStates.get(itemId);
+    if (!state || !state.popover) return;
+    const card = itemEls.get(itemId);
+    const input = card?.querySelector('.design-annot-input');
+    const comment = String(input ? input.value : (state.popover.comment || '')).trim();
+    if (!comment) { input?.focus(); return; }
+    state.annotations.push({
+      type: 'text',
+      selectedText: state.popover.text || '',
+      selector: state.popover.selector || '',
+      comment: comment.slice(0, 2000),
+      version: Number(designVersionByItem.get(itemId)) || undefined,
+    });
+    closeDesignPopover(itemId);
+    refreshDesignReviewDom(itemId);
+  }
+
+  function syncDesignCanvasSize(itemId) {
+    const card = itemEls.get(itemId);
+    if (!card) return null;
+    const frame = card.querySelector('.design-frame');
+    const canvas = card.querySelector('.design-draw-layer');
+    if (!frame || !canvas) return null;
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    const width = Math.max(1, Math.round(frame.clientWidth));
+    const height = Math.max(1, Math.round(frame.clientHeight));
+    const pixelW = Math.round(width * dpr);
+    const pixelH = Math.round(height * dpr);
+    if (canvas.width !== pixelW || canvas.height !== pixelH) {
+      canvas.width = pixelW;
+      canvas.height = pixelH;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#e05a3a';
+    ctx.fillStyle = '#e05a3a';
+    ctx.lineWidth = 3;
+    return { canvas, ctx, width, height, dpr };
+  }
+
+  function clearDesignCanvas(itemId) {
+    const card = itemEls.get(itemId);
+    const canvas = card?.querySelector('.design-draw-layer');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
+
+  function toggleDesignDraw(itemId) {
+    const state = designReviewStates.get(itemId);
+    if (!state) return;
+    state.drawMode = !state.drawMode;
+    state.stroke = null;
+    if (state.drawMode) syncDesignCanvasSize(itemId);
+    else clearDesignCanvas(itemId);
+    refreshDesignReviewDom(itemId);
+  }
+
+  function compressDesignScreenshot(dataUrl) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxWidth = 1600;
+          const naturalW = img.naturalWidth || img.width || 1;
+          const naturalH = img.naturalHeight || img.height || 1;
+          const scale = Math.min(1, maxWidth / naturalW);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(naturalW * scale));
+          canvas.height = Math.max(1, Math.round(naturalH * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.86));
+        } catch (_) {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  function clampUnit(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+  }
+
+  async function finishDesignStroke(itemId, stroke) {
+    const state = designReviewStates.get(itemId);
+    if (!state) return;
+    const card = itemEls.get(itemId);
+    const frame = card?.querySelector('.design-frame');
+    const points = Array.isArray(stroke?.pointsNormalized) ? stroke.pointsNormalized : [];
+    if (points.length < 2) {
+      clearDesignCanvas(itemId);
+      state.error = '';
+      refreshDesignReviewDom(itemId);
+      return;
+    }
+    const version = Number(designVersionByItem.get(itemId)) || undefined;
+    let screenshot = null;
+    if (frame && window.yah?.captureRect) {
+      const r = frame.getBoundingClientRect();
+      const x = Math.max(0, Math.round(r.left));
+      const y = Math.max(0, Math.round(r.top));
+      const width = Math.max(1, Math.round(Math.min(r.width, window.innerWidth - x)));
+      const height = Math.max(1, Math.round(Math.min(r.height, window.innerHeight - y)));
+      if (width > 2 && height > 2) {
+        card.classList.add('capturing');
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        try {
+          const raw = await window.yah.captureRect({ x, y, width, height });
+          if (raw) screenshot = await compressDesignScreenshot(raw);
+        } catch (_) {}
+        card.classList.remove('capturing');
+      }
+    }
+    clearDesignCanvas(itemId);
+    if (state.annotations.length >= 30) {
+      state.error = 'Too many annotations in one review; send them first.';
+      refreshDesignReviewDom(itemId);
+      return;
+    }
+    state.annotations.push({
+      type: 'draw',
+      screenshot: screenshot || undefined,
+      strokes: [points.map(point => [Math.round(clampUnit(point[0]) * 10000) / 10000, Math.round(clampUnit(point[1]) * 10000) / 10000])],
+      comment: '',
+      version,
+    });
+    state.error = '';
+    refreshDesignReviewDom(itemId);
+  }
+
+  async function sendDesignFeedback(itemId) {
+    const state = designReviewStates.get(itemId);
+    if (!state || state.sending) return;
+    const card = itemEls.get(itemId);
+    const input = card?.querySelector('.design-review-input');
+    if (input) state.instruction = input.value;
+    const instruction = String(state.instruction || '').trim();
+    const annotations = state.annotations.map(annotation => ({ ...annotation }));
+    if (!instruction && !annotations.length) {
       input?.focus();
       return;
     }
-    designBusy.add(itemId);
-    setDesignBusy(itemId, true);
-    setDesignError(itemId, '');
+    state.sending = true;
+    state.error = '';
+    refreshDesignReviewDom(itemId);
     try {
-      const res = await api.requestDesignChanges(designId, {
-        body,
-        version: Number(item.data?.design?.latestVersion) || undefined,
+      await api.resolveBlock(state.blockId, {
+        pendingId: state.pendingId,
+        action: 'feedback',
+        version: Number(designVersionByItem.get(itemId)) || undefined,
+        instruction,
+        annotations,
       });
-      if (res?.design && item.data) {
-        item.data = { ...item.data, design: res.design };
-        item.updatedAt = Date.now();
-      }
-      designBusy.delete(itemId);
-      renderItems();
-      toast('Revision requested', 'success');
+      designReviewStates.delete(itemId);
+      toast('Design feedback sent', 'success');
     } catch (error) {
-      designBusy.delete(itemId);
-      setDesignBusy(itemId, false);
-      setDesignError(itemId, error.message || 'Request changes failed');
-      toast(error.message || 'Request changes failed');
+      state.sending = false;
+      state.error = String(error?.message || error || 'Send failed');
+      refreshDesignReviewDom(itemId);
+      toast(state.error);
+    }
+  }
+
+  async function closeDesignWindow(itemId) {
+    const item = items.find(it => it.id === itemId);
+    const designId = String(item?.data?.design?.id || item?.data?.designId || item?.blockId || '').trim();
+    const state = designReviewStates.get(itemId);
+    if (state) {
+      if (state.sending) return;
+      const card = itemEls.get(itemId);
+      const input = card?.querySelector('.design-review-input');
+      if (input) state.instruction = input.value;
+      state.sending = true;
+      state.error = '';
+      refreshDesignReviewDom(itemId);
+      try {
+        await api.resolveBlock(state.blockId, {
+          pendingId: state.pendingId,
+          action: 'closed',
+          version: Number(designVersionByItem.get(itemId)) || undefined,
+          instruction: String(state.instruction || '').trim(),
+          annotations: state.annotations.map(annotation => ({ ...annotation })),
+        });
+        designReviewStates.delete(itemId);
+        designVersionByItem.delete(itemId);
+      } catch (error) {
+        state.sending = false;
+        state.error = String(error?.message || error || 'Close failed');
+        refreshDesignReviewDom(itemId);
+        toast(state.error);
+      }
+      return;
+    }
+    if (!designId) return;
+    try {
+      await api.closeDesign(designId, {});
+      designVersionByItem.delete(itemId);
+      designLatestSeen.delete(itemId);
+    } catch (error) {
+      toast(error?.message || 'Close failed');
     }
   }
 
@@ -848,22 +1105,6 @@
     if (ev.target.closest('[data-board-resize]')) {
       ev.stopPropagation();
       ev.preventDefault();
-      return;
-    }
-    const approveBtn = ev.target.closest('[data-design-approve]');
-    if (approveBtn) {
-      ev.stopPropagation();
-      ev.preventDefault();
-      const card = approveBtn.closest('[data-item-id]');
-      approveDesignItem(card?.dataset.itemId || '', approveBtn.dataset.designId || card?.dataset.designId || '');
-      return;
-    }
-    const requestBtn = ev.target.closest('[data-design-request]');
-    if (requestBtn) {
-      ev.stopPropagation();
-      ev.preventDefault();
-      const card = requestBtn.closest('[data-item-id]');
-      requestDesignChange(card?.dataset.itemId || '', requestBtn.dataset.designId || card?.dataset.designId || '');
       return;
     }
     const delBtn = ev.target.closest('[data-board-delete]');
@@ -897,6 +1138,191 @@
     if (!card) return;
     ev.preventDefault();
     callbacks.onOpenBlock?.(card.dataset.blockId || '', card.dataset.conversationId || '');
+  });
+
+  /* ---------------- design review window ---------------- */
+  itemsEl?.addEventListener('click', ev => {
+    const win = ev.target.closest?.('.design-window');
+    if (!win) return;
+    const card = win.closest('[data-item-id]');
+    const itemId = card?.dataset.itemId || '';
+    const state = designReviewStates.get(itemId);
+    const closeBtn = ev.target.closest('[data-design-close]');
+    if (closeBtn) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      closeDesignWindow(itemId);
+      return;
+    }
+    if (!state) return;
+    const removeBtn = ev.target.closest('[data-design-annot-remove]');
+    if (removeBtn) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      const index = Number(removeBtn.dataset.designAnnotRemove);
+      if (Number.isFinite(index)) {
+        state.annotations.splice(index, 1);
+        refreshDesignReviewDom(itemId);
+      }
+      return;
+    }
+    if (ev.target.closest('[data-design-annot-cancel]')) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      closeDesignPopover(itemId);
+      return;
+    }
+    if (ev.target.closest('[data-design-annot-add]')) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      addTextAnnotation(itemId);
+      return;
+    }
+    if (ev.target.closest('[data-design-draw-toggle]')) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      toggleDesignDraw(itemId);
+      return;
+    }
+    if (ev.target.closest('[data-design-send]')) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      sendDesignFeedback(itemId);
+    }
+  });
+
+  itemsEl?.addEventListener('input', ev => {
+    const reviewInput = ev.target.closest?.('.design-review-input');
+    if (reviewInput) {
+      const itemId = reviewInput.dataset.designComment || reviewInput.closest('[data-item-id]')?.dataset.itemId || '';
+      const state = designReviewStates.get(itemId);
+      if (state) state.instruction = reviewInput.value;
+      return;
+    }
+    const annotInput = ev.target.closest?.('.design-annot-input');
+    if (annotInput) {
+      const itemId = annotInput.closest('[data-item-id]')?.dataset.itemId || '';
+      const state = designReviewStates.get(itemId);
+      if (state?.popover) state.popover.comment = annotInput.value;
+    }
+  });
+
+  itemsEl?.addEventListener('keydown', ev => {
+    if (ev.isComposing) return;
+    const reviewInput = ev.target.closest?.('.design-review-input');
+    if (reviewInput && ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      sendDesignFeedback(reviewInput.dataset.designComment || reviewInput.closest('[data-item-id]')?.dataset.itemId || '');
+      return;
+    }
+    const annotInput = ev.target.closest?.('.design-annot-input');
+    if (!annotInput) return;
+    const itemId = annotInput.closest('[data-item-id]')?.dataset.itemId || '';
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      addTextAnnotation(itemId);
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeDesignPopover(itemId);
+    }
+  });
+
+  function designItemIdForCanvas(canvas) {
+    return canvas?.closest?.('[data-item-id]')?.dataset.itemId || '';
+  }
+
+  itemsEl?.addEventListener('pointerdown', ev => {
+    const canvas = ev.target.closest?.('.design-draw-layer');
+    if (!canvas) return;
+    const itemId = designItemIdForCanvas(canvas);
+    const state = designReviewStates.get(itemId);
+    if (!state || !state.drawMode || ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const info = syncDesignCanvasSize(itemId);
+    if (!info) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) * (info.width / Math.max(1, rect.width));
+    const y = (ev.clientY - rect.top) * (info.height / Math.max(1, rect.height));
+    state.stroke = {
+      pointerId: ev.pointerId,
+      canvasW: info.width,
+      canvasH: info.height,
+      ctx: info.ctx,
+      lastX: x,
+      lastY: y,
+      pointsNormalized: [[clampUnit(x / info.width), clampUnit(y / info.height)]],
+    };
+    const ctx = info.ctx;
+    ctx.beginPath();
+    ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
+  });
+
+  itemsEl?.addEventListener('pointermove', ev => {
+    const canvas = ev.target.closest?.('.design-draw-layer');
+    if (!canvas) return;
+    const itemId = designItemIdForCanvas(canvas);
+    const state = designReviewStates.get(itemId);
+    const stroke = state?.stroke;
+    if (!stroke || stroke.pointerId !== ev.pointerId) return;
+    ev.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) * (stroke.canvasW / Math.max(1, rect.width));
+    const y = (ev.clientY - rect.top) * (stroke.canvasH / Math.max(1, rect.height));
+    const ctx = stroke.ctx;
+    ctx.beginPath();
+    ctx.moveTo(stroke.lastX, stroke.lastY);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    stroke.lastX = x;
+    stroke.lastY = y;
+    stroke.pointsNormalized.push([clampUnit(x / stroke.canvasW), clampUnit(y / stroke.canvasH)]);
+  });
+
+  itemsEl?.addEventListener('pointerup', ev => {
+    const canvas = ev.target.closest?.('.design-draw-layer');
+    if (!canvas) return;
+    const itemId = designItemIdForCanvas(canvas);
+    const state = designReviewStates.get(itemId);
+    const stroke = state?.stroke;
+    if (!stroke || stroke.pointerId !== ev.pointerId) return;
+    state.stroke = null;
+    try { canvas.releasePointerCapture(ev.pointerId); } catch (_) {}
+    void finishDesignStroke(itemId, stroke);
+  });
+
+  itemsEl?.addEventListener('pointercancel', ev => {
+    const canvas = ev.target.closest?.('.design-draw-layer');
+    if (!canvas) return;
+    const itemId = designItemIdForCanvas(canvas);
+    const state = designReviewStates.get(itemId);
+    if (!state?.stroke) return;
+    state.stroke = null;
+    clearDesignCanvas(itemId);
+    refreshDesignReviewDom(itemId);
+  });
+
+  window.addEventListener('message', ev => {
+    const data = ev.data;
+    if (!data || data.source !== 'yah-design-annotation' || data.type !== 'selection') return;
+    for (const [itemId, card] of itemEls.entries()) {
+      const frame = card.querySelector?.('.design-frame');
+      if (!frame || frame.contentWindow !== ev.source) continue;
+      const state = designReviewStates.get(itemId);
+      if (!state) return;
+      const text = String(data.text || '').trim().slice(0, 600);
+      if (!text) return;
+      const selector = String(data.selector || '').slice(0, 500);
+      if (state.popover && state.popover.text === text && state.popover.selector === selector) return;
+      const rect = data.rect && typeof data.rect === 'object' ? data.rect : {};
+      state.popover = { text, selector, rect, comment: '' };
+      renderDesignPopover(itemId);
+      const input = card.querySelector('.design-annot-input');
+      if (input) input.focus();
+      return;
+    }
   });
 
   document.addEventListener('pointermove', ev => {
@@ -1197,10 +1623,11 @@
     const itemId = select.dataset.designVersion || select.closest('[data-item-id]')?.dataset.itemId || '';
     if (!itemId) return;
     designVersionByItem.set(itemId, Number(select.value) || 1);
+    itemSigs.delete(itemId);
     renderItems();
   });
   itemsEl.addEventListener('focusout', ev => {
-    if (!ev.target.closest?.('.design-review-input')) return;
+    if (!ev.target.closest?.('.design-review-input, .design-annot-input')) return;
     setTimeout(() => {
       if (pendingRerender && !isEditingDesign() && !dragState && !marquee) load(true);
     }, 30);

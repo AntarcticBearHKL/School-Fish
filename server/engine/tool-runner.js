@@ -6,6 +6,7 @@ const tools = require('../tools');
 const agentTools = require('../agent-tools');
 const worktrees = require('../worktrees');
 const { parseArgs, toolMessageForResult } = require('./prompt');
+const { resultImageMessages } = require('./tool-images');
 
 function pendingId() { return `pnd_${crypto.randomUUID().slice(0, 12)}`; }
 
@@ -354,7 +355,20 @@ function makeQuestionPending(call, args) {
 function appendResult(runtime, block, item) {
   runtime.process.push(item);
   runtime.working.push(toolMessageForResult(item));
+  if (Array.isArray(item?.images) && item.images.length) {
+    if (!Array.isArray(runtime.imageResults)) runtime.imageResults = [];
+    runtime.imageResults.push(item);
+  }
   return item;
+}
+
+// Images are attached after every tool_result of the current assistant round
+// has been placed in working memory, keeping the assistant tool_calls → tool
+// message sequence valid for every provider.
+function flushResultImages(runtime) {
+  if (!runtime || !Array.isArray(runtime.imageResults) || !runtime.imageResults.length) return;
+  const items = runtime.imageResults.splice(0);
+  for (const item of items) runtime.working.push(...resultImageMessages(item));
 }
 
 function dispatchedGroupId(call, outcome) {
@@ -390,7 +404,9 @@ async function runToolRound({ blockId, runtime, onProgress, signal = null }) {
   const checks = remaining.map(call => ({ call, check: validateCall(block, call) }));
   const isBlocking = ({ check }) => {
     if (check.outcome) return false;
-    return check.definition.control === 'question' || tools.requiresApproval(check.definition, check.args, check.approvalContext);
+    return check.definition.control === 'question'
+      || check.definition.control === 'design_review'
+      || tools.requiresApproval(check.definition, check.args, check.approvalContext);
   };
 
   if (checks.some(isBlocking)) {
@@ -404,6 +420,16 @@ async function runToolRound({ blockId, runtime, onProgress, signal = null }) {
       const { definition, args } = check;
       if (definition.control === 'question') {
         return { status: 'waiting', pending: makeQuestionPending(call, args) };
+      }
+      if (definition.control === 'design_review') {
+        try {
+          const pending = require('../designs').makeReviewPending(args, block, call, pendingId());
+          return { status: 'waiting', pending };
+        } catch (error) {
+          appendResult(runtime, block, failedItem(call, 'tool_error', String(error?.message || error || 'design_review failed')));
+          await onProgress?.('tool_result');
+          continue;
+        }
       }
       if (tools.requiresApproval(definition, args, check.approvalContext)) {
         return { status: 'waiting', pending: makeApprovalPending(call, args) };
@@ -452,6 +478,7 @@ async function executeStoredCallOutcome(block, call, options = {}) {
   const check = validateCall(block, call);
   if (check.outcome) return check.outcome;
   if (check.definition.control === 'question') return failedItem(call, 'bad_arguments', 'question cannot be executed as a normal tool');
+  if (check.definition.control === 'design_review') return failedItem(call, 'bad_arguments', 'design_review cannot be executed as a normal tool');
   return executeToolDefinition(block, check.definition, check.args, null, {
     allowTimeoutPrompt: options.allowTimeoutPrompt === true,
     call,
@@ -478,6 +505,7 @@ module.exports = {
   processCalls,
   completedResults,
   appendResult,
+  flushResultImages,
   failedItem,
   pendingId,
 };

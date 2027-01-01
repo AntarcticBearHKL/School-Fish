@@ -356,7 +356,7 @@ const KNOWLEDGE_TOOLS = [
   ),
   fn(
     'goal_board',
-    'Read and update the project-shared goal board. All chains in all workspaces of a project see and share the same board. Every raw requirement automatically gets an open "Analyze Requirement" goal under it; any chain may claim that goal, decompose the requirement into more goals with add_goals (new goals appear under the requirement and in the flat goals list), and complete the analysis goal. Goals are the work units: chains look at the board themselves and claim one open goal with claim_goal, implement it (use dispatch_tasks for implementation), and finish it with complete_goal. Frontend design first: when UI work is needed, add a design goal with design=true before UI implementation goals, and list the design goal id in those goals\' dependsOn. A design goal is fulfilled with design_create/design_update HTML on the canvas and completes automatically only when the user approves the design; goals with unfinished dependencies cannot be claimed. When decomposing, apply minimal functional slicing and set testBundle on every implementation goal: goals that must be built, merged and tested together share the exact same testBundle value; independently testable goals use distinct values. A test bundle is locked to the workspace of the first claiming chain (shown as testBundleWorkspaceId); heartbeat only offers bundle goals to chains in that workspace, and claim_goal rejects claims from other workspaces so the workspace Main Chain can merge and test the bundle together. When all goals of a requirement are done, the requirement is marked done automatically; adding a new goal to a done requirement reopens it. Actions: "list" returns the whole project board plus your chain id and your claimed goals; "claim_goal" atomically claims an open goal for your chain; "release_goal" releases a goal you claimed; "complete_goal" marks your claimed goal done (optional progressNote/note); "add_goals" adds goals under a requirement (defaults to the requirement of your currently claimed goal) with testBundle per goal; "update_goal"/"update_goals" update goal fields including testBundle; "update_requirement"/"mark_requirement" update raw requirement fields.',
+    'Read and update the project-shared goal board. All chains in all workspaces of a project see and share the same board. Every raw requirement automatically gets an open "Analyze Requirement" goal under it; any chain may claim that goal, decompose the requirement into more goals with add_goals (new goals appear under the requirement and in the flat goals list), and complete the analysis goal. Goals are the work units: chains look at the board themselves and claim one open goal with claim_goal, implement it (use dispatch_tasks for implementation), and finish it with complete_goal. Frontend design happens before splitting goals: while handling "Analyze Requirement", call design_create then design_review (a blocking review window on the project canvas); iterate design_update + design_review until the user closes the window, then add the implementation goals and complete the analysis goal. Do not create design goals (never pass design=true); goals with unfinished dependencies cannot be claimed. When decomposing, apply minimal functional slicing and set testBundle on every implementation goal: goals that must be built, merged and tested together share the exact same testBundle value; independently testable goals use distinct values. A test bundle is locked to the workspace of the first claiming chain (shown as testBundleWorkspaceId); heartbeat only offers bundle goals to chains in that workspace, and claim_goal rejects claims from other workspaces so the workspace Main Chain can merge and test the bundle together. When all goals of a requirement are done, the requirement is marked done automatically; adding a new goal to a done requirement reopens it. Actions: "list" returns the whole project board plus your chain id and your claimed goals; "claim_goal" atomically claims an open goal for your chain; "release_goal" releases a goal you claimed; "complete_goal" marks your claimed goal done (optional progressNote/note); "add_goals" adds goals under a requirement (defaults to the requirement of your currently claimed goal) with testBundle per goal; "update_goal"/"update_goals" update goal fields including testBundle; "update_requirement"/"mark_requirement" update raw requirement fields.',
     {
       action: { type: 'string', enum: ['list', 'claim_goal', 'release_goal', 'complete_goal', 'add_goals', 'update_goal', 'update_goals', 'update_requirement', 'mark_requirement'], description: 'Board action (default list)' },
       goals: arr('For add_goals: list of goals to add', {
@@ -365,9 +365,8 @@ const KNOWLEDGE_TOOLS = [
           title: str('Short decoupled goal title'),
           description: str('What must be achieved, scope and acceptance criteria'),
           rawRequirementId: str('Optional raw requirement id this goal decomposes'),
-          design: bool('True when this goal is a frontend design goal: the chain produces an HTML design with design_create/design_update and the goal completes only after the user approves it. Create design goals before UI implementation goals and make those depend on the design goal.'),
-          testBundle: str('Test package name for this goal. Required for implementation goals: goals that must be tested together must use the exact same testBundle value; independently testable goals use distinct values. Omit for pure analysis/planning and design goals.'),
-          dependsOn: arr('Optional goal ids this goal depends on; an implementation goal must list the design goal id so it cannot be claimed before the design is approved', { type: 'string' }),
+          testBundle: str('Test package name for this goal. Required for implementation goals: goals that must be tested together must use the exact same testBundle value; independently testable goals use distinct values. Omit for pure analysis/planning goals.'),
+          dependsOn: arr('Optional goal ids this goal depends on', { type: 'string' }),
           priority: num('Optional priority (higher first)'),
           progress: num('Optional initial progress 0-100'),
           progressNote: str('Optional initial progress analysis note'),
@@ -392,7 +391,6 @@ const KNOWLEDGE_TOOLS = [
       title: str('Single goal title for add_goals, or new title for update_goal'),
       description: str('Goal description'),
       rawRequirementId: str('Raw requirement id for add_goals (defaults to the requirement of your claimed goal)'),
-      design: bool('For a single goal added with add_goals: mark it as a frontend design goal (design_create/design_update; completes only on user approval)'),
       testBundle: str('Test package name for a single goal added with add_goals, or new testBundle for update_goal'),
       goalId: str('Goal id for claim_goal / release_goal / complete_goal / update_goal'),
       note: str('Completion note for complete_goal'),
@@ -421,21 +419,22 @@ const KNOWLEDGE_TOOLS = [
 const DESIGN_TOOLS = [
   fn(
     'design_create',
-    'Create version 1 of the HTML design for the frontend design goal your chain currently claimed. Use this as a natural tool call while reasoning about UI work; if a key product or visual decision is ambiguous, call the question tool first and incorporate the answer. Store a complete self-contained HTML document (inline CSS/JS) that previews naturally on the project canvas (do not dump the HTML into chat). The design goal stays in progress until the user approves the design in the UI; do not call complete_goal for it. After creating, return a short summary and stop; the user reviews the design on the canvas.',
+    'Create version 1 of an HTML frontend design. Can be called from any running node working on UI; no design goal is needed. Store a complete self-contained HTML document (inline CSS/JS) that works standalone; never dump the HTML into chat. The design is published as a pure HTML window on the project canvas. Afterwards call design_review to let the user review, draw on it and annotate it; design_review blocks this node until the user sends feedback or closes the window. If a key product or visual decision is ambiguous, call the question tool first and incorporate the answer.',
     {
-      title: str('Short design title shown on the canvas design card'),
+      title: str('Optional short design title used in design lists (the review window shows only your HTML)'),
       spec: str('Design specification / contract: layout, screens, interactions, states, visual rules and acceptance notes'),
       html: str('Complete self-contained HTML document with inline CSS/JS'),
       note: str('Optional version note describing this design iteration'),
+      requirementId: str('Optional raw requirement id this design belongs to; defaults to the requirement of your currently claimed goal'),
     },
     ['html']
   ),
   fn(
     'design_update',
-    'Create a new version of an existing HTML design while it is under review or has requested changes. Pass designId (or rely on the design linked to your current chain/task), baseVersion equal to the current latest version from design_get, and the complete revised self-contained HTML. Approved designs are immutable and cannot be updated. The design goal completes only when the user approves the latest version in the UI.',
+    'Create a new version of an existing HTML design, typically after design_review returned feedback. Pass designId (or rely on the design linked to your current chain/task), baseVersion equal to the current latest version from design_get/design_review, and the complete revised self-contained HTML. Each version is kept immutably; the latest version is the design contract implementation follows. After updating call design_review again to return the new version to the user unless the user already closed the review window.',
     {
-      designId: str('Design id from design_get/design_create; optional when your current chain/task already points to one design'),
-      baseVersion: num('Current latest version number from design_get; must match or the update is rejected'),
+      designId: str('Design id from design_get/design_create/design_review; optional when your current task already points to one design'),
+      baseVersion: num('Current latest version number from design_get or design_review; must match or the update is rejected'),
       html: str('Complete revised self-contained HTML document with inline CSS/JS'),
       title: str('Optional new design title'),
       spec: str('Optional updated design specification / contract'),
@@ -444,25 +443,31 @@ const DESIGN_TOOLS = [
     ['baseVersion', 'html']
   ),
   fn(
-    'design_get',
-    'Read a frontend design: metadata, status, spec, review comments, version list, the immutable approved version when approved, and nodeIds of ALL participating design nodes. Returns one version HTML at a time in chunks: by default the approved version when approved, otherwise the latest version; pass version to choose a version and htmlOffset/htmlLimit to continue when htmlComplete is false (start with htmlOffset 0). Use designId, goalId or requirementId; otherwise the design linked to the current task/design goal is used. Any Agent can inspect each participating node itself with work_get (summary/facts/result/ask/process) — no separate context pack is generated.',
+    'design_review',
+    'Open the blocking HTML design review window for the user. This node pauses (waiting) until the user sends feedback or closes the window, while other chains keep working. In the window the user can switch versions, draw lines directly on the HTML (a screenshot including the drawing is captured automatically), select text to annotate, and type an instruction in the floating bottom input. Returns JSON: {ok, action: "feedback"|"closed", designId, version, latestVersion, instruction, annotations:[...], screenshots:[...]}; drawing screenshots are also attached as images in the next user message. On "feedback": inspect the annotations and screenshots, call design_update with baseVersion, then call design_review again. On "closed": apply any final instruction/annotations with design_update if present, then continue your task (for example split implementation goals); do not reopen the review unless you have new work for the user to review.',
     {
-      designId: str('Design id; optional when the current chain/task is linked to a design'),
-      goalId: str('Design goal id to read the design created for that goal'),
+      designId: str('Design id to review; optional when the current task/chain already points to a design'),
+      version: num('Version to show initially; defaults to the latest version'),
+    }
+  ),
+  fn(
+    'design_get',
+    'Read a frontend design: metadata, status, spec, review history (instructions and annotations), version list, and nodeIds of ALL participating design nodes. Returns one version HTML at a time in chunks: by default the latest version; pass version to choose a version and htmlOffset/htmlLimit to continue when htmlComplete is false (start with htmlOffset 0). Use designId or requirementId; otherwise the design linked to the current task/chain is used. Any Agent can inspect each participating design node itself with work_get (summary/facts/result/ask/process) — no separate context pack is generated.',
+    {
+      designId: str('Design id; optional when the current task/chain is linked to a design'),
       requirementId: str('Raw requirement id to read its latest design'),
-      version: num('Optional version number whose HTML to read; defaults to the approved version when approved, otherwise the latest version'),
-      includeHtml: bool('Include the selected version HTML chunk (default true); set false for metadata/comments/nodeIds only'),
+      version: num('Optional version number whose HTML to read; defaults to the latest version'),
+      includeHtml: bool('Include the selected version HTML chunk (default true); set false for metadata/reviews/nodeIds only'),
       htmlOffset: num('Character offset into the selected version HTML (default 0); use htmlNextOffset from the previous result to read more'),
       htmlLimit: num('Maximum HTML characters to return (1000-45000, default 36000)'),
     }
   ),
   fn(
     'design_list',
-    'List frontend designs in the current project with status, latest/approved version, goalId, requirementId, participating nodeIds and comments. Filter by requirementId, goalId or status (in_review / changes_requested / approved). Use design_get to read HTML and full details.',
+    'List frontend designs in the current project with status (open / in_review / closed), latest version, requirementId, active review state, participating nodeIds and review count. Filter by requirementId or status. Use design_get to read HTML and full details.',
     {
       requirementId: str('Optional raw requirement id filter'),
-      goalId: str('Optional design goal id filter'),
-      status: { type: 'string', enum: ['in_review', 'changes_requested', 'approved'], description: 'Optional design status filter' },
+      status: { type: 'string', enum: ['open', 'in_review', 'closed'], description: 'Optional design status filter' },
     }
   ),
 ];

@@ -108,7 +108,7 @@ function createItem(projectId, payload = {}) {
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const kind = String(payload.kind || 'note');
   if (!ITEM_KINDS.has(kind)) throw Object.assign(new Error('unsupported board item kind'), { status: 400 });
-  if (kind === 'design') throw Object.assign(new Error('design cards are created automatically from design nodes'), { status: 400 });
+  if (kind === 'design') throw Object.assign(new Error('design windows are created automatically by design tools'), { status: 400 });
   let conversationId = String(payload.conversationId || '').trim();
   let blockId = String(payload.blockId || '').trim();
   const data = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? { ...payload.data } : {};
@@ -149,7 +149,7 @@ function updateItem(itemId, payload = {}) {
 function deleteItem(itemId) {
   const row = getRow(itemId);
   if (!row) return false;
-  if (row.kind === 'design') throw Object.assign(new Error('design cards stay on the canvas while the design exists'), { status: 400 });
+  if (row.kind === 'design') throw Object.assign(new Error('Close the design review window instead of deleting the design card'), { status: 400 });
   getDb().prepare('DELETE FROM board_items WHERE id = ?').run(row.id);
   publishBoard(row.project_id);
   return true;
@@ -188,6 +188,22 @@ function syncDesignCard(designId, options = {}) {
   }
   if (options.publish !== false) publishBoard(design.projectId);
   return enrichRow(getRow(rowId));
+}
+
+// Closing a design window removes it from the canvas; the design artifact and
+// all its versions stay in YAH's data storage and can be opened again by a new
+// design_review call.
+function removeDesignCard(designId, options = {}) {
+  const id = String(designId || '').trim();
+  if (!id) return false;
+  const db = getDb();
+  const rows = db.prepare("SELECT id, project_id FROM board_items WHERE kind = 'design' AND block_id = ?").all(id);
+  if (!rows.length) return false;
+  db.prepare("DELETE FROM board_items WHERE kind = 'design' AND block_id = ?").run(id);
+  if (options.publish !== false) {
+    for (const projectId of new Set(rows.map(row => row.project_id))) publishBoard(projectId);
+  }
+  return true;
 }
 
 function clearProject(projectId) {
@@ -284,6 +300,7 @@ module.exports = {
   clearConversation,
   clearBlocks,
   syncDesignCard,
+  removeDesignCard,
   snapshotForBlock,
   blockTitleOf,
 };

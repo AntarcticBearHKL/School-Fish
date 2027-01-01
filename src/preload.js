@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('yah', {
   close: () => ipcRenderer.send('window:close'),
   isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
   getWindowBounds: () => ipcRenderer.invoke('window:get-bounds'),
+  captureRect: (rect) => ipcRenderer.invoke('window:capture-rect', rect || {}),
   moveWindow: (x, y) => ipcRenderer.send('window:move', { x, y }),
   resizeWindow: (width, height) => ipcRenderer.send('window:resize', { width, height }),
   version: () => ipcRenderer.invoke('app:version'),

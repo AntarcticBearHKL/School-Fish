@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 60;
+const SCHEMA_VERSION = 61;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -402,7 +402,7 @@ CREATE TABLE IF NOT EXISTS designs (
   chain_id TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL,
   spec TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'in_review',
+  status TEXT NOT NULL DEFAULT 'open',
   latest_version INTEGER NOT NULL DEFAULT 0,
   approved_version INTEGER,
   created_by_block_id TEXT NOT NULL DEFAULT '',
@@ -437,6 +437,18 @@ CREATE TABLE IF NOT EXISTS design_comments (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_design_comments_design ON design_comments(design_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS design_reviews (
+  id TEXT PRIMARY KEY,
+  design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL DEFAULT 0,
+  node_id TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT 'feedback',
+  instruction TEXT NOT NULL DEFAULT '',
+  annotations TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_design_reviews_design ON design_reviews(design_id, created_at ASC);
 
 CREATE TABLE IF NOT EXISTS design_nodes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2225,6 +2237,85 @@ function ensureSchema() {
             });
             if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
           }
+        }
+      }
+      if (version > 0 && version < 61) {
+        // v61: replace design goals/approval with a blocking design review
+        // window. Design status becomes open/in_review/closed, reviews are
+        // stored with their annotations, and old design flags are cleared so
+        // goals never wait for design approval again.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        db.prepare("UPDATE goals SET design = 0 WHERE design != 0").run();
+        db.prepare("UPDATE designs SET status = 'closed' WHERE status = 'approved'").run();
+        db.prepare("UPDATE designs SET status = 'open' WHERE status IN ('in_review', 'changes_requested')").run();
+        db.prepare("UPDATE goals SET description = ? WHERE title = 'Analyze Requirement' AND status NOT IN ('done','cancelled')").run(
+          'Read this raw requirement, split it into the smallest independently testable functional goals, mark which goals must be tested together with testBundle, and add them with add_goals. If the requirement needs UI or frontend design, call design_create with a self-contained HTML design and then call design_review to let the user review it in the blocking design window; apply the returned feedback with design_update and call design_review again until the user closes the window. Then add the implementation goals and complete this goal with complete_goal.'
+        );
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.worker' OR id = 'agent.orch'
+             OR id LIKE 'agent.%.worker' OR id LIKE 'agent.%.orch'`).all();
+        const changedSkillVersions = new Map();
+        const stripSection = (items, title) => {
+          const next = [];
+          let skipping = false;
+          for (const line of items) {
+            const text = String(line);
+            if (text.trim() === title) { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text.trim())) skipping = false;
+            if (!skipping) next.push(line);
+          }
+          return next;
+        };
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const isOrch = row.id === 'agent.orch' || /\.orch$/.test(row.id);
+          let nextItems = stripSection(current, '## Frontend Design');
+          nextItems = stripSection(nextItems, '## Shared Goal Board');
+          nextItems.push(...defaults.DESIGN_PROMPT_LINES);
+          if (isOrch) nextItems.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          if (latest && JSON.stringify(current) === JSON.stringify(nextItems)) continue;
+          const nextVersion = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, nextVersion, latest?.name || (isOrch ? 'Orchestrator' : 'Worker'), latest?.description || '',
+            serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'blocking design review window: no design goals or approval'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, row.id);
+          changedSkillVersions.set(row.id, nextVersion);
+        }
+        if (changedSkillVersions.size) {
+          const agentBlocks = db.prepare("SELECT id, skills FROM blocks WHERE kind = 'agent' AND skills IS NOT NULL AND skills != '[]' AND skills != ''").all();
+          for (const block of agentBlocks) {
+            let refs = [];
+            try { refs = JSON.parse(block.skills || '[]'); } catch (_) { refs = []; }
+            if (!Array.isArray(refs) || !refs.length) continue;
+            let changed = false;
+            const nextRefs = refs.map(ref => {
+              if (!ref || typeof ref !== 'object') return ref;
+              const nextVersion = changedSkillVersions.get(ref.id);
+              if (!nextVersion || Number(ref.version) === Number(nextVersion)) return ref;
+              changed = true;
+              return { ...ref, version: nextVersion };
+            });
+            if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
+          }
+        }
+        const toolRows = db.prepare("SELECT id, tools FROM blocks WHERE kind IN ('agent', 'task', 'group')").all();
+        for (const row of toolRows) {
+          let tools = [];
+          try { tools = JSON.parse(row.tools || '[]'); } catch (_) { tools = []; }
+          if (!Array.isArray(tools)) tools = [];
+          const current = new Set(tools.map(String));
+          let changed = false;
+          for (const toolName of defaults.WORKER_TOOLS) {
+            if (current.has(toolName)) continue;
+            tools.push(toolName);
+            current.add(toolName);
+            changed = true;
+          }
+          if (changed) db.prepare('UPDATE blocks SET tools = ? WHERE id = ?').run(JSON.stringify(tools), row.id);
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

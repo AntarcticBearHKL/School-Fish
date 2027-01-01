@@ -16,7 +16,7 @@ const { dispatchTasksTool } = require('./dispatch');
 const { goalBoardTool } = require('./goals');
 const { sendReportTool } = require('./report');
 const { workSearchTool, workGetTool } = require('./work');
-const { designCreateTool, designUpdateTool, designGetTool, designListTool } = require('./designs');
+const { designCreateTool, designUpdateTool, designReviewTool, designGetTool, designListTool } = require('./designs');
 const { legacyContext } = require('./legacy-context');
 const { toolRegisterTool, toolListTool, toolDeleteTool } = require('./custom');
 
@@ -105,6 +105,7 @@ handlers.work_search = workSearchTool();
 handlers.work_get = workGetTool();
 handlers.design_create = designCreateTool();
 handlers.design_update = designUpdateTool();
+handlers.design_review = designReviewTool();
 handlers.design_get = designGetTool();
 handlers.design_list = designListTool();
 handlers.tool_register = toolRegisterTool();

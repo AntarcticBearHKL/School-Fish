@@ -250,6 +250,10 @@ async function pauseWithPending(blockId, runtime, saver, pending) {
     try { require('./lifecycle').scheduleApprovalAutoDeny(waiting, pending); } catch (error) {
       console.error('schedule approval auto-deny failed:', error?.message || error);
     }
+  } else if (pending?.type === 'design_review') {
+    try { require('../designs').onReviewPending(pending); } catch (error) {
+      console.error('design review pending publish failed:', error?.message || error);
+    }
   }
   return waiting;
 }
@@ -377,6 +381,7 @@ async function runWorkLoop(blockId, runtime, signal, saver) {
       if (toolResult.status === 'dispatched') {
         return { status: 'dispatched', groupId: toolResult.groupId };
       }
+      toolRunner.flushResultImages(runtime);
       runtime.toolsPending = false;
       saver.flush(true);
     }
@@ -641,6 +646,24 @@ async function resumeWaiting(blockId, { pending, resolution, signal } = {}) {
         durationMs: 0,
         at: Date.now(),
       };
+    } else if (pending.type === 'design_review') {
+      const designs = require('../designs');
+      try {
+        const resolved = designs.resolveReview(pending, block, resolution || {});
+        item = {
+          kind: 'tool_result',
+          callId: callItem.callId,
+          name: callItem.name,
+          ok: true,
+          output: JSON.stringify(resolved.result),
+          durationMs: 0,
+          at: Date.now(),
+          ...(resolved.images && resolved.images.length ? { images: resolved.images } : {}),
+        };
+      } catch (error) {
+        try { designs.cancelReviewPending(pending.payload?.designId); } catch (_) {}
+        item = toolRunner.failedItem(callItem, 'tool_error', `Design review could not be saved: ${error?.message || error}`);
+      }
     } else {
       throw new Error(`unsupported pending type: ${pending.type}`);
     }
@@ -649,6 +672,11 @@ async function resumeWaiting(blockId, { pending, resolution, signal } = {}) {
     runtime.toolsPending = true;
     store.updateBlock(blockId, { status: 'running', pending: null, process: runtime.process });
     saver.flush(true);
+    if (pending.type === 'design_review') {
+      try { require('../designs').afterReviewResolved(pending.payload?.designId); } catch (error) {
+        console.error('design review resolve publish failed:', error?.message || error);
+      }
+    }
     const terminal = await runWorkFlow(blockId, runtime, signal, saver);
     saver.cancel();
     return terminal;

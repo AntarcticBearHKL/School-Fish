@@ -437,6 +437,23 @@ if (gotLock) {
       win.setSize(width, height);
     });
     ipcMain.handle('app:version', () => app.getVersion());
+    ipcMain.handle('window:capture-rect', async (event, payload = {}) => {
+      const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+      if (!win || win.isDestroyed()) return null;
+      const bounds = win.getContentBounds();
+      const x = Math.max(0, Math.round(Number(payload?.x) || 0));
+      const y = Math.max(0, Math.round(Number(payload?.y) || 0));
+      const width = Math.min(bounds.width - x, Math.max(1, Math.round(Number(payload?.width) || 0)));
+      const height = Math.min(bounds.height - y, Math.max(1, Math.round(Number(payload?.height) || 0)));
+      if (width <= 1 || height <= 1) return null;
+      try {
+        const image = await event.sender.capturePage({ x, y, width, height });
+        if (!image || image.isEmpty()) return null;
+        return image.toDataURL();
+      } catch (_) {
+        return null;
+      }
+    });
     ipcMain.handle('dialog:pick-directories', async event => {
       const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
       const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'multiSelections'] });

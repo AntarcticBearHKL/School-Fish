@@ -240,7 +240,8 @@ function createAppServer(options = {}) {
 
     if (pathname.startsWith('/api/')) {
       try {
-        const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readBody(req) : {};
+        const bodyLimit = /^\/api\/blocks\/[^/]+\/resolve$/.test(pathname) ? 32 * 1024 * 1024 : 2 * 1024 * 1024;
+        const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readBody(req, bodyLimit) : {};
         return await handleApi({ req, res, method, pathname, url, body });
       } catch (error) {
         sendError(res, error);
@@ -309,7 +310,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const items = [];
     for (const block of store.listBlocksWithStatus('waiting')) {
       const pending = block.pending;
-      if (!pending || (pending.type !== 'question' && pending.type !== 'approval')) continue;
+      if (!pending || (pending.type !== 'question' && pending.type !== 'approval' && pending.type !== 'design_review')) continue;
       const conv = store.getConversation(block.conversationId);
       const project = conv ? store.getProject(conv.projectId) : null;
       items.push({
@@ -493,7 +494,9 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       return json(res, 200, { design: designs.getSummary(designId) });
     }
     if (segments[3] === 'preview' && !segments[4] && method === 'GET') {
-      const preview = designs.preview(designId, url.searchParams.get('version'));
+      const preview = designs.preview(designId, url.searchParams.get('version'), {
+        annotate: url.searchParams.get('annotate') === '1',
+      });
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
@@ -502,19 +505,30 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       res.end(preview.html);
       return;
     }
-    if (segments[3] === 'approve' && !segments[4] && method === 'POST') {
-      const result = designs.approve(designId, body || {});
-      return json(res, 200, result);
+    if (segments[3] === 'close' && !segments[4] && method === 'POST') {
+      const summary = designs.getSummary(designId);
+      const active = summary?.activeReview;
+      if (active?.blockId) {
+        const block = await engine.resolveBlock(active.blockId, {
+          pendingId: active.pendingId,
+          action: 'closed',
+          version: body?.version,
+          instruction: body?.instruction,
+          annotations: body?.annotations,
+        });
+        return json(res, 200, { ok: true, block, design: designs.getSummary(designId) });
+      }
+      return json(res, 200, designs.close(designId));
     }
-    if (segments[3] === 'request-changes' && !segments[4] && method === 'POST') {
-      const result = designs.requestRevision(designId, body || {});
-      return json(res, 200, result);
-    }
-    if (segments[3] === 'comments' && !segments[4] && method === 'POST') {
-      const result = body?.requestRevision === true
-        ? designs.requestRevision(designId, body || {})
-        : designs.addComment(designId, body || {});
-      return json(res, 200, result);
+    if (segments[3] === 'assets' && segments[4] && method === 'GET') {
+      const asset = designs.assetPath(designId, segments[4]);
+      if (!asset) throw Object.assign(new Error('asset not found'), { status: 404 });
+      res.writeHead(200, {
+        'content-type': asset.mime,
+        'cache-control': 'private, max-age=3600',
+      });
+      fs.createReadStream(asset.path).pipe(res);
+      return;
     }
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'goals' && !segments[4] && method === 'GET') {
@@ -886,6 +900,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
         decision: body.decision,
         answer: body.answer,
         auto: body.auto,
+        action: body.action,
+        version: body.version,
+        instruction: body.instruction,
+        annotations: body.annotations,
       });
       return json(res, 200, { block });
     }

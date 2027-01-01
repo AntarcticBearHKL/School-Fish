@@ -1,18 +1,29 @@
 'use strict';
 
-// Versioned frontend design artifacts. Designs live in YAH's own database (not
-// in the product repository). Every version is immutable once written; the
-// approved version is frozen and implementation goals may rely on it as the
-// design contract. The participating Block ids are recorded so any Agent can
-// inspect the original design work with work_get.
+// Versioned frontend design artifacts and blocking review records. Designs
+// live in YAH's own database (not in the product repository). Every version is
+// immutable once written; there is no approval state: a design window is shown
+// to the user through the blocking design_review tool and is closed when the
+// user finishes reviewing it. The participating Block ids are recorded so any
+// Agent can inspect the original design work with work_get.
 const { getDb, now, newId, clip } = require('./connection');
 
-const DESIGN_STATUSES = ['in_review', 'changes_requested', 'approved'];
+const DESIGN_STATUSES = ['open', 'in_review', 'closed'];
+const REVIEW_ACTIONS = ['feedback', 'closed'];
 const COMMENT_KINDS = ['comment', 'change_request', 'approval'];
 
 function intOrNull(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
+
+function parseJson(value, fallback) {
+  if (value == null || value === '') return fallback;
+  try {
+    return JSON.parse(value);
+  } catch (_) {
+    return fallback;
+  }
 }
 
 function designFromRow(row) {
@@ -26,11 +37,9 @@ function designFromRow(row) {
     chainId: row.chain_id || '',
     title: row.title || '',
     spec: row.spec || '',
-    status: row.status || 'in_review',
+    status: DESIGN_STATUSES.includes(String(row.status || '')) ? String(row.status) : 'open',
     latestVersion: Number(row.latest_version) || 0,
-    approvedVersion: row.approved_version == null ? null : Number(row.approved_version) || null,
     createdByBlockId: row.created_by_block_id || '',
-    approvedAt: row.approved_at == null ? null : Number(row.approved_at) || null,
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
   };
@@ -59,6 +68,21 @@ function commentFromRow(row) {
     author: row.author || 'user',
     kind: row.kind || 'comment',
     body: row.body || '',
+    createdAt: Number(row.created_at) || 0,
+  };
+}
+
+function reviewFromRow(row) {
+  if (!row) return null;
+  const annotations = parseJson(row.annotations, []);
+  return {
+    id: row.id,
+    designId: row.design_id || '',
+    version: Number(row.version) || 0,
+    nodeId: row.node_id || '',
+    action: row.action === 'closed' ? 'closed' : 'feedback',
+    instruction: row.instruction || '',
+    annotations: Array.isArray(annotations) ? annotations : [],
     createdAt: Number(row.created_at) || 0,
   };
 }
@@ -92,6 +116,10 @@ function listDesignComments(designId) {
   return getDb().prepare('SELECT * FROM design_comments WHERE design_id = ? ORDER BY created_at ASC, rowid ASC').all(String(designId || '')).map(commentFromRow);
 }
 
+function listDesignReviews(designId) {
+  return getDb().prepare('SELECT * FROM design_reviews WHERE design_id = ? ORDER BY created_at ASC, rowid ASC').all(String(designId || '')).map(reviewFromRow);
+}
+
 function listDesignNodes(designId) {
   return getDb().prepare('SELECT * FROM design_nodes WHERE design_id = ? ORDER BY created_at ASC, id ASC').all(String(designId || '')).map(nodeFromRow);
 }
@@ -108,60 +136,71 @@ function nodeIdsOf(nodes) {
   return out;
 }
 
+function activeReviewForDesign(designId) {
+  const id = String(designId || '').trim();
+  if (!id) return null;
+  const rows = getDb().prepare("SELECT id, pending, input_meta FROM blocks WHERE status = 'waiting' AND pending IS NOT NULL").all();
+  for (const row of rows) {
+    const pending = parseJson(row.pending, null);
+    if (!pending || pending.type !== 'design_review') continue;
+    if (String(pending.payload?.designId || '') !== id) continue;
+    const meta = parseJson(row.input_meta, {});
+    return {
+      blockId: row.id,
+      pendingId: pending.id || '',
+      toolCallId: pending.toolCallId || '',
+      version: Number(pending.payload?.version) || 0,
+      title: meta.title || pending.payload?.title || '',
+    };
+  }
+  return null;
+}
+
 function getDesign(id) {
   const design = designFromRow(getDesignRow(id));
   if (!design) return null;
   const versions = listDesignVersions(design.id, { includeHtml: true });
   const comments = listDesignComments(design.id);
+  const reviews = listDesignReviews(design.id);
   const nodes = listDesignNodes(design.id);
   const latest = versions[versions.length - 1] || null;
-  const approved = design.approvedVersion
-    ? versions.find(item => item.version === design.approvedVersion) || null
-    : null;
   return {
     ...design,
     versions,
     comments,
+    reviews,
     nodes,
     nodeIds: nodeIdsOf(nodes),
     latestHtml: latest ? latest.html : '',
-    approvedHtml: approved ? approved.html : '',
-    approvedVersion: approved ? approved.version : design.approvedVersion,
+    activeReview: activeReviewForDesign(design.id),
   };
 }
 
-function activeRevisionBlock(design) {
-  if (!design?.id || !design.conversationId) return null;
-  try {
-    const blocks = require('./blocks').listBlocks(design.conversationId, { compact: true });
-    return blocks.find(block => (
-      block
-      && block.kind === 'task'
-      && ['queued', 'running', 'waiting'].includes(String(block.status || ''))
-      && String(block.inputMeta?.designId || '') === design.id
-      && block.inputMeta?.designRevision === true
-    )) || null;
-  } catch (_) {
-    return null;
-  }
+function summaryAnnotations(annotations) {
+  return (Array.isArray(annotations) ? annotations : []).map(item => {
+    if (!item || typeof item !== 'object') return item;
+    const { strokes, ...rest } = item;
+    // Keep stroke data out of board/SSE payloads; the stored review keeps it.
+    return { ...rest, strokeCount: Array.isArray(strokes) ? strokes.length : 0 };
+  });
 }
 
 function getDesignSummary(id) {
   const design = designFromRow(getDesignRow(id));
   if (!design) return null;
   const nodes = listDesignNodes(design.id);
-  const activeRevision = activeRevisionBlock(design);
+  const reviews = listDesignReviews(design.id).map(review => ({
+    ...review,
+    annotations: summaryAnnotations(review.annotations),
+  }));
   return {
     ...design,
     comments: listDesignComments(design.id),
     versions: listDesignVersions(design.id, { includeHtml: false }),
+    reviews,
     nodes,
     nodeIds: nodeIdsOf(nodes),
-    pendingRevision: activeRevision ? {
-      blockId: activeRevision.id,
-      status: activeRevision.status || '',
-      title: activeRevision.inputMeta?.title || '',
-    } : null,
+    activeReview: activeReviewForDesign(design.id),
   };
 }
 
@@ -222,6 +261,22 @@ function addDesignComment(designId, input = {}) {
   return commentFromRow(getDb().prepare('SELECT * FROM design_comments WHERE id = ?').get(id));
 }
 
+function addDesignReview(input = {}) {
+  const designId = String(input.designId || '').trim();
+  const design = designId ? getDesignRow(designId) : null;
+  if (!design) return null;
+  const id = String(input.id || '').trim() || newId('drv');
+  const version = Math.max(0, Math.floor(Number(input.version) || 0));
+  const action = REVIEW_ACTIONS.includes(String(input.action || '')) ? String(input.action) : 'feedback';
+  const instruction = clip(String(input.instruction || '').trim(), 16000);
+  const annotations = Array.isArray(input.annotations) ? input.annotations : [];
+  const nodeId = String(input.nodeId || '').trim();
+  const ts = now();
+  getDb().prepare(`INSERT INTO design_reviews (id, design_id, version, node_id, action, instruction, annotations, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, design.id, version, nodeId, action, instruction, JSON.stringify(annotations), ts);
+  return reviewFromRow(getDb().prepare('SELECT * FROM design_reviews WHERE id = ?').get(id));
+}
+
 function updateDesignCommentNode(commentId, nodeId) {
   const id = String(commentId || '').trim();
   if (!id) return null;
@@ -233,13 +288,9 @@ function createDesign(input = {}) {
   const projectId = String(input.projectId || '').trim();
   const title = clip(String(input.title || '').replace(/\s+/g, ' ').trim(), 200);
   const html = String(input.html || '');
-  const goalId = String(input.goalId || '').trim();
   if (!projectId) throw Object.assign(new Error('projectId is required'), { status: 400 });
   if (!title) throw Object.assign(new Error('design title is required'), { status: 400 });
   if (!html.trim()) throw Object.assign(new Error('design html is required'), { status: 400 });
-  if (!goalId) throw Object.assign(new Error('design goalId is required'), { status: 400 });
-  const existing = getDesignRowByGoal(goalId);
-  if (existing) throw Object.assign(new Error(`A design already exists for this goal (${existing.id}); use design_update to add a version`), { status: 409 });
   const id = newId('dsn');
   const versionId = newId('dsv');
   const ts = now();
@@ -249,9 +300,9 @@ function createDesign(input = {}) {
   getDb().prepare(`INSERT INTO designs
       (id, project_id, conversation_id, raw_requirement_id, goal_id, chain_id, title, spec, status, latest_version,
        approved_version, created_by_block_id, approved_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_review', 1, NULL, ?, NULL, ?, ?)`).run(
-    id, projectId, String(input.conversationId || ''), String(input.rawRequirementId || ''), goalId,
-    String(input.chainId || ''), title, spec, nodeId, ts, ts
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, NULL, ?, NULL, ?, ?)`).run(
+    id, projectId, String(input.conversationId || ''), String(input.rawRequirementId || ''),
+    String(input.goalId || ''), String(input.chainId || ''), title, spec, nodeId, ts, ts
   );
   getDb().prepare('INSERT INTO design_versions (id, design_id, version, html, note, node_id, created_at) VALUES (?, ?, 1, ?, ?, ?, ?)').run(
     versionId, id, html, note, nodeId, ts
@@ -263,9 +314,6 @@ function createDesign(input = {}) {
 function appendDesignVersion(designId, input = {}) {
   const current = designFromRow(getDesignRow(designId));
   if (!current) throw Object.assign(new Error('design not found'), { status: 404 });
-  if (current.status === 'approved') {
-    throw Object.assign(new Error('Design is approved and immutable; create a new design goal instead of changing the approved contract'), { status: 409 });
-  }
   const baseVersion = Number(input.baseVersion);
   if (!Number.isFinite(baseVersion) || baseVersion <= 0) throw Object.assign(new Error('baseVersion is required'), { status: 400 });
   if (Math.floor(baseVersion) !== current.latestVersion) {
@@ -283,8 +331,12 @@ function appendDesignVersion(designId, input = {}) {
   const note = clip(String(input.note || '').trim(), 2000);
   getDb().prepare(`INSERT INTO design_versions (id, design_id, version, html, note, node_id, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)`).run(newId('dsv'), current.id, nextVersion, html, note, nodeId, ts);
-  getDb().prepare(`UPDATE designs SET title = ?, spec = ?, status = 'in_review', latest_version = ?, updated_at = ? WHERE id = ?`)
-    .run(title, spec, nextVersion, ts, current.id);
+  // A closed design stays closed until the user opens a new review window for
+  // it. An open design stays open; an in-review design returns to open while
+  // the node prepares the next version.
+  const nextStatus = current.status === 'closed' ? 'closed' : 'open';
+  getDb().prepare(`UPDATE designs SET title = ?, spec = ?, status = ?, latest_version = ?, updated_at = ? WHERE id = ?`)
+    .run(title, spec, nextStatus, nextVersion, ts, current.id);
   addDesignNode(current.id, { nodeId, role: 'update', version: nextVersion });
   return getDesign(current.id);
 }
@@ -294,61 +346,27 @@ function setDesignStatus(designId, status) {
   if (!DESIGN_STATUSES.includes(next)) throw Object.assign(new Error(`invalid design status: ${next}`), { status: 400 });
   const current = getDesignRow(designId);
   if (!current) return null;
-  if (current.status === 'approved' && next !== 'approved') {
-    throw Object.assign(new Error('Approved design is immutable'), { status: 409 });
-  }
   getDb().prepare('UPDATE designs SET status = ?, updated_at = ? WHERE id = ?').run(next, now(), current.id);
   return designFromRow(getDesignRow(current.id));
-}
-
-function approveDesign(designId, input = {}) {
-  const current = designFromRow(getDesignRow(designId));
-  if (!current) throw Object.assign(new Error('design not found'), { status: 404 });
-  const requested = input.version != null && input.version !== '' ? Number(input.version) : current.latestVersion;
-  if (!Number.isFinite(requested) || Math.floor(requested) <= 0) {
-    throw Object.assign(new Error('invalid design version'), { status: 400 });
-  }
-  const version = Math.floor(requested);
-  if (current.status === 'approved') {
-    if (version !== current.approvedVersion) {
-      throw Object.assign(new Error(`Design is already approved at version ${current.approvedVersion}`), { status: 409 });
-    }
-    return getDesign(current.id);
-  }
-  if (version !== current.latestVersion) {
-    throw Object.assign(new Error(`Only the latest design version (${current.latestVersion}) can be approved`), { status: 409 });
-  }
-  const ts = now();
-  getDb().prepare(`UPDATE designs SET status = 'approved', approved_version = ?, approved_at = ?, updated_at = ? WHERE id = ?`)
-    .run(version, ts, ts, current.id);
-  const existingApproval = getDb().prepare(`SELECT id FROM design_comments WHERE design_id = ? AND kind = 'approval' AND version = ? LIMIT 1`)
-    .get(current.id, version);
-  if (!existingApproval) {
-    getDb().prepare(`INSERT INTO design_comments (id, design_id, version, node_id, author, kind, body, created_at)
-      VALUES (?, ?, ?, '', 'user', 'approval', ?, ?)`).run(
-      newId('dcm'), current.id, version, `Approved design version ${version}`, ts
-    );
-  }
-  return getDesign(current.id);
 }
 
 function getDesignPreview(designId, requestedVersion = null) {
   const design = designFromRow(getDesignRow(designId));
   if (!design) return null;
   let version = intOrNull(requestedVersion);
-  if (!version) version = design.approvedVersion || design.latestVersion;
-  const row = getDb().prepare('SELECT * FROM design_versions WHERE design_id = ? AND version = ?').get(design.id, version);
+  if (!version) version = design.latestVersion;
+  let row = getDb().prepare('SELECT * FROM design_versions WHERE design_id = ? AND version = ?').get(design.id, version);
   if (!row) {
-    const fallback = design.approvedVersion || design.latestVersion;
-    const fallbackRow = getDb().prepare('SELECT * FROM design_versions WHERE design_id = ? AND version = ?').get(design.id, fallback);
-    if (!fallbackRow) return null;
-    return { design, version: Number(fallbackRow.version), html: fallbackRow.html || '' };
+    version = design.latestVersion;
+    row = getDb().prepare('SELECT * FROM design_versions WHERE design_id = ? AND version = ?').get(design.id, version);
+    if (!row) return null;
   }
   return { design, version: Number(row.version), html: row.html || '' };
 }
 
 module.exports = {
   DESIGN_STATUSES,
+  REVIEW_ACTIONS,
   COMMENT_KINDS,
   getDesign,
   getDesignSummary,
@@ -357,13 +375,15 @@ module.exports = {
   listDesigns,
   listDesignVersions,
   listDesignComments,
+  listDesignReviews,
   listDesignNodes,
   addDesignNode,
   addDesignComment,
+  addDesignReview,
   updateDesignCommentNode,
   createDesign,
   appendDesignVersion,
   setDesignStatus,
-  approveDesign,
   getDesignPreview,
+  activeReviewForDesign,
 };

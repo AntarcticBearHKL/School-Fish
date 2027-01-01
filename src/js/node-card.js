@@ -703,10 +703,10 @@
     const { esc } = YAH.dom;
     const meta = block?.inputMeta || {};
     if (!meta.designId) return '';
-    const status = String(meta.designStatus || 'in_review');
-    const label = status === 'approved' ? 'Approved'
-      : status === 'changes_requested' ? 'Changes'
-      : 'Review';
+    const status = String(meta.designStatus || 'open');
+    const label = status === 'in_review' ? 'Review'
+      : status === 'closed' ? 'Closed'
+      : 'Design';
     const version = Number(meta.designVersion) || 0;
     const tip = `Design${meta.designTitle ? `: ${meta.designTitle}` : ''} · ${label}${version ? ` · v${version}` : ''}`;
     return `<span class="chain-design-badge ${esc(status)}" title="${esc(tip)}">DESIGN${version ? ` v${version}` : ''} · ${esc(label)}</span>`;
