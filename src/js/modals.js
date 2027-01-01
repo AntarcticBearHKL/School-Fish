@@ -353,13 +353,11 @@
     let wsTarget = Number.isInteger(preset.wsTarget)
       ? Math.min(existing.length + MAX_NEW_WORKSPACES, Math.max(existing.length, preset.wsTarget))
       : existing.length;
-    let defaultLimit = Number.isInteger(preset.defaultLimit)
-      ? Math.min(MAX_CHAIN_LIMIT, Math.max(1, preset.defaultLimit))
-      : 3;
+    const DEFAULT_NEW_LIMIT = 3;
     let newLimits = Array.isArray(preset.newLimits)
       ? preset.newLimits.slice(0, Math.max(0, wsTarget - existing.length)).map(value => {
         const n = Math.floor(Number(value));
-        return Math.min(MAX_CHAIN_LIMIT, Math.max(1, Number.isFinite(n) ? n : defaultLimit));
+        return Math.min(MAX_CHAIN_LIMIT, Math.max(1, Number.isFinite(n) ? n : DEFAULT_NEW_LIMIT));
       })
       : [];
     let busy = false;
@@ -374,22 +372,10 @@
           <div class="ws-config-row">
             <span class="ws-config-label">Workspaces</span>
             <div class="ws-config-controls">
-              <span class="ws-config-muted" data-ws-from></span>
-              <span class="ws-config-arrow" aria-hidden="true">→</span>
               <div class="ws-stepper" aria-label="Workspaces">
                 <button type="button" data-ws-global="ws-dec" aria-label="Decrease">−</button>
                 <span class="ws-stepper-val" data-ws-target></span>
                 <button type="button" data-ws-global="ws-inc" aria-label="Increase">+</button>
-              </div>
-            </div>
-          </div>
-          <div class="ws-config-row">
-            <span class="ws-config-label">Default chain limit</span>
-            <div class="ws-config-controls">
-              <div class="ws-stepper" aria-label="Default chain limit for new workspaces">
-                <button type="button" data-ws-global="default-dec" aria-label="Decrease">−</button>
-                <span class="ws-stepper-val" data-ws-default-limit></span>
-                <button type="button" data-ws-global="default-inc" aria-label="Increase">+</button>
               </div>
             </div>
           </div>
@@ -405,13 +391,9 @@
       `,
       onMount() {
         const rootEl = bodyEl.querySelector('.ws-config');
-        const fromEl = bodyEl.querySelector('[data-ws-from]');
         const wsValEl = bodyEl.querySelector('[data-ws-target]');
         const wsDecEl = bodyEl.querySelector('[data-ws-global="ws-dec"]');
         const wsIncEl = bodyEl.querySelector('[data-ws-global="ws-inc"]');
-        const defaultValEl = bodyEl.querySelector('[data-ws-default-limit]');
-        const defaultDecEl = bodyEl.querySelector('[data-ws-global="default-dec"]');
-        const defaultIncEl = bodyEl.querySelector('[data-ws-global="default-inc"]');
         const listEl = bodyEl.querySelector('[data-ws-list]');
         const statusEl = footEl.querySelector('[data-ws-delta]');
         const cancelBtn = footEl.querySelector('#ws-config-cancel');
@@ -434,15 +416,11 @@
         }
 
         function render() {
-          while (newLimits.length < wsTarget - existing.length) newLimits.push(defaultLimit);
+          while (newLimits.length < wsTarget - existing.length) newLimits.push(DEFAULT_NEW_LIMIT);
           while (newLimits.length > wsTarget - existing.length) newLimits.pop();
-          fromEl.textContent = String(existing.length);
           wsValEl.textContent = String(wsTarget);
           wsDecEl.disabled = busy || wsTarget <= existing.length;
           wsIncEl.disabled = busy || wsTarget >= existing.length + MAX_NEW_WORKSPACES;
-          defaultValEl.textContent = String(defaultLimit);
-          defaultDecEl.disabled = busy || defaultLimit <= 1;
-          defaultIncEl.disabled = busy || defaultLimit >= MAX_CHAIN_LIMIT;
 
           let html = '';
           existing.forEach((w, i) => {
@@ -488,10 +466,6 @@
             if (wsTarget > existing.length) wsTarget -= 1;
           } else if (action === 'ws-inc') {
             if (wsTarget < existing.length + MAX_NEW_WORKSPACES) wsTarget += 1;
-          } else if (action === 'default-dec') {
-            if (defaultLimit > 1) defaultLimit -= 1;
-          } else if (action === 'default-inc') {
-            if (defaultLimit < MAX_CHAIN_LIMIT) defaultLimit += 1;
           } else {
             const kind = btn.dataset.wsKind;
             const idx = Number(btn.dataset.wsIndex);
@@ -520,7 +494,6 @@
           const snapshot = {
             existingLimits: existing.map(w => w.limit),
             wsTarget,
-            defaultLimit,
             newLimits: newLimits.slice(),
           };
           const creatingWorkspaces = newLimits.length > 0;
