@@ -851,6 +851,18 @@ body.electron .goal-view .gv-head { padding-right: 34px; }
 .goal-view .fold-hint { color: var(--gv-faint); font-size: 10px; letter-spacing: 0.04em; }
 .goal-view .fold-body { padding-top: 2px; }
 .goal-view .fold.collapsed .fold-body { display: none; }
+.goal-view .gv-tabbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 2px 0 14px; padding-top: 2px; border-bottom: 1px solid var(--gv-line-soft); position: sticky; top: 0; z-index: 4; background: #fff; }
+.goal-view .gv-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.goal-view .gv-tabs::-webkit-scrollbar { display: none; }
+.goal-view .gv-tab { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--gv-muted); font-family: var(--font); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color 120ms ease, background 120ms ease; }
+.goal-view .gv-tab:hover { color: var(--gv-ink); background: #fff; }
+.goal-view .gv-tab.active { color: var(--gv-ink); font-weight: 600; }
+.goal-view .gv-tab.active::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--gv-ink); }
+.goal-view .gv-tab em { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 17px; padding: 0 5px; border: 1px solid var(--gv-line-soft); border-radius: 999px; background: #fff; color: var(--gv-muted); font-style: normal; font-size: 10px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+.goal-view .gv-tab.active em { color: var(--gv-ink-2); border-color: var(--gv-line); }
+.goal-view .gv-tab-hint { flex: none; max-width: 44%; padding-bottom: 10px; overflow: hidden; color: var(--gv-faint); font-size: 10px; letter-spacing: 0.04em; white-space: nowrap; text-overflow: ellipsis; }
+.goal-view .gv-tab-panel { min-width: 0; padding-bottom: 8px; }
+@media (max-width: 720px) { .goal-view .gv-tab-hint { display: none; } }
 .goal-view .req {
   padding: 19px 0 17px;
   border-bottom: 1px solid var(--gv-line-soft);

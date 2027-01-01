@@ -2524,20 +2524,22 @@
     let notice = '';
     let renderedHtml = null;
 
-    const FOLD_KEY = 'yah.goalWindow.folds';
-    let folded = { merges: false, requirements: false, goals: false };
+    const TAB_KEY = 'yah.goalWindow.tab';
+    const TAB_KEYS = ['merges', 'requirements', 'goals'];
+    let activeTab = 'requirements';
     try {
-      const saved = JSON.parse(localStorage.getItem(FOLD_KEY) || '{}');
-      if (saved && typeof saved === 'object') {
-        folded = {
-          merges: !!saved.merges,
-          requirements: !!saved.requirements,
-          goals: !!saved.goals,
-        };
-      }
+      const savedTab = localStorage.getItem(TAB_KEY) || '';
+      if (TAB_KEYS.includes(savedTab)) activeTab = savedTab;
     } catch (_) {}
-    function saveFolds() {
-      try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded)); } catch (_) {}
+    function saveTab() {
+      try { localStorage.setItem(TAB_KEY, activeTab); } catch (_) {}
+    }
+    function setActiveTab(tab) {
+      if (!TAB_KEYS.includes(tab) || tab === activeTab) return;
+      activeTab = tab;
+      saveTab();
+      if (scrollEl) scrollEl.scrollTop = 0;
+      paint();
     }
 
     const EXPANDED_REQS_KEY = 'yah.goalWindow.expandedReqs';
@@ -2581,7 +2583,7 @@
       const renderer = YAH.goalBoardRender;
       if (!renderer) return '<div class="empty">Goal Board renderer unavailable</div>';
       return renderer.renderHtml(board, {
-        folded,
+        activeTab,
         expandedReqs,
         loadingMore,
         loading: loading && !loaded,
@@ -2663,6 +2665,12 @@
     }
 
     scrollEl.addEventListener('click', ev => {
+      const tabBtn = ev.target?.closest?.('[data-gv-tab]');
+      if (tabBtn) {
+        ev.preventDefault();
+        setActiveTab(tabBtn.dataset.gvTab || '');
+        return;
+      }
       const reqFoldBtn = ev.target?.closest?.('[data-req-fold]');
       if (reqFoldBtn) {
         ev.preventDefault();
@@ -2675,14 +2683,6 @@
         loadMoreRequirements();
         return;
       }
-      const btn = ev.target?.closest?.('[data-gv-fold]');
-      if (!btn) return;
-      const key = btn.dataset.gvFold;
-      if (!key || !Object.prototype.hasOwnProperty.call(folded, key)) return;
-      ev.preventDefault();
-      folded[key] = !folded[key];
-      saveFolds();
-      paint();
     });
 
     setInterval(() => YAH.dom.refreshElapsedTimes(scrollEl), 1000);

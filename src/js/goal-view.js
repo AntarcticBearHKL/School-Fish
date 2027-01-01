@@ -1,10 +1,10 @@
 'use strict';
 
 // Main-window project goal board view. The board is shared by all workspaces
-// of the project. Requirements (active and completed together) are sorted
-// newest first, shown as compact two-line rows that start collapsed, and older
-// requirements load only when the user clicks Load more. Merge requests from
-// the Main Chain queue appear in their own section.
+// of the project. Merge Targets, Requirements and Goals are switched with
+// horizontal tabs so each section gets the full panel height. Requirements
+// (active and completed together) are sorted newest first, shown as compact
+// two-line rows that start collapsed, and older ones load via Load more.
 (function () {
   const YAH = (window.YAH = window.YAH || {});
   const api = YAH.api;
@@ -19,20 +19,22 @@
 
   const PAGE_SIZE = 12;
 
-  const FOLD_KEY = 'yah.goalView.folds';
-  let folded = { merges: false, requirements: false, goals: false };
+  const TAB_KEY = 'yah.goalView.tab';
+  const TAB_KEYS = ['merges', 'requirements', 'goals'];
+  let activeTab = 'requirements';
   try {
-    const saved = JSON.parse(localStorage.getItem(FOLD_KEY) || '{}');
-    if (saved && typeof saved === 'object') {
-      folded = {
-        merges: !!saved.merges,
-        requirements: !!saved.requirements,
-        goals: !!saved.goals,
-      };
-    }
+    const savedTab = localStorage.getItem(TAB_KEY) || '';
+    if (TAB_KEYS.includes(savedTab)) activeTab = savedTab;
   } catch (_) {}
-  function saveFolds() {
-    try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded)); } catch (_) {}
+  function saveTab() {
+    try { localStorage.setItem(TAB_KEY, activeTab); } catch (_) {}
+  }
+  function setActiveTab(tab) {
+    if (!TAB_KEYS.includes(tab) || tab === activeTab) return;
+    activeTab = tab;
+    saveTab();
+    if (scrollEl) scrollEl.scrollTop = 0;
+    paint();
   }
 
   // Requirements start collapsed; only explicitly expanded requirement ids are
@@ -116,7 +118,7 @@
     const renderer = YAH.goalBoardRender;
     if (!renderer) return '<div class="empty">Goal Board renderer unavailable</div>';
     return renderer.renderHtml(board, {
-      folded,
+      activeTab,
       expandedReqs,
       loadingMore,
       loading: loading && !loaded,
@@ -246,6 +248,12 @@
     if (visible) load(true);
   });
   scrollEl?.addEventListener('click', ev => {
+    const tabBtn = ev.target?.closest?.('[data-gv-tab]');
+    if (tabBtn) {
+      ev.preventDefault();
+      setActiveTab(tabBtn.dataset.gvTab || '');
+      return;
+    }
     const reqFoldBtn = ev.target?.closest?.('[data-req-fold]');
     if (reqFoldBtn) {
       ev.preventDefault();
@@ -258,14 +266,6 @@
       loadMoreRequirements();
       return;
     }
-    const btn = ev.target?.closest?.('[data-gv-fold]');
-    if (!btn) return;
-    const key = btn.dataset.gvFold;
-    if (!key || !Object.prototype.hasOwnProperty.call(folded, key)) return;
-    ev.preventDefault();
-    folded[key] = !folded[key];
-    saveFolds();
-    paint();
   });
 
   setInterval(() => {

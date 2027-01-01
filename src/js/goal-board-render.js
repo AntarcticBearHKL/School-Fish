@@ -269,7 +269,6 @@
   }
 
   function renderHtml(board, state = {}) {
-    const folded = state.folded && typeof state.folded === 'object' ? state.folded : {};
     const expandedReqs = state.expandedReqs instanceof Set ? state.expandedReqs : new Set();
     const requirements = Array.isArray(board?.requirements) ? board.requirements : [];
     const unfinishedGoals = (Array.isArray(board?.goals) ? board.goals : []).slice().sort((a, b) => (
@@ -327,25 +326,43 @@
       })).join('')
       : '<div class="empty">No unfinished goals</div>';
 
-    const foldHtml = (key, title, count, hint, bodyHtml) => {
-      const isFolded = !!folded[key];
-      return `<section class="fold${isFolded ? ' collapsed' : ''}" data-gv-section="${key}">
-        <button class="fold-head" type="button" data-gv-fold="${key}" aria-expanded="${isFolded ? 'false' : 'true'}">
-          <span class="fold-name">
-            <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
-            ${title} <em>${count}</em>
-          </span>
-          <span class="fold-hint">${hint}</span>
-        </button>
-        <div class="fold-body">${bodyHtml}</div>
-      </section>`;
-    };
+    const tabDefs = [
+      {
+        key: 'merges',
+        label: 'Merge Targets',
+        count: requirementMerges.length + mergeRequests.length,
+        hint: mergeHint,
+        body: mergeBody,
+      },
+      {
+        key: 'requirements',
+        label: 'Requirements',
+        count: totalReqs,
+        hint: 'Newest first',
+        body: `${cardsHtml}${looseReportsHtml}${moreFootHtml}`,
+      },
+      {
+        key: 'goals',
+        label: 'Goals',
+        count: unfinishedGoals.length,
+        hint: 'Shared across all chains · claim your own',
+        body: `<div class="goals-list">${goalsHtml}</div>`,
+      },
+    ];
+    const requestedTab = String(state?.activeTab || '').trim();
+    const activeTab = tabDefs.some(tab => tab.key === requestedTab) ? requestedTab : 'requirements';
+    const activeDef = tabDefs.find(tab => tab.key === activeTab) || tabDefs[1];
+    const tabsHtml = `<div class="gv-tabbar">
+      <div class="gv-tabs" role="tablist" aria-label="Goal board sections">
+        ${tabDefs.map(tab => `<button class="gv-tab${tab.key === activeTab ? ' active' : ''}" type="button" role="tab" id="gv-tab-${tab.key}" data-gv-tab="${tab.key}" aria-selected="${tab.key === activeTab ? 'true' : 'false'}" aria-controls="gv-panel-${tab.key}">${esc(tab.label)}<em>${tab.count}</em></button>`).join('')}
+      </div>
+      <span class="gv-tab-hint">${esc(activeDef.hint)}</span>
+    </div>`;
 
     const heartbeatHtml = YAH.dom.goalActivityHtml(board);
     return `${heartbeatHtml}
-      ${foldHtml('merges', 'Merge Targets', requirementMerges.length + mergeRequests.length, mergeHint, mergeBody)}
-      ${foldHtml('requirements', 'Requirements', totalReqs, 'Newest first', `${cardsHtml}${looseReportsHtml}${moreFootHtml}`)}
-      ${foldHtml('goals', 'Goals', unfinishedGoals.length, 'Shared across all chains · claim your own', `<div class="goals-list">${goalsHtml}</div>`)}`;
+      ${tabsHtml}
+      <section class="gv-tab-panel" id="gv-panel-${activeTab}" role="tabpanel" aria-labelledby="gv-tab-${activeTab}" data-gv-panel="${activeTab}">${activeDef.body}</section>`;
   }
 
   YAH.goalBoardRender = {
