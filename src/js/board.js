@@ -22,6 +22,12 @@
   const MIN_SCALE = 0.12;
   const MAX_SCALE = 2.5;
   const VIEW_KEY_PREFIX = 'yah.boardView.';
+  const CARD_BOX = {
+    report: { width: 268, height: 168, minWidth: 180, minHeight: 110 },
+    note: { width: 236, height: 132, minWidth: 150, minHeight: 92 },
+    design: { width: 560, height: 560, minWidth: 320, minHeight: 280 },
+  };
+  const RESIZE_HANDLES = ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw'];
 
   let callbacks = {};
   let projectId = '';
@@ -32,6 +38,7 @@
   let strokeSig = '';
   let activeTool = 'select';
   let dragState = null;
+  let resizeState = null;
   let panState = null;
   let marquee = null;
   let drawing = null;
@@ -77,6 +84,67 @@
 
   function designStatusLabel(status) {
     return ({ in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved' })[status] || status || 'In review';
+  }
+
+  function cardBoxOf(item, kind) {
+    const data = item?.data || {};
+    const defaults = CARD_BOX[kind] || CARD_BOX.report;
+    const rawX = Number(data.x);
+    const rawY = Number(data.y);
+    const rawWidth = Number(data.width);
+    const rawHeight = Number(data.height);
+    return {
+      x: Number.isFinite(rawX) ? rawX : 42,
+      y: Number.isFinite(rawY) ? rawY : 42,
+      width: Math.max(defaults.minWidth, Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : defaults.width),
+      height: Math.max(defaults.minHeight, Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : defaults.height),
+    };
+  }
+
+  function resizeHandlesHtml() {
+    return RESIZE_HANDLES.map(dir => `<span class="board-resize-handle dir-${dir}" data-board-resize="${dir}" aria-hidden="true"></span>`).join('');
+  }
+
+  function beginResize(ev, handle) {
+    const el = handle.closest('[data-item-id]');
+    const itemId = el?.dataset.itemId || '';
+    const item = items.find(it => it.id === itemId);
+    if (!el || !item) return;
+    const kind = item.kind || el.dataset.kind || 'report';
+    const defaults = CARD_BOX[kind] || CARD_BOX.report;
+    ev.preventDefault();
+    ev.stopPropagation();
+    selectItem(itemId);
+    const box = cardBoxOf(item, kind);
+    const startWidth = parseFloat(el.style.width) || box.width;
+    const startHeight = parseFloat(el.style.height) || box.height;
+    resizeState = {
+      pointerId: ev.pointerId,
+      dir: handle.dataset.boardResize || 'se',
+      itemId,
+      kind,
+      el,
+      sx: ev.clientX,
+      sy: ev.clientY,
+      startX: box.x,
+      startY: box.y,
+      startWidth,
+      startHeight,
+      minWidth: defaults.minWidth,
+      minHeight: defaults.minHeight,
+      moved: false,
+    };
+    surface?.classList.add('resizing');
+    document.body.classList.add('board-resizing');
+    document.body.dataset.boardResize = resizeState.dir;
+    try { surface.setPointerCapture(ev.pointerId); } catch (_) {}
+  }
+
+  function endResizeUi(state) {
+    if (state?.el) state.el.classList.remove('resizing');
+    surface?.classList.remove('resizing');
+    document.body.classList.remove('board-resizing');
+    delete document.body.dataset.boardResize;
   }
 
   function snapTitle(block) {
@@ -147,8 +215,8 @@
     const ty = Math.round(view.y);
     if (worldEl) worldEl.style.transform = `translate(${tx}px, ${ty}px)`;
     if (zoomLayerEl) zoomLayerEl.style.zoom = String(view.scale);
-    // Restore the old canvas backdrop behavior: the dot grid keeps its fixed
-    // 22px spacing and only moves with pan, never scaling with zoom.
+    // The background grid keeps a fixed screen-space density (24px cells); it
+    // shifts with panning for orientation but never scales with zoom.
     if (surface) surface.style.backgroundPosition = `${tx}px ${ty}px`;
     if (zoomBtn) zoomBtn.textContent = `${Math.round(view.scale * 100)}%`;
   }
@@ -281,12 +349,10 @@
   function renderReportCard(item) {
     const data = item.data || {};
     const snap = data.snapshot || {};
-    const x = Number.isFinite(Number(data.x)) ? Number(data.x) : 42;
-    const y = Number.isFinite(Number(data.y)) ? Number(data.y) : 42;
-    const width = Number(data.width) || 268;
+    const box = cardBoxOf(item, 'report');
     const running = snap.status === 'running' || snap.status === 'waiting' || snap.status === 'queued';
     const selected = selectedItemIds.has(item.id) ? ' selected' : '';
-    return `<div class="board-card report${selected}" data-item-id="${esc(item.id)}" data-kind="report" data-conversation-id="${esc(snap.conversationId || item.conversationId || '')}" data-block-id="${esc(snap.blockId || item.blockId || '')}" style="left:${x}px;top:${y}px;width:${width}px">
+    return `<div class="board-card report${selected}" data-item-id="${esc(item.id)}" data-kind="report" data-conversation-id="${esc(snap.conversationId || item.conversationId || '')}" data-block-id="${esc(snap.blockId || item.blockId || '')}" style="left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px">
       <div class="board-card-head">
         <span class="board-card-kind">Report</span>
         ${running ? '<span class="board-card-running">Running</span>' : ''}
@@ -294,8 +360,9 @@
         <button class="board-card-delete" type="button" data-board-delete title="Remove card from board (Block is kept)" aria-label="Remove card">×</button>
       </div>
       <div class="board-card-title">${esc(snap.title || snap.blockId || 'Block')}</div>
-      <div class="board-card-body">${esc(snap.body || '')}</div>
+      <div class="board-card-body" data-wheel-scroll>${esc(snap.body || '')}</div>
       <div class="board-card-foot"><span class="mono">${esc(snap.blockId || item.blockId || '')}</span><span class="dot">·</span><span>${esc(snap.branch || '')}</span><span class="dot">·</span><span>Double-click to open Block</span></div>
+      ${resizeHandlesHtml()}
     </div>`;
   }
 
@@ -304,9 +371,7 @@
     const design = data.design || {};
     const designId = String(design.id || data.designId || '').trim();
     if (!designId) return '';
-    const x = Number.isFinite(Number(data.x)) ? Number(data.x) : 42;
-    const y = Number.isFinite(Number(data.y)) ? Number(data.y) : 42;
-    const width = Number(data.width) || 560;
+    const box = cardBoxOf(item, 'design');
     const status = String(design.status || 'in_review');
     const latestVersion = Number(design.latestVersion) || 1;
     const approvedVersion = design.approvedVersion ? Number(design.approvedVersion) : 0;
@@ -352,52 +417,54 @@
             <div class="design-review-error" data-design-error="${esc(item.id)}" hidden></div>
           </div>`;
     const selected = selectedItemIds.has(item.id) ? ' selected' : '';
-    return `<div class="board-card design ${esc(status)}${selected}" data-item-id="${esc(item.id)}" data-kind="design" data-design-id="${esc(designId)}" data-conversation-id="${esc(design.conversationId || data.conversationId || '')}" style="left:${x}px;top:${y}px;width:${width}px">
+    return `<div class="board-card design ${esc(status)}${selected}" data-item-id="${esc(item.id)}" data-kind="design" data-design-id="${esc(designId)}" data-conversation-id="${esc(design.conversationId || data.conversationId || '')}" style="left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px">
       <div class="board-card-head design-head">
         <span class="board-card-kind design-kind">DESIGN</span>
         <span class="design-status ${esc(status)}">${esc(designStatusLabel(status))}</span>
         <button class="board-card-task" type="button" data-board-task="${esc(design.conversationId || data.conversationId || '')}" data-board-block="${esc(design.createdByBlockId || '')}" title="Switch to this workspace and locate the design node">${esc(data.taskTitle || 'Workspace')}</button>
       </div>
-      <div class="design-title-row">
-        <div class="board-card-title design-title">${esc(design.title || 'Design')}</div>
-        <select class="design-version-select" data-design-version="${esc(item.id)}" title="Preview another version" aria-label="Preview version">${versionOptions}</select>
+      <div class="design-body" data-wheel-scroll>
+        <div class="design-title-row">
+          <div class="board-card-title design-title">${esc(design.title || 'Design')}</div>
+          <select class="design-version-select" data-design-version="${esc(item.id)}" title="Preview another version" aria-label="Preview version">${versionOptions}</select>
+        </div>
+        <div class="design-preview">
+          <iframe class="design-frame" src="${previewSrc}" sandbox="allow-scripts allow-forms allow-modals allow-popups" title="${esc((design.title || 'Design') + ' preview')}" loading="lazy"></iframe>
+        </div>
+        <div class="design-meta">
+          <span>Latest v${latestVersion}</span>
+          ${approvedVersion ? `<span>Approved v${approvedVersion}</span>` : ''}
+          <span>${comments.length} comment${comments.length === 1 ? '' : 's'}</span>
+          <span title="${esc((design.nodeIds || []).join(', '))}">${(design.nodeIds || []).length} design node${(design.nodeIds || []).length === 1 ? '' : 's'}</span>
+        </div>
+        ${commentsHtml}
+        ${reviewHtml}
       </div>
-      <div class="design-preview">
-        <iframe class="design-frame" src="${previewSrc}" sandbox="allow-scripts allow-forms allow-modals allow-popups" title="${esc((design.title || 'Design') + ' preview')}" loading="lazy"></iframe>
-      </div>
-      <div class="design-meta">
-        <span>Latest v${latestVersion}</span>
-        ${approvedVersion ? `<span>Approved v${approvedVersion}</span>` : ''}
-        <span>${comments.length} comment${comments.length === 1 ? '' : 's'}</span>
-        <span title="${esc((design.nodeIds || []).join(', '))}">${(design.nodeIds || []).length} design node${(design.nodeIds || []).length === 1 ? '' : 's'}</span>
-      </div>
-      ${commentsHtml}
-      ${reviewHtml}
+      ${resizeHandlesHtml()}
     </div>`;
   }
 
   function renderNote(item) {
     const data = item.data || {};
-    const x = Number.isFinite(Number(data.x)) ? Number(data.x) : 42;
-    const y = Number.isFinite(Number(data.y)) ? Number(data.y) : 42;
-    const width = Number(data.width) || 236;
+    const box = cardBoxOf(item, 'note');
     const sent = data.sent === true;
     const text = String(data.text || '');
     const hasText = !!text.trim();
     const selected = selectedItemIds.has(item.id) ? ' selected' : '';
-    return `<div class="board-note${sent ? ' sent' : ''}${selected}" data-item-id="${esc(item.id)}" data-kind="note" data-conversation-id="${esc(item.conversationId || '')}" style="left:${x}px;top:${y}px;width:${width}px">
+    return `<div class="board-note${sent ? ' sent' : ''}${selected}" data-item-id="${esc(item.id)}" data-kind="note" data-conversation-id="${esc(item.conversationId || '')}" style="left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px">
       <div class="board-note-head"><i></i><span>Your Note</span><button class="board-card-delete" type="button" data-board-delete title="Delete note" aria-label="Delete note">×</button></div>
-      <div class="board-note-text${hasText ? '' : ' empty'}" contenteditable="${sent ? 'false' : 'true'}" spellcheck="false" data-placeholder="Write down your thoughts…" data-note-id="${esc(item.id)}">${esc(text)}</div>
+      <div class="board-note-text${hasText ? '' : ' empty'}" contenteditable="${sent ? 'false' : 'true'}" spellcheck="false" data-placeholder="Write down your thoughts..." data-note-id="${esc(item.id)}" data-wheel-scroll>${esc(text)}</div>
       <div class="board-note-foot">
         ${sent ? '<span class="board-note-sent">Sent to Agent</span>' : `<button class="board-send-btn" type="button" data-board-send${hasText ? '' : ' disabled'}>Send to Agent</button>`}
         <span class="board-note-tag">${esc(data.taskTitle || (item.conversationId ? 'Workspace' : ''))}</span>
       </div>
+      ${resizeHandlesHtml()}
     </div>`;
   }
 
   function renderItems() {
     if (!itemsEl) return;
-    if (isEditingNote() || isEditingDesign() || dragState || marquee) {
+    if (isEditingNote() || isEditingDesign() || dragState || resizeState || marquee) {
       pendingRerender = true;
       renderStrokes();
       return;
@@ -454,11 +521,12 @@
       loaded = false;
       items = [];
       selectedItemIds.clear();
+      if (resizeState) { endResizeUi(resizeState); resizeState = null; }
       dragState = null;
       panState = null;
       marquee = null;
       drawing = null;
-      surface?.classList.remove('panning', 'selecting');
+      surface?.classList.remove('panning', 'selecting', 'resizing');
       if (marqueeEl) marqueeEl.classList.remove('active');
       loadView(pid);
       resetItemDom();
@@ -491,7 +559,7 @@
   function scheduleRefresh() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
-      if (dragState || drawing || marquee || isEditingNote() || isEditingDesign()) { pendingRerender = true; return; }
+      if (dragState || resizeState || drawing || marquee || isEditingNote() || isEditingDesign()) { pendingRerender = true; return; }
       load(true);
     }, 160);
   }
@@ -575,7 +643,10 @@
     });
   });
 
-  /* ---------------- pan / zoom / drag cards / notes ---------------- */
+  /* ---------------- pan / zoom / drag / resize cards & notes ----------------
+   * Middle-button drag pans the viewport, Ctrl+wheel zooms, plain wheel scrolls
+   * scrollable card/note content, and every card/note has edge/corner resize
+   * handles persisted as {x,y,width,height} in board item data. */
   surface.addEventListener('mousedown', ev => {
     if (ev.button === 1) ev.preventDefault();
   });
@@ -583,16 +654,34 @@
     if (ev.button === 1) ev.preventDefault();
   });
   surface.addEventListener('wheel', ev => {
+    // Ctrl + wheel zooms the canvas view. Plain wheel is reserved for
+    // scrollable content inside cards/notes/design previews.
+    if (ev.ctrlKey || ev.metaKey) {
+      ev.preventDefault();
+      const p = screenPoint(ev);
+      const factor = Math.exp(-ev.deltaY * 0.0014);
+      const nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor));
+      if (nextScale === view.scale) return;
+      const wx = (p.x - view.x) / view.scale;
+      const wy = (p.y - view.y) / view.scale;
+      view = { x: Math.round(p.x - wx * nextScale), y: Math.round(p.y - wy * nextScale), scale: nextScale };
+      applyView();
+      persistView();
+      return;
+    }
+    // Wheel over a scrollable descendant: let the browser scroll it natively.
+    if (ev.target.closest?.('[data-wheel-scroll]')) return;
+    // Wheel over non-scrollable card chrome (for example a card header) still
+    // scrolls the card's own content region instead of panning/zooming canvas.
+    const owner = ev.target.closest?.('.board-card, .board-note');
+    const host = owner?.querySelector?.('[data-wheel-scroll]');
+    if (host && host.scrollHeight > host.clientHeight + 1) {
+      ev.preventDefault();
+      host.scrollTop += ev.deltaY;
+      return;
+    }
+    // Empty canvas / non-scrollable target: keep the viewport stationary.
     ev.preventDefault();
-    const p = screenPoint(ev);
-    const factor = Math.exp(-ev.deltaY * 0.0014);
-    const nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor));
-    if (nextScale === view.scale) return;
-    const wx = (p.x - view.x) / view.scale;
-    const wy = (p.y - view.y) / view.scale;
-    view = { x: Math.round(p.x - wx * nextScale), y: Math.round(p.y - wy * nextScale), scale: nextScale };
-    applyView();
-    persistView();
   }, { passive: false });
 
   surface.addEventListener('pointerdown', ev => {
@@ -607,6 +696,11 @@
     }
     if (ev.button !== 0) return;
     if (ev.target.closest('.board-tools') || ev.target.closest('button')) return;
+    const resizeHandle = ev.target.closest('[data-board-resize]');
+    if (resizeHandle) {
+      beginResize(ev, resizeHandle);
+      return;
+    }
     if (ev.target.closest('.design-review, .design-version-select, iframe')) return;
     if (activeTool === 'draw') {
       const p = worldPoint(ev);
@@ -631,6 +725,13 @@
       return;
     }
     if (activeTool !== 'select') return;
+    // Don't start dragging a card when the pointer went down on its inner
+    // scrollbar track/thumb.
+    const scrollEl = ev.target.closest('[data-wheel-scroll]');
+    if (scrollEl) {
+      const rect = scrollEl.getBoundingClientRect();
+      if (ev.clientX >= rect.left + scrollEl.clientWidth || ev.clientY >= rect.top + scrollEl.clientHeight) return;
+    }
     const el = ev.target.closest('.board-card, .board-note');
     const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
     if (!el) {
@@ -744,6 +845,11 @@
 
   /* block-task chip and delete/send actions */
   surface.addEventListener('click', ev => {
+    if (ev.target.closest('[data-board-resize]')) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      return;
+    }
     const approveBtn = ev.target.closest('[data-design-approve]');
     if (approveBtn) {
       ev.stopPropagation();
@@ -786,6 +892,7 @@
     }
   });
   surface.addEventListener('dblclick', ev => {
+    if (ev.target.closest('[data-board-resize]')) return;
     const card = ev.target.closest('.board-card.report');
     if (!card) return;
     ev.preventDefault();
@@ -793,6 +900,36 @@
   });
 
   document.addEventListener('pointermove', ev => {
+    if (resizeState) {
+      if (ev.pointerId !== resizeState.pointerId) return;
+      const dx = (ev.clientX - resizeState.sx) / view.scale;
+      const dy = (ev.clientY - resizeState.sy) / view.scale;
+      const dir = resizeState.dir;
+      let left = resizeState.startX;
+      let top = resizeState.startY;
+      let width = resizeState.startWidth;
+      let height = resizeState.startHeight;
+      if (dir.includes('e')) width = Math.max(resizeState.minWidth, resizeState.startWidth + dx);
+      if (dir.includes('w')) {
+        width = Math.max(resizeState.minWidth, resizeState.startWidth - dx);
+        left = resizeState.startX + (resizeState.startWidth - width);
+      }
+      if (dir.includes('s')) height = Math.max(resizeState.minHeight, resizeState.startHeight + dy);
+      if (dir.includes('n')) {
+        height = Math.max(resizeState.minHeight, resizeState.startHeight - dy);
+        top = resizeState.startY + (resizeState.startHeight - height);
+      }
+      left = Math.round(left);
+      top = Math.round(top);
+      width = Math.round(width);
+      height = Math.round(height);
+      resizeState.el.style.left = `${left}px`;
+      resizeState.el.style.top = `${top}px`;
+      resizeState.el.style.width = `${width}px`;
+      resizeState.el.style.height = `${height}px`;
+      resizeState.moved = true;
+      return;
+    }
     if (panState) {
       if (ev.pointerId !== panState.pointerId) return;
       const dx = ev.clientX - panState.sx;
@@ -849,6 +986,29 @@
     }
   });
   document.addEventListener('pointerup', async ev => {
+    if (resizeState) {
+      const state = resizeState;
+      resizeState = null;
+      endResizeUi(state);
+      try { surface.releasePointerCapture(ev.pointerId); } catch (_) {}
+      if (!state.moved) return;
+      const x = Math.round(parseFloat(state.el.style.left) || state.startX);
+      const y = Math.round(parseFloat(state.el.style.top) || state.startY);
+      const width = Math.max(state.minWidth, Math.round(parseFloat(state.el.style.width) || state.startWidth));
+      const height = Math.max(state.minHeight, Math.round(parseFloat(state.el.style.height) || state.startHeight));
+      const item = items.find(it => it.id === state.itemId);
+      if (item) {
+        item.data = { ...(item.data || {}), x, y, width, height };
+        item.updatedAt = Date.now();
+      }
+      try {
+        await api.updateBoardItem(state.itemId, { data: { x, y, width, height } });
+      } catch (error) {
+        toast(error.message || 'Resize failed');
+      }
+      renderItems();
+      return;
+    }
     if (panState) {
       const state = panState;
       panState = null;
@@ -925,6 +1085,12 @@
     renderItems();
   });
   window.addEventListener('pointercancel', () => {
+    if (resizeState) {
+      const state = resizeState;
+      resizeState = null;
+      endResizeUi(state);
+      renderItems();
+    }
     if (panState) {
       panState = null;
       surface.classList.remove('panning');
