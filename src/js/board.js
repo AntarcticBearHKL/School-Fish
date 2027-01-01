@@ -40,6 +40,7 @@
   let dragState = null;
   let resizeState = null;
   let panState = null;
+  let designDragState = null;
   let marquee = null;
   let drawing = null;
   let selectedItemIds = new Set();
@@ -331,6 +332,25 @@
     const rect = surface.getBoundingClientRect();
     return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
   }
+  function zoomCanvasAt(px, py, deltaY) {
+    const factor = Math.exp(-Number(deltaY || 0) * 0.0014);
+    const nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor));
+    if (nextScale === view.scale) return;
+    const wx = (px - view.x) / view.scale;
+    const wy = (py - view.y) / view.scale;
+    view = { x: Math.round(px - wx * nextScale), y: Math.round(py - wy * nextScale), scale: nextScale };
+    applyView();
+    persistView();
+  }
+  function updatePanFrom(sx, sy) {
+    if (!panState) return;
+    const dx = sx - panState.sx;
+    const dy = sy - panState.sy;
+    if (!panState.moved && Math.hypot(dx, dy) < 2) return;
+    panState.moved = true;
+    view = { ...view, x: panState.vx + dx, y: panState.vy + dy };
+    applyView();
+  }
   function worldPoint(ev) {
     const p = screenPoint(ev);
     return { x: (p.x - view.x) / view.scale, y: (p.y - view.y) / view.scale };
@@ -443,7 +463,7 @@
       const tags = n === latestVersion ? ' · Latest' : '';
       return `<option value="${n}"${n === selectedVersion ? ' selected' : ''}>v${n}${tags}</option>`;
     }).join('');
-    const previewSrc = `/api/designs/${encodeURIComponent(designId)}/preview?version=${selectedVersion}${review ? '&annotate=1' : ''}`;
+    const previewSrc = `/api/designs/${encodeURIComponent(designId)}/preview?version=${selectedVersion}&bridge=1${review ? '&annotate=1' : ''}`;
     const chipsHtml = annotationChipsHtml(state?.annotations || []);
     const selected = selectedItemIds.has(item.id) ? ' selected' : '';
     return `<div class="board-card design${review ? ' reviewing' : ''}${state?.drawMode ? ' drawing' : ''}${selected}" data-item-id="${esc(item.id)}" data-kind="design" data-design-id="${esc(designId)}" data-conversation-id="${esc(design.conversationId || data.conversationId || '')}" style="left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px">
@@ -491,7 +511,7 @@
 
   function renderItems() {
     if (!itemsEl) return;
-    if (isEditingNote() || isEditingDesign() || dragState || resizeState || marquee) {
+    if (isEditingNote() || isEditingDesign() || dragState || designDragState || resizeState || marquee) {
       pendingRerender = true;
       renderStrokes();
       return;
@@ -558,6 +578,7 @@
       if (resizeState) { endResizeUi(resizeState); resizeState = null; }
       dragState = null;
       panState = null;
+      designDragState = null;
       marquee = null;
       drawing = null;
       surface?.classList.remove('panning', 'selecting', 'resizing');
@@ -693,14 +714,7 @@
     if (ev.ctrlKey || ev.metaKey) {
       ev.preventDefault();
       const p = screenPoint(ev);
-      const factor = Math.exp(-ev.deltaY * 0.0014);
-      const nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor));
-      if (nextScale === view.scale) return;
-      const wx = (p.x - view.x) / view.scale;
-      const wy = (p.y - view.y) / view.scale;
-      view = { x: Math.round(p.x - wx * nextScale), y: Math.round(p.y - wy * nextScale), scale: nextScale };
-      applyView();
-      persistView();
+      zoomCanvasAt(p.x, p.y, ev.deltaY);
       return;
     }
     // Wheel over a scrollable descendant: let the browser scroll it natively.
@@ -734,6 +748,18 @@
     if (resizeHandle) {
       beginResize(ev, resizeHandle);
       return;
+    }
+    const drawLayer = ev.target.closest('.design-draw-layer');
+    if (drawLayer && (ev.ctrlKey || ev.metaKey)) {
+      const card = drawLayer.closest('[data-item-id]');
+      const itemId = card?.dataset.itemId || '';
+      if (itemId && !dragState && !panState && !resizeState && !marquee) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        beginDesignCardDrag(itemId, 'parent', ev.pointerId, ev.screenX, ev.screenY);
+        try { surface.setPointerCapture(ev.pointerId); } catch (_) {}
+        return;
+      }
     }
     if (ev.target.closest('.design-window')) return;
     if (activeTool === 'draw') {
@@ -1236,7 +1262,7 @@
     if (!canvas) return;
     const itemId = designItemIdForCanvas(canvas);
     const state = designReviewStates.get(itemId);
-    if (!state || !state.drawMode || ev.button !== 0) return;
+    if (!state || !state.drawMode || ev.button !== 0 || ev.ctrlKey || ev.metaKey) return;
     ev.preventDefault();
     ev.stopPropagation();
     const info = syncDesignCanvasSize(itemId);
@@ -1304,9 +1330,149 @@
     refreshDesignReviewDom(itemId);
   });
 
+  function designCardForFrameSource(source) {
+    for (const [itemId, card] of itemEls.entries()) {
+      const frame = card.querySelector?.('.design-frame');
+      if (frame && frame.contentWindow === source) return { itemId, card };
+    }
+    return null;
+  }
+
+  function iframeSurfacePoint(card, data) {
+    const frame = card?.querySelector?.('.design-frame');
+    if (!frame || !surface) return null;
+    const rect = frame.getBoundingClientRect();
+    const surfaceRect = surface.getBoundingClientRect();
+    const rx = Number(data?.xRatio);
+    const ry = Number(data?.yRatio);
+    if (!Number.isFinite(rx) || !Number.isFinite(ry)) return null;
+    return {
+      x: rect.left + rx * rect.width - surfaceRect.left,
+      y: rect.top + ry * rect.height - surfaceRect.top,
+    };
+  }
+
+  function beginDesignCardDrag(itemId, source, pointerId, screenX, screenY) {
+    const card = itemEls.get(itemId);
+    const item = items.find(it => it.id === itemId && it.kind === 'design');
+    if (!card || !item) return;
+    const data = item.data || {};
+    const startX = Number.isFinite(Number(data.x)) ? Number(data.x) : (parseFloat(card.style.left) || 0);
+    const startY = Number.isFinite(Number(data.y)) ? Number(data.y) : (parseFloat(card.style.top) || 0);
+    selectItem(itemId);
+    designDragState = {
+      itemId,
+      card,
+      source,
+      pointerId,
+      sx: Number(screenX) || 0,
+      sy: Number(screenY) || 0,
+      startX,
+      startY,
+      moved: false,
+    };
+  }
+
+  function updateDesignCardDrag(screenX, screenY) {
+    if (!designDragState) return;
+    const dxScreen = (Number(screenX) || 0) - designDragState.sx;
+    const dyScreen = (Number(screenY) || 0) - designDragState.sy;
+    if (!designDragState.moved && Math.hypot(dxScreen, dyScreen) < 3) return;
+    if (!designDragState.moved) {
+      designDragState.moved = true;
+      designDragState.card.classList.add('dragging');
+    }
+    const dx = dxScreen / view.scale;
+    const dy = dyScreen / view.scale;
+    designDragState.card.style.left = `${Math.round(designDragState.startX + dx)}px`;
+    designDragState.card.style.top = `${Math.round(designDragState.startY + dy)}px`;
+  }
+
+  async function finishDesignCardDrag() {
+    const state = designDragState;
+    if (!state) return;
+    designDragState = null;
+    state.card.classList.remove('dragging');
+    if (!state.moved) return;
+    const x = Math.round(parseFloat(state.card.style.left) || state.startX);
+    const y = Math.round(parseFloat(state.card.style.top) || state.startY);
+    const item = items.find(it => it.id === state.itemId);
+    if (!item) return;
+    item.data = { ...(item.data || {}), x, y };
+    item.updatedAt = Date.now();
+    try {
+      const res = await api.updateBoardItem(state.itemId, { data: { x, y } });
+      const current = items.find(it => it.id === state.itemId);
+      if (res?.item && current) {
+        current.data = res.item.data || current.data;
+        current.updatedAt = res.item.updatedAt || current.updatedAt;
+      }
+    } catch (error) {
+      toast(error.message || 'Move failed');
+    }
+    const current = items.find(it => it.id === state.itemId);
+    if (current && itemEls.get(state.itemId) === state.card) {
+      if (pendingRerender) itemSigs.delete(state.itemId);
+      else itemSigs.set(state.itemId, JSON.stringify([current.id, current.updatedAt, current.data]));
+    }
+    if (pendingRerender) renderItems();
+  }
+
+  function handleDesignBridgeMessage(itemId, card, data) {
+    const type = String(data?.type || '');
+    if (type === 'wheel') {
+      const point = iframeSurfacePoint(card, data);
+      if (!point) return;
+      zoomCanvasAt(point.x, point.y, data.deltaY);
+      return;
+    }
+    if (type === 'pan-start') {
+      if (panState || dragState || resizeState || marquee || designDragState) return;
+      const sx = Number(data.screenX) || 0;
+      const sy = Number(data.screenY) || 0;
+      panState = { pointerId: 'iframe', iframe: true, sx, sy, vx: view.x, vy: view.y, moved: false };
+      surface?.classList.add('panning');
+      return;
+    }
+    if (type === 'pan-move') {
+      if (!panState?.iframe) return;
+      updatePanFrom(Number(data.screenX) || 0, Number(data.screenY) || 0);
+      return;
+    }
+    if (type === 'pan-end') {
+      if (!panState?.iframe) return;
+      const state = panState;
+      panState = null;
+      surface?.classList.remove('panning');
+      if (state.moved) persistView();
+      return;
+    }
+    if (type === 'card-drag-start') {
+      if (panState || dragState || resizeState || marquee || designDragState) return;
+      beginDesignCardDrag(itemId, 'iframe', 'iframe', Number(data.screenX) || 0, Number(data.screenY) || 0);
+      return;
+    }
+    if (type === 'card-drag-move') {
+      if (!designDragState || designDragState.source !== 'iframe') return;
+      updateDesignCardDrag(Number(data.screenX) || 0, Number(data.screenY) || 0);
+      return;
+    }
+    if (type === 'card-drag-end') {
+      if (!designDragState || designDragState.source !== 'iframe') return;
+      void finishDesignCardDrag();
+    }
+  }
+
   window.addEventListener('message', ev => {
     const data = ev.data;
-    if (!data || data.source !== 'sfh-design-annotation' || data.type !== 'selection') return;
+    if (!data || typeof data !== 'object') return;
+    if (data.source === 'sfh-design-bridge') {
+      const found = designCardForFrameSource(ev.source);
+      if (!found) return;
+      handleDesignBridgeMessage(found.itemId, found.card, data);
+      return;
+    }
+    if (data.source !== 'sfh-design-annotation' || data.type !== 'selection') return;
     for (const [itemId, card] of itemEls.entries()) {
       const frame = card.querySelector?.('.design-frame');
       if (!frame || frame.contentWindow !== ev.source) continue;
@@ -1326,6 +1492,16 @@
   });
 
   document.addEventListener('pointermove', ev => {
+    if (designDragState) {
+      if (designDragState.source === 'parent' && ev.pointerId === designDragState.pointerId) {
+        updateDesignCardDrag(ev.screenX, ev.screenY);
+        return;
+      }
+      if (designDragState.source === 'iframe') {
+        updateDesignCardDrag(ev.screenX, ev.screenY);
+        return;
+      }
+    }
     if (resizeState) {
       if (ev.pointerId !== resizeState.pointerId) return;
       const dx = (ev.clientX - resizeState.sx) / view.scale;
@@ -1357,13 +1533,13 @@
       return;
     }
     if (panState) {
+      if (panState.iframe) {
+        if ((ev.buttons & 4) === 0) return;
+        updatePanFrom(ev.screenX, ev.screenY);
+        return;
+      }
       if (ev.pointerId !== panState.pointerId) return;
-      const dx = ev.clientX - panState.sx;
-      const dy = ev.clientY - panState.sy;
-      if (!panState.moved && Math.hypot(dx, dy) < 2) return;
-      panState.moved = true;
-      view = { ...view, x: panState.vx + dx, y: panState.vy + dy };
-      applyView();
+      updatePanFrom(ev.clientX, ev.clientY);
       return;
     }
     if (marquee) {
@@ -1412,6 +1588,17 @@
     }
   });
   document.addEventListener('pointerup', async ev => {
+    if (designDragState) {
+      if (designDragState.source === 'parent' && ev.pointerId === designDragState.pointerId) {
+        try { surface.releasePointerCapture(ev.pointerId); } catch (_) {}
+        void finishDesignCardDrag();
+        return;
+      }
+      if (designDragState.source === 'iframe') {
+        void finishDesignCardDrag();
+        return;
+      }
+    }
     if (resizeState) {
       const state = resizeState;
       resizeState = null;
@@ -1531,6 +1718,7 @@
       for (const target of dragState.targets) target.el.classList.remove('dragging');
       dragState = null;
     }
+    if (designDragState) void finishDesignCardDrag();
   });
   window.addEventListener('keydown', ev => {
     if (ev.key !== 'Escape' || isEditingNote()) return;

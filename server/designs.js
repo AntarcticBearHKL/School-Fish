@@ -13,7 +13,7 @@ const path = require('node:path');
 const store = require('./store');
 const events = require('./engine/events');
 const { newId } = require('./db/connection');
-const { injectAnnotationScript } = require('./design-annotate');
+const { injectDesignScripts } = require('./design-annotate');
 
 const MAX_HTML_LENGTH = 2000000;
 const MAX_ANNOTATIONS = 40;
@@ -671,9 +671,12 @@ function close(designId) {
 function preview(designId, version = null, options = {}) {
   const result = store.getDesignPreview(designId, version);
   if (!result) fail('design not found', 404);
+  const wantBridge = options.bridge === true || options.annotate === true;
   return {
     ...result,
-    html: options.annotate === true ? injectAnnotationScript(result.html) : result.html,
+    html: wantBridge
+      ? injectDesignScripts(result.html, { bridge: true, annotate: options.annotate === true })
+      : result.html,
   };
 }
 

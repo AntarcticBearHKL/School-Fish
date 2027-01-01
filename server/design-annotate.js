@@ -69,9 +69,155 @@ const ANNOTATE_SCRIPT = `(function () {
   });
 })();`;
 
-function injectAnnotationScript(html) {
+// Always-on canvas interaction bridge for design preview iframes. Only the
+// gestures reserved for the canvas are forwarded to the parent and prevented
+// from reaching the HTML page: middle-button drag pans the canvas viewport,
+// Ctrl/Cmd + wheel zooms the canvas, Ctrl/Cmd + left drag moves the design
+// window. Normal left/right clicks and plain wheel scrolling stay inside the
+// HTML page unchanged.
+const BRIDGE_SCRIPT = `(function () {
+  if (window.__sfhDesignBridge) return;
+  window.__sfhDesignBridge = true;
+  function post(type, ev, extra) {
+    try {
+      var source = ev || {};
+      var clientX = Number(source.clientX) || 0;
+      var clientY = Number(source.clientY) || 0;
+      var msg = {
+        source: 'sfh-design-bridge',
+        type: type,
+        screenX: Number(source.screenX) || 0,
+        screenY: Number(source.screenY) || 0,
+        clientX: clientX,
+        clientY: clientY,
+        xRatio: clientX / Math.max(1, Number(window.innerWidth) || 1),
+        yRatio: clientY / Math.max(1, Number(window.innerHeight) || 1),
+        deltaY: Number(source.deltaY) || 0,
+        deltaMode: Number(source.deltaMode) || 0,
+        ctrlKey: !!(source.ctrlKey || source.metaKey),
+        metaKey: !!source.metaKey,
+        shiftKey: !!source.shiftKey,
+        button: Number(source.button) || 0,
+        buttons: Number(source.buttons) || 0
+      };
+      if (extra) {
+        for (var key in extra) {
+          if (Object.prototype.hasOwnProperty.call(extra, key)) msg[key] = extra[key];
+        }
+      }
+      window.parent.postMessage(msg, '*');
+    } catch (_) {}
+  }
+  var pan = null;
+  var drag = null;
+  var suppressClickUntil = 0;
+  function capture(pointerId) {
+    try { document.documentElement.setPointerCapture(pointerId); } catch (_) {}
+  }
+  window.addEventListener('pointerdown', function (ev) {
+    if (ev.button === 1) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      pan = { pointerId: ev.pointerId };
+      capture(ev.pointerId);
+      post('pan-start', ev, { pointerId: ev.pointerId });
+      return;
+    }
+    if (ev.button === 0 && (ev.ctrlKey || ev.metaKey)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      drag = { pointerId: ev.pointerId };
+      capture(ev.pointerId);
+      post('card-drag-start', ev, { pointerId: ev.pointerId });
+      return;
+    }
+  }, true);
+  window.addEventListener('pointermove', function (ev) {
+    if (pan && (ev.pointerId === undefined || ev.pointerId === pan.pointerId)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      post('pan-move', ev, { pointerId: ev.pointerId });
+      return;
+    }
+    if (drag && (ev.pointerId === undefined || ev.pointerId === drag.pointerId)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      post('card-drag-move', ev, { pointerId: ev.pointerId });
+    }
+  }, true);
+  window.addEventListener('pointerup', function (ev) {
+    if (pan && (ev.pointerId === undefined || ev.pointerId === pan.pointerId)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      post('pan-end', ev, { pointerId: ev.pointerId });
+      pan = null;
+      return;
+    }
+    if (drag && (ev.pointerId === undefined || ev.pointerId === drag.pointerId)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      suppressClickUntil = Date.now() + 250;
+      post('card-drag-end', ev, { pointerId: ev.pointerId });
+      drag = null;
+    }
+  }, true);
+  window.addEventListener('pointercancel', function (ev) {
+    if (pan) {
+      post('pan-end', ev, { pointerId: ev.pointerId });
+      pan = null;
+    }
+    if (drag) {
+      suppressClickUntil = Date.now() + 250;
+      post('card-drag-end', ev, { pointerId: ev.pointerId });
+      drag = null;
+    }
+  }, true);
+  window.addEventListener('mousedown', function (ev) {
+    if (ev.button === 1) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('auxclick', function (ev) {
+    if (ev.button === 1) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('click', function (ev) {
+    if (Date.now() < suppressClickUntil) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  document.addEventListener('selectstart', function (ev) {
+    if (drag) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('wheel', function (ev) {
+    if (ev.ctrlKey || ev.metaKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      post('wheel', ev, { deltaY: ev.deltaY, deltaMode: ev.deltaMode });
+    }
+  }, { passive: false, capture: true });
+  window.addEventListener('blur', function () {
+    if (pan) {
+      post('pan-end', {}, { pointerId: pan.pointerId });
+      pan = null;
+    }
+    if (drag) {
+      post('card-drag-end', {}, { pointerId: drag.pointerId });
+      drag = null;
+    }
+  });
+})();`;
+
+function injectScript(html, content, marker) {
   const source = String(html || '');
-  const tag = `<script data-sfh-design-annotate>${ANNOTATE_SCRIPT}<\/script>`;
+  const tag = `<script ${marker}>${content}<\/script>`;
   const lower = source.toLowerCase();
   const index = lower.lastIndexOf('</body>');
   if (index >= 0) return `${source.slice(0, index)}${tag}${source.slice(index)}`;
@@ -80,4 +226,17 @@ function injectAnnotationScript(html) {
   return `${source}${tag}`;
 }
 
-module.exports = { ANNOTATE_SCRIPT, injectAnnotationScript };
+function injectAnnotationScript(html) {
+  return injectScript(html, ANNOTATE_SCRIPT, 'data-sfh-design-annotate');
+}
+
+function injectDesignScripts(html, options = {}) {
+  const bridge = options.bridge === true || options.annotate === true;
+  const annotate = options.annotate === true;
+  let out = String(html || '');
+  if (bridge) out = injectScript(out, BRIDGE_SCRIPT, 'data-sfh-design-bridge');
+  if (annotate) out = injectAnnotationScript(out);
+  return out;
+}
+
+module.exports = { ANNOTATE_SCRIPT, BRIDGE_SCRIPT, injectAnnotationScript, injectDesignScripts };

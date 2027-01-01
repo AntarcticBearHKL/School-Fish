@@ -496,6 +496,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     if (segments[3] === 'preview' && !segments[4] && method === 'GET') {
       const preview = designs.preview(designId, url.searchParams.get('version'), {
         annotate: url.searchParams.get('annotate') === '1',
+        bridge: url.searchParams.get('bridge') === '1',
       });
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
