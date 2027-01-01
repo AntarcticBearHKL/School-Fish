@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const YAH_DIR = '.yah';
+const SFH_DIR = '.sfh';
 const IGNORE_TEXT = '*\n';
 
 function isDirectory(target) {
@@ -14,12 +14,12 @@ function isDirectory(target) {
   }
 }
 
-function ensureYahDir(directory) {
+function ensureSfhDir(directory) {
   const raw = String(directory || '').trim();
   if (!raw) return null;
   const root = path.resolve(raw);
   if (!isDirectory(root)) return null;
-  const dir = path.join(root, YAH_DIR);
+  const dir = path.join(root, SFH_DIR);
   try {
     const existing = fs.lstatSync(dir);
     if (existing.isSymbolicLink() || !existing.isDirectory()) return null;
@@ -36,11 +36,11 @@ function ensureYahDir(directory) {
   return dir;
 }
 
-function ensureYahDirs(directories) {
+function ensureSfhDirs(directories) {
   const out = [];
   const seen = new Set();
   for (const directory of Array.isArray(directories) ? directories : []) {
-    const dir = ensureYahDir(directory);
+    const dir = ensureSfhDir(directory);
     if (!dir || seen.has(dir)) continue;
     seen.add(dir);
     out.push(dir);
@@ -48,9 +48,9 @@ function ensureYahDirs(directories) {
   return out;
 }
 
-function firstExistingYah(directories) {
+function firstExistingSfh(directories) {
   for (const directory of Array.isArray(directories) ? directories : []) {
-    const dir = ensureYahDir(directory);
+    const dir = ensureSfhDir(directory);
     if (dir) return dir;
   }
   return null;
@@ -59,10 +59,10 @@ function firstExistingYah(directories) {
 function cacheDir(context, ...parts) {
   let base =
     context?.cacheDir ||
-    firstExistingYah(context?.projectDirs) ||
-    firstExistingYah(context?.allowedDirs);
+    firstExistingSfh(context?.projectDirs) ||
+    firstExistingSfh(context?.allowedDirs);
   if (!base) {
-    base = path.join(require('node:os').tmpdir(), 'yah-cache');
+    base = path.join(require('node:os').tmpdir(), 'sfh-cache');
   }
   base = path.resolve(String(base));
   const dir = parts.length > 0 ? path.join(base, ...parts) : base;
@@ -71,7 +71,7 @@ function cacheDir(context, ...parts) {
 }
 
 module.exports = {
-  ensureYahDir,
-  ensureYahDirs,
+  ensureSfhDir,
+  ensureSfhDirs,
   cacheDir,
 };

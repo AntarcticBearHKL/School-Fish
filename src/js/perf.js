@@ -5,7 +5,7 @@
 // the Electron main process (window:perf-report / window:content-ready), which
 // appends them to data/logs/perf.log.
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
   const start = performance.now();
   const marks = [];
   const params = new URLSearchParams(location.search);
@@ -30,21 +30,21 @@
   }
   function report(extra) {
     const payload = { page: pageName, totalMs: since(), marks: marks.slice(), extra: extra || null };
-    try { window.yah?.perfReport?.(payload); } catch (_) {}
+    try { window.sfh?.perfReport?.(payload); } catch (_) {}
     return payload;
   }
   function event(name, ms, extra) {
     const payload = { page: pageName, event: String(name || ''), ms: round(ms), extra: extra || null };
-    try { window.yah?.perfReport?.(payload); } catch (_) {}
+    try { window.sfh?.perfReport?.(payload); } catch (_) {}
     return payload;
   }
   function contentReady(extra) {
     mark('content-ready');
     const payload = { page: pageName, totalMs: since(), marks: marks.slice(), extra: extra || null };
-    try { window.yah?.contentReady?.(payload); } catch (_) {}
+    try { window.sfh?.contentReady?.(payload); } catch (_) {}
     return payload;
   }
 
-  YAH.perf = { page: pageName, mark, paint, report, event, contentReady, since, marks };
+  SFH.perf = { page: pageName, mark, paint, report, event, contentReady, since, marks };
   mark('script-start');
 })();

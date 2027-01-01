@@ -4,9 +4,9 @@
 // their own panel parallel to canvas and goal board; they are not rendered as
 // canvas nodes or floating dock cards.
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const api = YAH.api;
-  const { esc } = YAH.dom;
+  const SFH = (window.SFH = window.SFH || {});
+  const api = SFH.api;
+  const { esc } = SFH.dom;
 
   const viewEl = document.getElementById('background-view');
   const projEl = document.getElementById('bgv-proj');
@@ -27,7 +27,7 @@
   let renderedHtml = null;
 
   function currentProjectId() {
-    const state = YAH.state?.state || {};
+    const state = SFH.state?.state || {};
     return String(state.activeProjectId || state.conversation?.projectId || state.projects?.find(p => p.kind !== 'rhsi')?.id || state.projects?.[0]?.id || '');
   }
   function pad2(value) { return String(value).padStart(2, '0'); }
@@ -114,7 +114,7 @@
       jobs = Array.isArray(res?.jobs) ? res.jobs : [];
       loaded = true;
       notice = '';
-      const project = (YAH.state?.state?.projects || []).find(item => item.id === pid);
+      const project = (SFH.state?.state?.projects || []).find(item => item.id === pid);
       if (projEl) {
         projEl.textContent = project?.name || '';
         projEl.hidden = !project?.name;
@@ -178,7 +178,7 @@
     stopJob(btn.dataset.bgStop || '');
   });
 
-  YAH.backgroundView = {
+  SFH.backgroundView = {
     render,
     refresh: () => load(true),
     setVisible,

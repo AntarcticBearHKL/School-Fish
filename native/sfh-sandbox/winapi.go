@@ -6,7 +6,7 @@ import (
 	"unsafe"
 )
 
-// Windows API bindings used by the YAH sandbox helper. Only stdlib syscall is
+// Windows API bindings used by the SFH sandbox helper. Only stdlib syscall is
 // available (the helper is built offline with CGO disabled).
 
 var (

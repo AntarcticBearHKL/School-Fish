@@ -1,11 +1,11 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const { esc } = YAH.dom;
+  const SFH = (window.SFH = window.SFH || {});
+  const { esc } = SFH.dom;
 
   function mount(container, options = {}) {
-    const api = YAH.api;
+    const api = SFH.api;
     // Skills exist only per agent: every Skill window is opened for an agentId.
     const agentId = String(options.agentId || '').trim();
     if (!agentId) { container.innerHTML = '<div class="cat-empty">—</div>'; return; }
@@ -468,5 +468,5 @@
     })();
   }
 
-  YAH.skillsWindow = { mount };
+  SFH.skillsWindow = { mount };
 })();

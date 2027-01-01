@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const { esc } = YAH.dom;
+  const SFH = (window.SFH = window.SFH || {});
+  const { esc } = SFH.dom;
 
   const panel = document.getElementById('automation-panel');
   const chainPanel = document.getElementById('chain-panel');
@@ -37,7 +37,7 @@
   }
 
   function normalProjects() {
-    return (YAH.state.state.projects || []).filter(project => project.kind !== 'rhsi');
+    return (SFH.state.state.projects || []).filter(project => project.kind !== 'rhsi');
   }
 
   function metricById(id) {
@@ -87,7 +87,7 @@
 
   function scopeLabel(scope) {
     if (!scope || scope === 'global') return 'Global';
-    return (YAH.state.state.projects || []).find(project => project.id === scope)?.name || 'Project';
+    return (SFH.state.state.projects || []).find(project => project.id === scope)?.name || 'Project';
   }
 
   function conditionText(auto) {
@@ -118,7 +118,7 @@
     pollTimer = setInterval(async () => {
       if (!active) return;
       try {
-        const res = await YAH.api.getAutomationStats();
+        const res = await SFH.api.getAutomationStats();
         stats = res.stats || stats;
         if (active && tab === 'stats') renderStats();
       } catch (_) {}
@@ -132,7 +132,7 @@
 
   async function refreshStats(renderNow = true) {
     try {
-      const res = await YAH.api.getAutomationStats();
+      const res = await SFH.api.getAutomationStats();
       stats = res.stats || stats;
       if (renderNow && active && tab === 'stats') renderStats();
     } catch (_) {}
@@ -152,8 +152,8 @@
     loading = true;
     try {
       const [meta, statsRes] = await Promise.all([
-        YAH.api.getAutomations(),
-        YAH.api.getAutomationStats(),
+        SFH.api.getAutomations(),
+        SFH.api.getAutomationStats(),
       ]);
       automations = Array.isArray(meta.automations) ? meta.automations : [];
       runs = Array.isArray(meta.runs) ? meta.runs : [];
@@ -175,23 +175,23 @@
   }
 
   function open() {
-    const state = YAH.state.state;
+    const state = SFH.state.state;
     state.automationActive = true;
     editing = null;
     setActive(true);
-    YAH.sidebar?.render?.();
+    SFH.sidebar?.render?.();
     render();
     load(true);
   }
 
   function close() {
-    const state = YAH.state.state;
+    const state = SFH.state.state;
     const wasActive = active;
     state.automationActive = false;
     editing = null;
     setActive(false);
     if (statsTimer) { clearTimeout(statsTimer); statsTimer = 0; }
-    if (wasActive) YAH.sidebar?.render?.();
+    if (wasActive) SFH.sidebar?.render?.();
   }
 
   function readEditorForm() {
@@ -351,8 +351,8 @@
     if (saveBtn) saveBtn.disabled = true;
     try {
       const res = editing.id
-        ? await YAH.api.updateAutomation(editing.id, payload)
-        : await YAH.api.createAutomation(payload);
+        ? await SFH.api.updateAutomation(editing.id, payload)
+        : await SFH.api.createAutomation(payload);
       if (Array.isArray(res.automations)) automations = res.automations;
       else if (res.automation) {
         const idx = automations.findIndex(item => item.id === res.automation.id);
@@ -374,7 +374,7 @@
     const auto = automations.find(item => item.id === id);
     if (!auto) return;
     try {
-      const res = await YAH.api.updateAutomation(id, { enabled: !auto.enabled });
+      const res = await SFH.api.updateAutomation(id, { enabled: !auto.enabled });
       if (Array.isArray(res.automations)) automations = res.automations;
       updateSidebarCount();
       if (!editing) renderTasks();
@@ -387,13 +387,13 @@
     if (busy) return;
     busy = true;
     try {
-      const res = await YAH.api.runAutomation(id);
+      const res = await SFH.api.runAutomation(id);
       if (Array.isArray(res.automations)) automations = res.automations;
       if (Array.isArray(res.runs)) runs = res.runs;
       if (Array.isArray(res.projects)) {
-        YAH.state.state.projects = res.projects;
-        YAH.state.replaceProjectList(res.projects);
-        YAH.sidebar.render();
+        SFH.state.state.projects = res.projects;
+        SFH.state.replaceProjectList(res.projects);
+        SFH.sidebar.render();
       }
       updateSidebarCount();
       if (!editing) renderTasks();
@@ -411,7 +411,7 @@
     if (!auto) return;
     const remove = async () => {
       try {
-        const res = await YAH.api.deleteAutomation(id);
+        const res = await SFH.api.deleteAutomation(id);
         if (Array.isArray(res.automations)) automations = res.automations;
         runs = runs.filter(run => run.automationId !== id);
         updateSidebarCount();
@@ -421,15 +421,15 @@
         callbacks.onToast?.(error.message || 'Delete failed', 'error');
       }
     };
-    if (!YAH.modals?.open) { remove(); return; }
-    YAH.modals.open({
+    if (!SFH.modals?.open) { remove(); return; }
+    SFH.modals.open({
       title: 'Delete Automation',
       bodyHtml: `<div class="confirm-text">Delete automation "${esc(auto.name)}"?</div>`,
       footHtml: `<button class="flat-btn" type="button" data-modal-cancel>Cancel</button><button class="flat-btn danger-solid" type="button" id="auto-delete-confirm">Delete</button>`,
       onMount() {
-        document.querySelector('[data-modal-cancel]')?.addEventListener('click', () => YAH.modals.close());
+        document.querySelector('[data-modal-cancel]')?.addEventListener('click', () => SFH.modals.close());
         document.getElementById('auto-delete-confirm')?.addEventListener('click', () => {
-          YAH.modals.close();
+          SFH.modals.close();
           remove();
         });
       },
@@ -440,13 +440,13 @@
     if (busy) return;
     busy = true;
     try {
-      const res = await YAH.api.checkAutomations();
+      const res = await SFH.api.checkAutomations();
       if (Array.isArray(res.automations)) automations = res.automations;
       if (Array.isArray(res.runs)) runs = res.runs;
       if (Array.isArray(res.projects)) {
-        YAH.state.state.projects = res.projects;
-        YAH.state.replaceProjectList(res.projects);
-        YAH.sidebar.render();
+        SFH.state.state.projects = res.projects;
+        SFH.state.replaceProjectList(res.projects);
+        SFH.sidebar.render();
       }
       updateSidebarCount();
       await refreshStats(false);
@@ -552,7 +552,7 @@
     if (!(editing && tab === 'tasks')) render();
   }
 
-  YAH.automation = {
+  SFH.automation = {
     configure,
     open,
     close,

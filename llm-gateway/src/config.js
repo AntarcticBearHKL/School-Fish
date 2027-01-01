@@ -67,7 +67,7 @@ function normalizeConfig(raw) {
   };
 }
 
-function loadConfig(file = process.env.YAH_LLM_CONFIG || DEFAULT_CONFIG_FILE) {
+function loadConfig(file = process.env.SFH_LLM_CONFIG || DEFAULT_CONFIG_FILE) {
   const target = String(file || '').trim();
   if (!target) return normalizeConfig({});
   if (!fs.existsSync(target)) {

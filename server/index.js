@@ -27,7 +27,7 @@ function start() {
   const bootStart = Date.now();
   let stepStart = bootStart;
   const mark = label => { const now = Date.now(); perfLog(label, now - stepStart); stepStart = now; };
-  const dir = process.env.YAH_DATA_DIR || undefined;
+  const dir = process.env.SFH_DATA_DIR || undefined;
   store.init(dir);
   mark('store.init');
   rhsi.ensure();
@@ -39,7 +39,7 @@ function start() {
   const hasActiveTasks = ['running', 'queued', 'waiting'].some(status => store.listBlocksWithStatus(status).length > 0);
   if (!hasActiveTasks) {
     require('./tools/legacy/chrome').closeOrphanBrowser()
-      .then(closed => { if (closed) console.log('Closed orphan YAH Chrome browser'); })
+      .then(closed => { if (closed) console.log('Closed orphan School Fish Chrome browser'); })
       .catch(error => console.error('chrome orphan cleanup failed:', error?.message || error));
   }
   const projects = store.listProjects();
@@ -58,27 +58,27 @@ function start() {
   automation.init();
   mark('automation.init');
   try { require('./main-chain').startHeartbeat(); } catch (error) { console.error('main chain heartbeat start failed:', error?.message || error); }
-  const port = Number(process.env.YAH_LOCAL_PORT) || 3789;
-  const host = process.env.YAH_HOST || '127.0.0.1';
+  const port = Number(process.env.SFH_LOCAL_PORT) || 3789;
+  const host = process.env.SFH_HOST || '127.0.0.1';
   const server = createAppServer();
   server.listen(port, host, () => {
     mark('listen');
     perfLog('total', Date.now() - bootStart);
-    console.log(`YAH server listening on http://${host}:${port}`);
+    console.log(`School Fish server listening on http://${host}:${port}`);
   });
 
-  // Separate LAN listener for Yah-Mobile. The desktop API stays on 127.0.0.1;
+  // Separate LAN listener for School Fish Mobile. The desktop API stays on 127.0.0.1;
   // this listener requires the pairing token carried by the QR code.
   let lanServer = null;
-  if (process.env.YAH_LAN !== '0') {
+  if (process.env.SFH_LAN !== '0') {
     try {
       lanServer = createAppServer({ authToken: pairing.token(), apiOnly: true });
-      lanServer.on('error', error => console.error('YAH LAN server error:', error?.message || error));
+      lanServer.on('error', error => console.error('School Fish LAN server error:', error?.message || error));
       lanServer.listen(pairing.lanPort(), '0.0.0.0', () => {
-        console.log(`YAH LAN (mobile) listening on http://0.0.0.0:${pairing.lanPort()}`);
+        console.log(`School Fish LAN (mobile) listening on http://0.0.0.0:${pairing.lanPort()}`);
       });
     } catch (error) {
-      console.error('YAH LAN server failed:', error?.message || error);
+      console.error('School Fish LAN server failed:', error?.message || error);
     }
   }
 

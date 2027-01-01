@@ -103,7 +103,7 @@ function listProjects() {
       let branch = '';
       try {
         const meta = r.agent_meta ? JSON.parse(r.agent_meta || '{}') : {};
-        branch = String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : ''));
+        branch = String(meta.worktreeBranch || (meta.worktreeId ? `sfh/${meta.worktreeId}` : ''));
       } catch (_) {}
       const isWorkspace = project.kind !== 'rhsi';
       const workspaceInfo = isWorkspace
@@ -167,7 +167,7 @@ function createProject({ name, directories } = {}) {
   return getProject(pid);
 }
 
-// RHSI is a fixed, system-managed project whose directory is the YAH install
+// RHSI is a fixed, system-managed project whose directory is the SFH install
 // root so it can inspect and modify the harness itself.
 function createRhsiProject({ name = 'RHSI', directories = [] } = {}) {
   const db = getDb();

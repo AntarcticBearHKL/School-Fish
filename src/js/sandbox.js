@@ -3,8 +3,8 @@
 // Chain header sandbox entry: a small status button that opens the sandbox
 // window for the active chain.
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const api = YAH.api;
+  const SFH = (window.SFH = window.SFH || {});
+  const api = SFH.api;
 
   const triggerEl = document.getElementById('sb-trigger');
   const labelEl = document.getElementById('sb-label');
@@ -59,7 +59,7 @@
     const conv = detail?.conversation || null;
     let projectId = conv?.projectId || '';
     if (!projectId && conv?.id) {
-      try { projectId = YAH.state?.projectOfConversation?.(conv.id)?.id || ''; } catch (_) {}
+      try { projectId = SFH.state?.projectOfConversation?.(conv.id)?.id || ''; } catch (_) {}
     }
     const next = {
       chainId: chain?.id || '',
@@ -79,14 +79,14 @@
 
   function openWindow() {
     if (!context.chainId) return;
-    try { YAH.canvas?.closeChainMenus?.(); } catch (_) {}
+    try { SFH.canvas?.closeChainMenus?.(); } catch (_) {}
     const payload = {
       chainId: context.chainId,
       conversationId: context.conversationId,
       projectId: context.projectId,
     };
-    if (window.yah?.openSandboxWindow) {
-      Promise.resolve(window.yah.openSandboxWindow(payload)).catch(() => {});
+    if (window.sfh?.openSandboxWindow) {
+      Promise.resolve(window.sfh.openSandboxWindow(payload)).catch(() => {});
       return;
     }
     const query = new URLSearchParams({ window: 'sandbox', ...payload }).toString();
@@ -97,9 +97,9 @@
     ev.stopPropagation();
     openWindow();
   });
-  document.addEventListener('yah:chain-changed', ev => onChainChange(ev.detail || {}));
+  document.addEventListener('sfh:chain-changed', ev => onChainChange(ev.detail || {}));
 
-  YAH.sandbox = {
+  SFH.sandbox = {
     refresh,
     open: openWindow,
     getStatus: () => status,

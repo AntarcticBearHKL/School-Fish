@@ -28,14 +28,14 @@ function parseArgs(argv) {
 }
 
 function help() {
-  console.log(`yah-llm-gateway ${VERSION}
+  console.log(`sfh-llm-gateway ${VERSION}
 
 Usage:
-  yah-llm-gateway serve [--port 8790] [--host 127.0.0.1] [--config config.json]
-  yah-llm-gateway providers [--json] [query]
-  yah-llm-gateway models [--json]
-  yah-llm-gateway chat --model <alias> --message <text> [options]
-  yah-llm-gateway chat --task <task> --message <text> [options]
+  sfh-llm-gateway serve [--port 8790] [--host 127.0.0.1] [--config config.json]
+  sfh-llm-gateway providers [--json] [query]
+  sfh-llm-gateway models [--json]
+  sfh-llm-gateway chat --model <alias> --message <text> [options]
+  sfh-llm-gateway chat --task <task> --message <text> [options]
 
 Options:
   --system <text>        System prompt for chat
@@ -54,16 +54,16 @@ Options:
 }
 
 async function serve(args) {
-  const port = Number(args.port || process.env.YAH_LLM_GATEWAY_PORT || 8790);
-  const host = String(args.host || process.env.YAH_LLM_GATEWAY_HOST || '127.0.0.1');
+  const port = Number(args.port || process.env.SFH_LLM_GATEWAY_PORT || 8790);
+  const host = String(args.host || process.env.SFH_LLM_GATEWAY_HOST || '127.0.0.1');
   const server = createServer({
     configFile: args.config ? String(args.config) : undefined,
     defaultProvider: String(
-      args['default-provider'] || process.env.YAH_LLM_GATEWAY_PROVIDER || ''
+      args['default-provider'] || process.env.SFH_LLM_GATEWAY_PROVIDER || ''
     ) || undefined,
   });
   server.listen(port, host, () => {
-    console.log(`yah-llm-gateway listening on http://${host}:${port}`);
+    console.log(`sfh-llm-gateway listening on http://${host}:${port}`);
     console.log(`providers: ${listProviders().length}`);
   });
 }

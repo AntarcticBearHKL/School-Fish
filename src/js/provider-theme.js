@@ -1,14 +1,14 @@
 'use strict';
 
-// Applies YAH's floating-window chrome to the embedded Provider runtime page:
+// Applies School Fish's floating-window chrome to the embedded Provider runtime page:
 // floating window controls, blank-area dragging / right-click close, maximized
 // state, and graceful fallback initials for provider logos.
 (function () {
   const body = document.body;
   if (!body) return;
-  const yah = window.yah || null;
+  const sfh = window.sfh || null;
   body.classList.add('provider-shell');
-  if (yah) body.classList.add('electron');
+  if (sfh) body.classList.add('electron');
 
   document.addEventListener('contextmenu', ev => ev.preventDefault());
 
@@ -29,16 +29,16 @@
   body.appendChild(controls);
 
   const closeWindow = () => {
-    if (yah?.close) yah.close();
+    if (sfh?.close) sfh.close();
     else window.close();
   };
   controls.querySelector('#provider-win-min').addEventListener('click', ev => {
     ev.stopPropagation();
-    yah?.minimize?.();
+    sfh?.minimize?.();
   });
   controls.querySelector('#provider-win-max').addEventListener('click', ev => {
     ev.stopPropagation();
-    yah?.maximize?.();
+    sfh?.maximize?.();
   });
   controls.querySelector('#provider-win-close').addEventListener('click', ev => {
     ev.stopPropagation();
@@ -46,14 +46,14 @@
   });
 
   function syncMaximized() {
-    if (!yah?.isMaximized) return;
-    Promise.resolve(yah.isMaximized()).then(maximized => {
+    if (!sfh?.isMaximized) return;
+    Promise.resolve(sfh.isMaximized()).then(maximized => {
       body.classList.toggle('window-maximized', !!maximized);
     }).catch(() => {});
   }
-  if (yah) {
+  if (sfh) {
     syncMaximized();
-    yah.onWindowActivity?.(syncMaximized);
+    sfh.onWindowActivity?.(syncMaximized);
   }
 
   /* ---------- blank-area drag + right-click close ---------- */
@@ -70,13 +70,13 @@
   let drag = null;
 
   function applyDrag() {
-    if (!drag || !drag.bounds || !yah?.moveWindow) return;
+    if (!drag || !drag.bounds || !sfh?.moveWindow) return;
     const nx = Math.round(drag.bounds.x + (drag.lastX - drag.startX));
     const ny = Math.round(drag.bounds.y + (drag.lastY - drag.startY));
     if (nx === drag.winX && ny === drag.winY) return;
     drag.winX = nx;
     drag.winY = ny;
-    yah.moveWindow(nx, ny);
+    sfh.moveWindow(nx, ny);
   }
 
   function scheduleDragMove() {
@@ -110,7 +110,7 @@
       }
       return;
     }
-    if (ev.button !== 0 || !yah?.moveWindow || !yah?.getWindowBounds || !surface || drag) return;
+    if (ev.button !== 0 || !sfh?.moveWindow || !sfh?.getWindowBounds || !surface || drag) return;
     drag = {
       pointerId: ev.pointerId,
       surface,
@@ -127,7 +127,7 @@
     ev.stopPropagation();
     body.classList.add('window-dragging');
     try { surface.setPointerCapture?.(ev.pointerId); } catch (_) {}
-    Promise.resolve(yah.getWindowBounds()).then(bounds => {
+    Promise.resolve(sfh.getWindowBounds()).then(bounds => {
       if (!drag || !bounds) return;
       drag.bounds = bounds;
       applyDrag();

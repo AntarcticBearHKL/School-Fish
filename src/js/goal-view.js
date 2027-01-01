@@ -6,8 +6,8 @@
 // (active and completed together) are sorted newest first, shown as compact
 // two-line rows that start collapsed, and older ones load via Load more.
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const api = YAH.api;
+  const SFH = (window.SFH = window.SFH || {});
+  const api = SFH.api;
 
   const viewEl = document.getElementById('goal-view');
   const projEl = document.getElementById('gv-proj');
@@ -19,7 +19,7 @@
 
   const PAGE_SIZE = 12;
 
-  const TAB_KEY = 'yah.goalView.tab';
+  const TAB_KEY = 'sfh.goalView.tab';
   const TAB_KEYS = ['merges', 'requirements', 'goals'];
   let activeTab = 'requirements';
   try {
@@ -39,7 +39,7 @@
 
   // Requirements start collapsed; only explicitly expanded requirement ids are
   // remembered in localStorage.
-  const EXPANDED_REQS_KEY = 'yah.goalView.expandedReqs';
+  const EXPANDED_REQS_KEY = 'sfh.goalView.expandedReqs';
   const expandedReqs = new Set();
   try {
     const saved = JSON.parse(localStorage.getItem(EXPANDED_REQS_KEY) || '[]');
@@ -86,7 +86,7 @@
   let renderedHtml = null;
 
   function currentProjectId() {
-    const state = YAH.state?.state || {};
+    const state = SFH.state?.state || {};
     return String(state.activeProjectId || state.conversation?.projectId || state.projects?.find(p => p.kind !== 'rhsi')?.id || state.projects?.[0]?.id || '');
   }
   function applyBoardPayload(res, keepLoaded = false) {
@@ -115,7 +115,7 @@
     if (statGoalEl) statGoalEl.textContent = `${goals.length} goals`;
   }
   function renderHtml() {
-    const renderer = YAH.goalBoardRender;
+    const renderer = SFH.goalBoardRender;
     if (!renderer) return '<div class="empty">Goal Board renderer unavailable</div>';
     return renderer.renderHtml(board, {
       activeTab,
@@ -202,7 +202,7 @@
       loadingMore = false;
       renderedHtml = null;
       notice = '';
-      const project = (YAH.state?.state?.projects || []).find(item => item.id === pid);
+      const project = (SFH.state?.state?.projects || []).find(item => item.id === pid);
       if (projEl) {
         projEl.textContent = project?.name || '';
         projEl.hidden = !project?.name;
@@ -269,10 +269,10 @@
   });
 
   setInterval(() => {
-    if (visible) YAH.dom.refreshElapsedTimes(scrollEl);
+    if (visible) SFH.dom.refreshElapsedTimes(scrollEl);
   }, 1000);
 
-  YAH.goalView = {
+  SFH.goalView = {
     render,
     refresh,
     setVisible,

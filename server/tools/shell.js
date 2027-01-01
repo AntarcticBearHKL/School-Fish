@@ -16,7 +16,7 @@ const { isHarbor, parseTimeoutMs, runHarborShell } = require('./harbor-bridge');
 function writeTempScript(extension, body, bom = false) {
   let root = '';
   try { root = sandbox.scratchRoot(); } catch (_) { root = ''; }
-  const dir = fs.mkdtempSync(path.join(root || os.tmpdir(), 'yah-shell-'));
+  const dir = fs.mkdtempSync(path.join(root || os.tmpdir(), 'sfh-shell-'));
   const file = path.join(dir, `run.${extension}`);
   fs.writeFileSync(file, `${bom ? '\uFEFF' : ''}${body}`, 'utf8');
   return { dir, file };
@@ -173,7 +173,7 @@ function cancelledBatch(commands) {
   const list = commands.length ? commands : [''];
   const subResults = list.map(command => ({ command, ok: true, output: 'command cancelled', durationMs: 0 }));
   const text = subResults.map((result, index) => `[${index + 1}/${subResults.length}] ${result.command}\n${result.output}`).join('\n\n');
-  return { __yahShellBatch: true, text: truncate(text), subResults, durationMs: 0 };
+  return { __sfhShellBatch: true, text: truncate(text), subResults, durationMs: 0 };
 }
 
 const shell = {
@@ -250,7 +250,7 @@ const shell = {
       return `${head}\n${result.ok !== false ? result.output : `shell error: ${result.error}`}`;
     }).join('\n\n');
     return {
-      __yahShellBatch: true,
+      __sfhShellBatch: true,
       text: truncate(text),
       subResults: results.map(result => ({
         command: result.command,

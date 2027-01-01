@@ -1,13 +1,13 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const dom = YAH.dom;
-  const api = YAH.api;
+  const SFH = (window.SFH = window.SFH || {});
+  const dom = SFH.dom;
+  const api = SFH.api;
   const esc = dom.esc;
   const params = new URLSearchParams(location.search);
   const mode = params.get('window');
-  YAH.perf?.mark?.('window-js-start');
+  SFH.perf?.mark?.('window-js-start');
 
   const subrail = document.getElementById('subrail');
   const subcontent = document.getElementById('subcontent');
@@ -27,14 +27,14 @@
 
   function signalWindowReady(extra = {}) {
     try {
-      if (YAH.perf?.contentReady) { YAH.perf.contentReady(extra); return; }
-      window.yah?.contentReady?.({ page: mode || 'window', extra });
+      if (SFH.perf?.contentReady) { SFH.perf.contentReady(extra); return; }
+      window.sfh?.contentReady?.({ page: mode || 'window', extra });
     } catch (_) {}
   }
 
   /* ---------------- shared window chrome ---------------- */
   function setupChrome() {
-    if (window.yah || params.get('shell') === 'electron') document.body.classList.add('electron');
+    if (window.sfh || params.get('shell') === 'electron') document.body.classList.add('electron');
     if (mode === 'tools' || mode === 'provider' || mode === 'env' || mode === 'settings' || mode === 'report' || mode === 'agent-config' || mode === 'sandbox' || mode === 'work-memory' || mode === 'goal-board') {
       document.getElementById('app')?.classList.add('solo');
     }
@@ -57,7 +57,7 @@
       document.getElementById('app')?.classList.add('reportwin');
     }
     const syncMaximized = () => {
-      Promise.resolve(window.yah?.isMaximized?.()).then(maximized => {
+      Promise.resolve(window.sfh?.isMaximized?.()).then(maximized => {
         const next = !!maximized;
         if (document.body.classList.contains('window-maximized') === next) return;
         document.body.classList.toggle('window-maximized', next);
@@ -65,12 +65,12 @@
       }).catch(() => {});
     };
     syncMaximized();
-    window.yah?.onWindowActivity?.(syncMaximized);
+    window.sfh?.onWindowActivity?.(syncMaximized);
     const closeBtn = document.getElementById('win-close');
-    document.getElementById('win-min')?.addEventListener('click', () => window.yah?.minimize?.());
-    document.getElementById('win-max')?.addEventListener('click', () => window.yah?.maximize?.());
+    document.getElementById('win-min')?.addEventListener('click', () => window.sfh?.minimize?.());
+    document.getElementById('win-max')?.addEventListener('click', () => window.sfh?.maximize?.());
     closeBtn?.addEventListener('click', () => {
-      if (window.yah?.close) window.yah.close();
+      if (window.sfh?.close) window.sfh.close();
       else window.close();
     });
     document.addEventListener('contextmenu', ev => ev.preventDefault());
@@ -79,8 +79,8 @@
 
   function openBlockWindow(blockId, conversationId, projectId) {
     if (!blockId) return;
-    if (window.yah?.openBlockWindow) {
-      window.yah.openBlockWindow({ blockId, conversationId: conversationId || '', projectId: projectId || '' }).catch(() => {});
+    if (window.sfh?.openBlockWindow) {
+      window.sfh.openBlockWindow({ blockId, conversationId: conversationId || '', projectId: projectId || '' }).catch(() => {});
       return;
     }
     const q = `window=block&blockId=${encodeURIComponent(blockId)}&conversationId=${encodeURIComponent(conversationId || '')}&projectId=${encodeURIComponent(projectId || '')}`;
@@ -662,7 +662,7 @@
       // Fast first paint from the main window's in-memory snapshot (IPC seed).
       // The HTTP refresh below then fills calls/chainStats/conversation.
       try {
-        const seed = window.yah?.getWindowSeed ? await window.yah.getWindowSeed(`block:${blockId}`) : null;
+        const seed = window.sfh?.getWindowSeed ? await window.sfh.getWindowSeed(`block:${blockId}`) : null;
         if (seed?.block) {
           block = seed.block;
           conv = seed.conversation || null;
@@ -737,7 +737,7 @@
     api.subscribeEvents(event => {
       if (!block) return;
       if (event.type === 'block-stream' && event.blockId === blockId) {
-        YAH.dom.applyBlockStream(block, event);
+        SFH.dom.applyBlockStream(block, event);
         scheduleStreamRebuild();
       } else if (event.type === 'block' && event.block?.id === blockId) {
         const next = event.block;
@@ -1689,7 +1689,7 @@
     (async () => {
       let seeded = false;
       try {
-        const seed = window.yah?.getWindowSeed ? await window.yah.getWindowSeed(`report:${blockId}`) : null;
+        const seed = window.sfh?.getWindowSeed ? await window.sfh.getWindowSeed(`report:${blockId}`) : null;
         const text = String(seed?.block?.result || '').trim();
         if (text) { paintReport(seed.block); seeded = true; }
       } catch (_) { seeded = false; }
@@ -2118,7 +2118,7 @@
             <button class="flat-btn" id="settings-gitbash-check" type="button">Check for updates</button>
           </div>
           <p class="settings-hint" id="settings-gitbash-latest">Checking the latest official version…</p>
-          <p class="settings-hint">On Windows, YAH always uses the official Git Bash bundled with the app (<code>vendor/git-bash</code>) and no longer reads or configures the system Git / shell.</p>
+          <p class="settings-hint">On Windows, School Fish always uses the official Git Bash bundled with the app (<code>vendor/git-bash</code>) and no longer reads or configures the system Git / shell.</p>
         </section>
         <div class="provider-actions">
           <span class="provider-status" id="settings-status"></span>
@@ -2160,8 +2160,8 @@
     const systemOrchBtn = document.getElementById('settings-agent-orch');
     const openSystemAgentConfig = agentId => {
       const id = agentId === 'orch' ? 'orch' : 'worker';
-      if (window.yah?.openAgentConfigWindow) {
-        Promise.resolve(window.yah.openAgentConfigWindow({ scope: 'system', agentId: id })).catch(() => {});
+      if (window.sfh?.openAgentConfigWindow) {
+        Promise.resolve(window.sfh.openAgentConfigWindow({ scope: 'system', agentId: id })).catch(() => {});
         return;
       }
       window.open(`/window.html?window=agent-config&scope=system&agentId=${id}`, '_blank', 'popup=yes,width=1180,height=700');
@@ -2524,7 +2524,7 @@
     let notice = '';
     let renderedHtml = null;
 
-    const TAB_KEY = 'yah.goalWindow.tab';
+    const TAB_KEY = 'sfh.goalWindow.tab';
     const TAB_KEYS = ['merges', 'requirements', 'goals'];
     let activeTab = 'requirements';
     try {
@@ -2542,7 +2542,7 @@
       paint();
     }
 
-    const EXPANDED_REQS_KEY = 'yah.goalWindow.expandedReqs';
+    const EXPANDED_REQS_KEY = 'sfh.goalWindow.expandedReqs';
     const expandedReqs = new Set();
     try {
       const saved = JSON.parse(localStorage.getItem(EXPANDED_REQS_KEY) || '[]');
@@ -2580,7 +2580,7 @@
       };
     }
     function renderHtml() {
-      const renderer = YAH.goalBoardRender;
+      const renderer = SFH.goalBoardRender;
       if (!renderer) return '<div class="empty">Goal Board renderer unavailable</div>';
       return renderer.renderHtml(board, {
         activeTab,
@@ -2685,7 +2685,7 @@
       }
     });
 
-    setInterval(() => YAH.dom.refreshElapsedTimes(scrollEl), 1000);
+    setInterval(() => SFH.dom.refreshElapsedTimes(scrollEl), 1000);
     api.subscribeEvents(event => {
       if (!event || !event.type) return;
       if (event.type === 'goals' || event.type === 'report') {
@@ -2711,14 +2711,14 @@
 
   setupChrome();
   renderSkeleton();
-  YAH.perf?.mark?.('skeleton-rendered');
-  YAH.perf?.paint?.('first-paint');
+  SFH.perf?.mark?.('skeleton-rendered');
+  SFH.perf?.paint?.('first-paint');
   if (mode === 'block') initBlockWindow();
   else if (mode === 'work-memory') initWorkMemoryWindow();
   else if (mode === 'goal-board') initGoalBoardWindow();
   else if (mode === 'agent-config') {
     document.title = 'Agent';
-    if (YAH.agentConfigWindow) YAH.agentConfigWindow.init();
+    if (SFH.agentConfigWindow) SFH.agentConfigWindow.init();
     else { renderEmpty('?'); signalWindowReady(); }
   } else if (mode === 'tools') initToolsWindow();
   else if (mode === 'settings') initSettingsWindow();

@@ -3,7 +3,7 @@
 // Publishing a canvas branch into a user-selected project branch. Canvas /
 // task worktrees never merge into project branches automatically; only this
 // explicit publish action does. Target branches are local branches (usually
-// main/dev), excluding YAH internal yah/* worktree branches.
+// main/dev), excluding SFH internal sfh/* worktree branches.
 const fs = require('node:fs');
 const path = require('node:path');
 const store = require('./store');
@@ -71,7 +71,7 @@ function publishConversation(conversationId, targetBranchInput) {
   const targetBranch = String(targetBranchInput || '').trim();
   if (!targetBranch) throw Object.assign(new Error('Please select a target branch to publish to'), { status: 400 });
   if (targetBranch === canvasBranch) throw Object.assign(new Error('Target branch cannot be the current canvas branch'), { status: 400 });
-  if (!internalBranchesFilter(targetBranch)) throw Object.assign(new Error('Cannot publish directly to a YAH internal worktree branch'), { status: 400 });
+  if (!internalBranchesFilter(targetBranch)) throw Object.assign(new Error('Cannot publish directly to a School Fish internal worktree branch'), { status: 400 });
   const project = store.getProject(conv.projectId);
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const workspace = projectLayout.workspaceDirFor(project);
@@ -99,7 +99,7 @@ function publishConversation(conversationId, targetBranchInput) {
     }
     const beforeOid = gitOps.revParse(checkoutPath, 'HEAD');
     const merged = gitOps.mergeInto(checkoutPath, canvasBranch, {
-      message: `YAH: Publish workspace ${conv.title || conv.id} (${canvasBranch}) to ${targetBranch}`,
+      message: `SFH: Publish workspace ${conv.title || conv.id} (${canvasBranch}) to ${targetBranch}`,
     });
     if (merged.conflict) {
       try { gitOps.abortMerge(checkoutPath); } catch (_) {}

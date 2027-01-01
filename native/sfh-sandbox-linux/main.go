@@ -278,14 +278,14 @@ func runSandboxed(spec sandboxSpec) (int, error) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: yah-sandbox <run|cleanup|version> [--spec file]")
+		fmt.Fprintln(os.Stderr, "usage: sfh-sandbox <run|cleanup|version> [--spec file]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
 	args := os.Args[2:]
 	switch cmd {
 	case "version":
-		printJSON(map[string]any{"ok": true, "helper": "yah-sandbox", "platform": "linux", "version": "1.0.0"})
+		printJSON(map[string]any{"ok": true, "helper": "sfh-sandbox", "platform": "linux", "version": "1.0.0"})
 	case "cleanup":
 		printJSON(map[string]any{"ok": true})
 	case "prepare":
@@ -300,12 +300,12 @@ func main() {
 		spec, err := readSpecFile(*specPath)
 		if err != nil {
 			printJSON(map[string]any{"ok": false, "error": err.Error()})
-			fmt.Fprintln(os.Stderr, "[yah-sandbox] "+err.Error())
+			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+err.Error())
 			os.Exit(125)
 		}
 		code, err := runSandboxed(spec)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "[yah-sandbox] "+err.Error())
+			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+err.Error())
 			if code == 0 {
 				code = 125
 			}

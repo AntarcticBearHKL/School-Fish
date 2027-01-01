@@ -1,6 +1,6 @@
 'use strict';
 
-// RHSI is YAH's self-inspection project. Its workspace is the YAH install
+// RHSI is School Fish's self-inspection project. Its workspace is the School Fish install
 // root, and every normal project gets a paired RHSI task. RHSI conversations
 // carry a scope: 'global' or a normal project id.
 const path = require('node:path');

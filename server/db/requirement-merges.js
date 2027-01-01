@@ -94,7 +94,7 @@ function branchesForGoal(goal) {
 }
 
 function isNonCodeGoal(goal) {
-  // Design artifacts live in YAH data storage; Analyze Requirement is pure
+  // Design artifacts live in SFH data storage; Analyze Requirement is pure
   // planning. Neither contributes a git branch to the requirement merge.
   return !!(goal?.design || String(goal?.title || '') === 'Analyze Requirement');
 }

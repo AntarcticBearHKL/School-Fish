@@ -16,9 +16,9 @@ const store = require('./store');
 const events = require('./engine/events');
 const featurePrompts = require('./feature-prompts');
 
-const HEARTBEAT_INTERVAL_MS = Math.max(3000, Number(process.env.YAH_GOAL_HEARTBEAT_MS) || 12000);
-const WAKE_COOLDOWN_MS = Math.max(1000, Number(process.env.YAH_GOAL_WAKE_COOLDOWN_MS) || 45000);
-const LEASE_MS = Math.max(60000, Number(process.env.YAH_GOAL_LEASE_MS) || 30 * 60 * 1000);
+const HEARTBEAT_INTERVAL_MS = Math.max(3000, Number(process.env.SFH_GOAL_HEARTBEAT_MS) || 12000);
+const WAKE_COOLDOWN_MS = Math.max(1000, Number(process.env.SFH_GOAL_WAKE_COOLDOWN_MS) || 45000);
+const LEASE_MS = Math.max(60000, Number(process.env.SFH_GOAL_LEASE_MS) || 30 * 60 * 1000);
 const MAX_IDLE_REMINDERS = 3;
 
 let timer = null;
@@ -67,7 +67,7 @@ function heartbeatMessage({ openGoals, myDoing, reminder, chain = null, project 
     projectName: project?.name || '',
     workspaceTitle: chain?.conversationTitle || '',
     chainId: chain?.chainId || '',
-    chainBranch: chain?.worktreeBranch || (chain?.worktreeId ? `yah/${chain.worktreeId}` : ''),
+    chainBranch: chain?.worktreeBranch || (chain?.worktreeId ? `sfh/${chain.worktreeId}` : ''),
     reminder: reminder ? 'true' : 'false',
     openGoalCount: open.length,
     openGoals: formatGoals(open),

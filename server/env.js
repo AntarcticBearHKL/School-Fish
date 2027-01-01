@@ -66,7 +66,7 @@ function defaultEnvForProject(project) {
     { key: 'platform', value: process.platform },
     // Main development branch used when creating a new canvas worktree.
     // Defaults to main; can be changed to dev or any existing branch.
-    { key: 'YAH_MAIN_BRANCH', value: 'main' },
+    { key: 'SFH_MAIN_BRANCH', value: 'main' },
   ];
 }
 

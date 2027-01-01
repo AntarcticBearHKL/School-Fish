@@ -19,7 +19,7 @@ const MAX_EVAL = 20_000;
 const MAX_LOG = 300;
 const MAX_REQUESTS = 300;
 const CDP_TIMEOUT = 15_000;
-const STATE_FILE = path.join(os.tmpdir(), 'yah-browser-state.json');
+const STATE_FILE = path.join(os.tmpdir(), 'sfh-browser-state.json');
 
 const ACTIONS = new Set([
   'launch',
@@ -215,7 +215,7 @@ function localAppData() {
 function chromeCandidates(channel) {
   const local = localAppData();
   const chrome = [
-    process.env.YAH_CHROME_PATH,
+    process.env.SFH_CHROME_PATH,
     process.env.CHROME_PATH,
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
@@ -267,7 +267,7 @@ function findChrome(channel = 'chrome') {
     }
   }
   throw new Error(
-    `Chrome/Edge was not found. Set YAH_CHROME_PATH or pass channel "chrome"/"edge". ` +
+    `Chrome/Edge was not found. Set SFH_CHROME_PATH or pass channel "chrome"/"edge". ` +
       `Tried: ${chromeCandidates(channel).join(', ')}`
   );
 }
@@ -275,7 +275,7 @@ function findChrome(channel = 'chrome') {
 function resolveProfile(value) {
   const base = activeCacheDir
     ? path.join(activeCacheDir, 'chrome', 'profile')
-    : path.join(localAppData(), 'YAH', 'chrome-profile');
+    : path.join(localAppData(), 'SFH', 'chrome-profile');
   const raw = String(value || '').trim();
   let dir;
   if (!raw) {
@@ -283,7 +283,7 @@ function resolveProfile(value) {
   } else if (raw.toLowerCase() === 'temp') {
     dir = activeCacheDir
       ? path.join(activeCacheDir, 'chrome', 'temp-profile')
-      : path.join(os.tmpdir(), 'yah-chrome-profile');
+      : path.join(os.tmpdir(), 'sfh-chrome-profile');
   } else if (path.isAbsolute(raw)) {
     dir = raw;
   } else {
@@ -1379,7 +1379,7 @@ async function screenshotAction(args, context) {
   if (!result.data) throw new Error('screenshot returned no data');
   const dir = activeCacheDir
     ? path.join(activeCacheDir, 'screenshots')
-    : path.join(os.tmpdir(), 'yah-browser');
+    : path.join(os.tmpdir(), 'sfh-browser');
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   let output = String(args.path || '').trim();
@@ -1742,7 +1742,7 @@ async function consoleAction(args) {
     entries: items,
     attachedAt: new Date(entry.attachedAt).toISOString(),
     note:
-      'Console output is captured while YAH is attached to this tab. Reload the page after opening it to capture earlier startup messages.',
+      'Console output is captured while School Fish is attached to this tab. Reload the page after opening it to capture earlier startup messages.',
   });
 }
 
@@ -1966,7 +1966,7 @@ async function chromeTool(args = {}, context = null) {
   if (blockId) {
     processGuard.registerCleanup(blockId, CLEANUP_KEY, () => closeChromeForBlock(blockId));
   }
-  // One shared, YAH-managed browser per project: ignore custom port/profile so
+  // One shared, School Fish-managed browser per project: ignore custom port/profile so
   // parallel Blocks cannot create competing Chrome instances.
   const nextArgs = { ...(args || {}) };
   delete nextArgs.port;
@@ -2021,7 +2021,7 @@ async function chromeTool(args = {}, context = null) {
   });
 }
 
-// Server startup cleanup: when no task Block is active, any still-running YAH
+// Server startup cleanup: when no task Block is active, any still-running School Fish
 // Chrome is orphaned from a previous server/browser leak and is closed.
 async function closeOrphanBrowser() {
   const port = state.port || DEFAULT_PORT;

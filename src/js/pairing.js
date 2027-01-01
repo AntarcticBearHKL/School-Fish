@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
   const overlay = document.getElementById('pair-overlay');
   const qrImg = document.getElementById('pair-qr');
   const statusEl = document.getElementById('pair-status');
@@ -105,5 +105,5 @@
     }
   }, true);
 
-  YAH.pairing = { open: openModal, close: closeModal, reload: loadPairing };
+  SFH.pairing = { open: openModal, close: closeModal, reload: loadPairing };
 })();

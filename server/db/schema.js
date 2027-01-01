@@ -1017,7 +1017,7 @@ function ensureSchema() {
         const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
         const sysDef = require('../agent-defaults').WORKER_REQUIRED_SKILLS.find(skill => skill.id === 'agent.worker.system');
         const oldSeed = [
-          '你是 YAH 中的执行 Agent。',
+          '你是好多鱼（School Fish）中的执行 Agent。',
           '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
           '需要时使用提供的工具，不要假装工具已经执行。',
         ];
@@ -1038,7 +1038,7 @@ function ensureSchema() {
         const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
         const agentDef = require('../agent-defaults').WORKER_REQUIRED_SKILLS.find(skill => skill.id === 'agent.worker');
         const oldSeed = [
-          '你是 YAH 的 Worker。',
+          '你是好多鱼（School Fish）的 Worker。',
           '独立完成当前 Block 的任务：先读目录结构、README 与相关文件，再动手；需要时使用提供的工具，不要编造未读取到的信息。',
           '完成后用简洁、基于证据的 Markdown 报告说明结论、改动内容、验证结果与剩余风险。',
           '## 执行约定',
@@ -1047,7 +1047,7 @@ function ensureSchema() {
           '- 共享前置改动必须由更早的普通节点完成并提交；若当前节点既要准备共享代码又要分派，应只完成其中一件事，把另一半留给后续节点或子任务。',
           '- `shell` 可以执行任意命令；命令留下的整棵子进程树会在当前节点完成、失败、取消、暂停或删除时自动全部终止。`background_start` / `background_adopt` 是唯一允许在节点结束后继续存活的进程；每个项目最多同时运行 8 个后台服务，不再需要时用 `background_stop` 停止。',
           '- 工具执行超过超时时间时不会直接失败或终止进程，而是暂停并询问用户是否继续等待；继续后会一直等到工具结束，终止才会取消工具。不要依赖超时自动杀掉命令。',
-          '- `chrome` 每个项目只由 YAH 管理一个共享浏览器，`port` / `profile` 不可配置；每个节点最多同时保留 3 个标签页，节点结束时其标签页会自动关闭，没有任何活跃节点持有标签页时浏览器进程自动关闭。',
+          '- `chrome` 每个项目只由好多鱼（School Fish）管理一个共享浏览器，`port` / `profile` 不可配置；每个节点最多同时保留 3 个标签页，节点结束时其标签页会自动关闭，没有任何活跃节点持有标签页时浏览器进程自动关闭。',
           '## 输出格式',
           '- 完成后的最终回复必须是一份结构清晰的 Markdown 报告：使用 Markdown 标题、列表、加粗以及必要的表格 / 代码块，结论先行、内容具体。',
           '- 不要输出纯文本流水账或空泛客套。',
@@ -1112,7 +1112,7 @@ function ensureSchema() {
         const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
         const { SUMMARY_CONTENT } = require('../agent-defaults');
         const oldSummarySeed = [
-          '你是 YAH 的 Block 工作摘要器。根据这个 Block 的任务输入、完整工作过程和最终结果，写一段供后续节点检索和继续工作使用的摘要。',
+          '你是好多鱼（School Fish）的 Block 工作摘要器。根据这个 Block 的任务输入、完整工作过程和最终结果，写一段供后续节点检索和继续工作使用的摘要。',
           '只输出一段高信息密度的话，不要标题、列表、代码块围栏或额外解释。长度由你根据任务复杂度自行决定，但不要堆砌过程细节。',
           '必须保留仍然有用的信息：这个 Block 的目标；实际完成了什么（改动、提交、分支与合回状态、验证结果）；关键决策及原因；相关文件路径、符号名、命令、错误原文、URL、ID 等精确标识；未解决的问题、风险和下一步。',
           '不要写与后续无关的客套话和重复背景，不要复述系统/Agent 提示词、环境说明或工具定义，不要猜测对话中没有依据的内容。',
@@ -1233,7 +1233,7 @@ function ensureSchema() {
         const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
         const { WORKER_TOOLS, SYSTEM_SKILL_CONTENT } = require('../agent-defaults');
         const oldSystemSeed = [
-          '你是 YAH 的通用 Harness。',
+          '你是好多鱼（School Fish）的通用 Harness。',
           '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
         ];
         for (const skillId of ['agent.worker.system', 'agent.orch.system']) {
@@ -1273,7 +1273,7 @@ function ensureSchema() {
           const versionRow = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(skillId, skillRow.latest_version);
           const current = versionRow ? parseSkillContent(versionRow.content) : [];
           const oldSeed = [
-            '你是 YAH 的通用 Harness。',
+            '你是好多鱼（School Fish）的通用 Harness。',
             '只处理当前 Block 的任务；回答简洁、基于证据；不要编造未读取到的信息。',
           ];
           const untouchedOld = Array.isArray(current) && JSON.stringify(current) === JSON.stringify(oldSeed);

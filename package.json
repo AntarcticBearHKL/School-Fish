@@ -1,8 +1,8 @@
 {
-  "name": "yah",
-  "productName": "YAH - Yet Another Harness",
+  "name": "sfh",
+  "productName": "School Fish",
   "version": "0.4.0",
-  "description": "YAH - Yet Another Harness, a modular block-based agent harness",
+  "description": "School Fish (好多鱼) - a modular block-based agent harness",
   "main": "src/main.js",
   "private": true,
   "license": "MIT",
@@ -10,8 +10,8 @@
     "start": "electron .",
     "dev": "electron . --dev",
     "server": "node server/index.js",
-    "gateway:serve": "node llm-gateway/bin/yah-llm-gateway.js serve",
-    "gateway:providers": "node llm-gateway/bin/yah-llm-gateway.js providers"
+    "gateway:serve": "node llm-gateway/bin/sfh-llm-gateway.js serve",
+    "gateway:providers": "node llm-gateway/bin/sfh-llm-gateway.js providers"
   },
   "devDependencies": {
     "electron": "^45.3.0"

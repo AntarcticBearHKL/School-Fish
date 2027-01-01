@@ -5,8 +5,8 @@
 // the parent window about the selection (text, CSS selector and viewport rect)
 // so the parent can attach an annotation to the review feedback.
 const ANNOTATE_SCRIPT = `(function () {
-  if (window.__yahDesignAnnotate) return;
-  window.__yahDesignAnnotate = true;
+  if (window.__sfhDesignAnnotate) return;
+  window.__sfhDesignAnnotate = true;
   function cssEscape(value) {
     var text = String(value == null ? '' : value);
     if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(text);
@@ -47,7 +47,7 @@ const ANNOTATE_SCRIPT = `(function () {
     if (!el) return;
     try {
       window.parent.postMessage({
-        source: 'yah-design-annotation',
+        source: 'sfh-design-annotation',
         type: 'selection',
         text: text.slice(0, 600),
         selector: selectorFor(el).slice(0, 500),
@@ -63,7 +63,7 @@ const ANNOTATE_SCRIPT = `(function () {
   document.addEventListener('mouseup', function () { setTimeout(reportSelection, 10); });
   document.addEventListener('keyup', function (ev) { if (ev && ev.shiftKey) setTimeout(reportSelection, 10); });
   window.addEventListener('message', function (ev) {
-    if (ev && ev.data && ev.data.type === 'yah-design-clear-selection') {
+    if (ev && ev.data && ev.data.type === 'sfh-design-clear-selection') {
       try { window.getSelection().removeAllRanges(); } catch (_) {}
     }
   });
@@ -71,7 +71,7 @@ const ANNOTATE_SCRIPT = `(function () {
 
 function injectAnnotationScript(html) {
   const source = String(html || '');
-  const tag = `<script data-yah-design-annotate>${ANNOTATE_SCRIPT}<\/script>`;
+  const tag = `<script data-sfh-design-annotate>${ANNOTATE_SCRIPT}<\/script>`;
   const lower = source.toLowerCase();
   const index = lower.lastIndexOf('</body>');
   if (index >= 0) return `${source.slice(0, index)}${tag}${source.slice(index)}`;

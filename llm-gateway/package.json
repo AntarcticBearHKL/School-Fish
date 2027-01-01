@@ -1,16 +1,16 @@
 {
-  "name": "yah-llm-gateway",
+  "name": "sfh-llm-gateway",
   "version": "1.0.0",
-  "description": "Standalone multi-provider LLM gateway that normalizes every provider stream into YAH's canonical chat format.",
+  "description": "Standalone multi-provider LLM gateway that normalizes every provider stream into School Fish's canonical chat format.",
   "private": true,
   "type": "commonjs",
   "main": "src/index.js",
   "bin": {
-    "yah-llm-gateway": "bin/yah-llm-gateway.js"
+    "sfh-llm-gateway": "bin/sfh-llm-gateway.js"
   },
   "scripts": {
-    "start": "node bin/yah-llm-gateway.js serve",
-    "providers": "node bin/yah-llm-gateway.js providers"
+    "start": "node bin/sfh-llm-gateway.js serve",
+    "providers": "node bin/sfh-llm-gateway.js providers"
   },
   "engines": {
     "node": ">=20"

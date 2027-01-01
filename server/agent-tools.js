@@ -3,7 +3,7 @@
 // Per-Agent custom Python tools. Each Agent owns <dataDir>/agent/<agentId>/tools/.
 // Every non-underscore .py file in that directory becomes a callable tool for
 // that Agent only (never for other Agents). A file may start with a metadata
-// header `# yah-tool: {"name":...,"description":...,"parameters":{...}}`;
+// header `# sfh-tool: {"name":...,"description":...,"parameters":{...}}`;
 // without it the sanitized file name is the tool name, the first docstring
 // line is the description, and the schema takes no arguments.
 //
@@ -26,7 +26,7 @@ const MAX_DESCRIPTION = 2000;
 const MAX_PARAMS_JSON = 32 * 1024;
 const MAX_STDOUT_BYTES = 2 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
-const HEADER_PREFIX = '# yah-tool:';
+const HEADER_PREFIX = '# sfh-tool:';
 const CUSTOM_TIMEOUT_MS = 60000;
 
 function toolsDir(agentId) {
@@ -97,7 +97,7 @@ function parseToolFile(filePath) {
   let description = '';
   let parameters = { type: 'object', properties: {} };
   const head = content.slice(0, 8192);
-  const match = head.match(/^\s*#\s*yah-tool\s*:\s*(\{.*\})\s*$/m);
+  const match = head.match(/^\s*#\s*sfh-tool\s*:\s*(\{.*\})\s*$/m);
   if (match) {
     try {
       const meta = JSON.parse(match[1]);
@@ -224,7 +224,7 @@ function existingDir(ctx) {
 }
 
 function pythonCandidates() {
-  const configured = String(process.env.YAH_PYTHON || '').trim();
+  const configured = String(process.env.SFH_PYTHON || '').trim();
   const list = [];
   if (configured) list.push({ cmd: configured, args: [] });
   if (process.platform === 'win32') {
@@ -316,13 +316,13 @@ function executeCustomTool(agentId, tool, args, ctx) {
     ...process.env,
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
-    YAH_AGENT_ID: String(agentId || ''),
-    YAH_TOOL_NAME: tool.name,
-    YAH_AGENT_TOOLS_DIR: toolsDir(agentId),
-    YAH_WORKSPACE: cwd,
-    YAH_BLOCK_ID: String(ctx?.blockId || ''),
-    YAH_CONVERSATION_ID: String(ctx?.conversationId || ''),
-    YAH_PROJECT_ID: String(ctx?.projectId || ''),
+    SFH_AGENT_ID: String(agentId || ''),
+    SFH_TOOL_NAME: tool.name,
+    SFH_AGENT_TOOLS_DIR: toolsDir(agentId),
+    SFH_WORKSPACE: cwd,
+    SFH_BLOCK_ID: String(ctx?.blockId || ''),
+    SFH_CONVERSATION_ID: String(ctx?.conversationId || ''),
+    SFH_PROJECT_ID: String(ctx?.projectId || ''),
   };
   const input = JSON.stringify(args && typeof args === 'object' ? args : {});
   return runPython(pythonCandidates(), 0, tool.path, cwd, env, input, ctx?.signal, ctx, String(ctx?.blockId || ''));

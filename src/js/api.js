@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
 
   async function request(method, path, body, requestOptions = null) {
     const options = { method, headers: {}, ...(requestOptions || {}) };
@@ -182,5 +182,5 @@
     },
   };
 
-  YAH.api = api;
+  SFH.api = api;
 })();

@@ -96,7 +96,7 @@ function normalizeToolOutcome(value, startedAt) {
   if (value && typeof value === 'object' && value.__timeout) {
     return { ok: false, errorKind: 'timeout', error: value.error || 'tool timed out', output: '', durationMs };
   }
-  if (value && typeof value === 'object' && value.__yahShellBatch === true) {
+  if (value && typeof value === 'object' && value.__sfhShellBatch === true) {
     return {
       ok: true,
       output: tools.truncate(String(value.text || '')),

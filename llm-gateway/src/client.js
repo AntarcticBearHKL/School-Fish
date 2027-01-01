@@ -13,7 +13,7 @@ function parseBlock(block) {
   return { event, data: data.join('\n') };
 }
 
-async function streamYahChat({
+async function streamSfhChat({
   endpoint = 'http://127.0.0.1:8790',
   request,
   onEvent,
@@ -70,5 +70,5 @@ async function streamYahChat({
 }
 
 module.exports = {
-  streamYahChat,
+  streamSfhChat,
 };

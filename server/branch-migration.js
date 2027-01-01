@@ -1,10 +1,10 @@
 'use strict';
 
 // One-time idempotent migration to the unified hierarchical branch names:
-//   workspace / Main Chain: yah/ws/<workspaceId>
-//   work chain:             yah/ch/<workspaceId>/<chainWorktreeId>
-//   worker task:            yah/wk/<workspaceId>/<chainWorktreeId>/<workerWorktreeId>
-// Existing legacy branches yah-ws/<id> and yah/<6char> are renamed in place
+//   workspace / Main Chain: sfh/ws/<workspaceId>
+//   work chain:             sfh/ch/<workspaceId>/<chainWorktreeId>
+//   worker task:            sfh/wk/<workspaceId>/<chainWorktreeId>/<workerWorktreeId>
+// Existing legacy branches sfh-ws/<id> and sfh/<6char> are renamed in place
 // and Block inputMeta.worktreeBranch / chainRootId / workspaceId are updated.
 
 const fs = require('node:fs');
@@ -67,7 +67,7 @@ function checkedOutBranches(repoDir) {
   return set;
 }
 
-// Delete legacy flat branches (yah/<6char>, yah-ws/<id>) that are no longer
+// Delete legacy flat branches (sfh/<6char>, sfh-ws/<id>) that are no longer
 // checked out anywhere in the repo. Metadata has already been migrated, so any
 // remaining legacy branch is an orphan left behind by an old merged worker.
 function cleanupLegacyBranches(repoDir, removed) {
@@ -79,7 +79,7 @@ function cleanupLegacyBranches(repoDir, removed) {
   for (const raw of refs.out.split(/\r?\n/)) {
     const branch = raw.trim();
     if (!branch) continue;
-    const legacy = /^yah\/[a-z0-9]{6}$/.test(branch) || branch.startsWith('yah-ws/');
+    const legacy = /^sfh\/[a-z0-9]{6}$/.test(branch) || branch.startsWith('sfh-ws/');
     if (!legacy || checkedOut.has(branch)) continue;
     if (git(repoDir, ['branch', '-D', branch]).ok) {
       count += 1;
@@ -109,7 +109,7 @@ function migrate() {
       const wsDir = projectLayout.conversationWorkspaceDir(project, conversation, projects);
       if (wsDir && fs.existsSync(wsDir)) cleanupRepos.add(wsDir);
       const wsBranch = projectLayout.conversationWorkspaceBranch(conversation);
-      const oldWsBranch = `yah-ws/${conv.id}`;
+      const oldWsBranch = `sfh-ws/${conv.id}`;
       const branchMap = new Map();
       branchMap.set(oldWsBranch, wsBranch);
 
@@ -131,9 +131,9 @@ function migrate() {
       for (const root of rootAgents) {
         const wid = String(root.inputMeta?.worktreeId || '').trim();
         if (!wid) continue;
-        const oldBranch = String(root.inputMeta?.worktreeBranch || `yah/${wid}`);
-        const semantic = oldBranch.startsWith('yah/req/') || oldBranch.startsWith('yah/pending/') || oldBranch.startsWith('yah/task/');
-        const newBranch = semantic ? oldBranch : `yah/ch/${conv.id}/${wid}`;
+        const oldBranch = String(root.inputMeta?.worktreeBranch || `sfh/${wid}`);
+        const semantic = oldBranch.startsWith('sfh/req/') || oldBranch.startsWith('sfh/pending/') || oldBranch.startsWith('sfh/task/');
+        const newBranch = semantic ? oldBranch : `sfh/ch/${conv.id}/${wid}`;
         rootByWorktree.set(wid, { root, newBranch });
         branchMap.set(oldBranch, newBranch);
         if (semantic) continue;
@@ -168,9 +168,9 @@ function migrate() {
         seenWorktrees.add(wid);
         const chainRootId = chainRootOf(block);
         if (!chainRootId) continue;
-        const oldBranch = String(block.inputMeta?.worktreeBranch || `yah/${wid}`);
-        if (oldBranch.startsWith('yah/req/') || oldBranch.startsWith('yah/task/') || oldBranch.startsWith('yah/pending/')) continue;
-        const newBranch = `yah/wk/${conv.id}/${chainRootId}/${wid}`;
+        const oldBranch = String(block.inputMeta?.worktreeBranch || `sfh/${wid}`);
+        if (oldBranch.startsWith('sfh/req/') || oldBranch.startsWith('sfh/task/') || oldBranch.startsWith('sfh/pending/')) continue;
+        const newBranch = `sfh/wk/${conv.id}/${chainRootId}/${wid}`;
         branchMap.set(oldBranch, newBranch);
         const wtDir = path.join(repoFolder, wid);
         if (fs.existsSync(wtDir) && renameCheckedOutBranch(wtDir, oldBranch, newBranch)) renamedBranches += 1;
@@ -194,8 +194,8 @@ function migrate() {
           } else {
             const chainRootId = chainRootOf(block);
             const currentBranch = String(meta.worktreeBranch || '');
-            if (chainRootId && !currentBranch.startsWith('yah/req/') && !currentBranch.startsWith('yah/task/') && !currentBranch.startsWith('yah/pending/')) {
-              meta.worktreeBranch = `yah/wk/${conv.id}/${chainRootId}/${wid}`;
+            if (chainRootId && !currentBranch.startsWith('sfh/req/') && !currentBranch.startsWith('sfh/task/') && !currentBranch.startsWith('sfh/pending/')) {
+              meta.worktreeBranch = `sfh/wk/${conv.id}/${chainRootId}/${wid}`;
               meta.chainRootId = chainRootId;
             } else if (branchMap.has(meta.worktreeBranch)) {
               meta.worktreeBranch = branchMap.get(meta.worktreeBranch);

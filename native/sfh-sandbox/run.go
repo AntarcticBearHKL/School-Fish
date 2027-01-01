@@ -72,7 +72,7 @@ func sandboxStateDir() string {
 			base = os.TempDir()
 		}
 	}
-	return filepath.Join(base, "YahSandbox")
+	return filepath.Join(base, "SfhSandbox")
 }
 
 func grantsFile() string { return filepath.Join(sandboxStateDir(), "grants.json") }
@@ -103,7 +103,7 @@ func readSpecFile(path string) (sandboxSpec, error) {
 		return spec, fmt.Errorf("invalid sandbox spec: %w", err)
 	}
 	spec.Profile = strings.TrimSpace(spec.Profile)
-	if !strings.HasPrefix(spec.Profile, "yah.sandbox.") || len(spec.Profile) > 64 {
+	if !strings.HasPrefix(spec.Profile, "sfh.sandbox.") || len(spec.Profile) > 64 {
 		return spec, fmt.Errorf("invalid sandbox profile")
 	}
 	if spec.NetworkMode == "" {
@@ -115,7 +115,7 @@ func readSpecFile(path string) (sandboxSpec, error) {
 func ensureAppContainer(profile string) (uintptr, string, error) {
 	p := utf16Ptr(profile)
 	display := utf16Ptr(profile)
-	desc := utf16Ptr("YAH chain execution sandbox")
+	desc := utf16Ptr("SFH chain execution sandbox")
 	if p == nil || display == nil || desc == nil {
 		return 0, "", fmt.Errorf("invalid profile name")
 	}
@@ -510,9 +510,9 @@ func elevateGrants(items []grantItem) error {
 	// Use PowerShell's Start-Process -Verb RunAs -Wait for the one-time UAC
 	// elevation; arguments travel through environment variables so paths with
 	// spaces / non-ASCII characters need no command-line quoting.
-	script := `$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath $env:YAH_ELEVATE_EXE -ArgumentList @('grant-elevated','--spec',('"' + $env:YAH_ELEVATE_SPEC + '"')) -Verb RunAs -PassThru -Wait -WindowStyle Hidden; exit $p.ExitCode } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1223 }`
+	script := `$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath $env:SFH_ELEVATE_EXE -ArgumentList @('grant-elevated','--spec',('"' + $env:SFH_ELEVATE_SPEC + '"')) -Verb RunAs -PassThru -Wait -WindowStyle Hidden; exit $p.ExitCode } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1223 }`
 	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
-	cmd.Env = append(os.Environ(), "YAH_ELEVATE_EXE="+exe, "YAH_ELEVATE_SPEC="+specPath)
+	cmd.Env = append(os.Environ(), "SFH_ELEVATE_EXE="+exe, "SFH_ELEVATE_SPEC="+specPath)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		message := strings.TrimSpace(strings.ReplaceAll(string(out), "\r", ""))

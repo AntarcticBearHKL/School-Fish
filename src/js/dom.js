@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
 
   const ICONS = {
     plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
@@ -449,5 +449,5 @@
     </section>`;
   }
 
-  YAH.dom = { ICONS, esc, rich, formatTime, formatDuration, formatDateTime, formatElapsed, requirementTimeHtml, refreshElapsedTimes, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay, applyBlockStream, goalActivityHtml };
+  SFH.dom = { ICONS, esc, rich, formatTime, formatDuration, formatDateTime, formatElapsed, requirementTimeHtml, refreshElapsedTimes, senderName, blockTitle, blockSubtitle, errorText, liveText, statusLabel, processItemsForDisplay, applyBlockStream, goalActivityHtml };
 })();

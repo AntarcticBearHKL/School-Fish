@@ -3,7 +3,7 @@
 // Harbor bridge client used by Blocks whose inputMeta.harbor is set.
 // Executes shell and file operations through a small HTTP bridge owned by the
 // Harbor Agent process, so the task filesystem lives in the task container
-// while YAH keeps owning the Block process/trace and frontend events.
+// while SFH keeps owning the Block process/trace and frontend events.
 const { truncate } = require('./common');
 
 function harborConfig(ctx) {
@@ -109,7 +109,7 @@ async function runHarborShell(commands, { workdir = '', timeoutMs = 0 } = {}, ct
     return `${head}\n${row.ok ? row.output : `shell error: ${row.error}`}`;
   }).join('\n\n');
   return {
-    __yahShellBatch: true,
+    __sfhShellBatch: true,
     text: truncate(text),
     subResults,
     durationMs: Math.max(0, Number(result?.durationMs) || (Date.now() - startedAt)),

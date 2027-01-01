@@ -1,28 +1,28 @@
-# YAH LLM Gateway
+# School Fish LLM Gateway
 
-Standalone multi-provider LLM gateway for YAH. It accepts YAH's canonical chat request, calls any supported provider, and emits one canonical event stream regardless of the provider's native protocol.
+Standalone multi-provider LLM gateway for School Fish. It accepts School Fish's canonical chat request, calls any supported provider, and emits one canonical event stream regardless of the provider's native protocol.
 
 The provider catalog is generated from `https://models.dev/api.json` — the same catalog OpenCode/OpenChamber use — and contains **326 providers**. Protocol adapters normalize the provider-specific wire formats; everything else uses the OpenAI-compatible adapter.
 
 ## Optional HTTP service
 
-YAH itself uses this package as an in-process library: it reads the model config, resolves the task route and calls the provider directly. No gateway process or port is required for normal YAH use.
+School Fish itself uses this package as an in-process library: it reads the model config, resolves the task route and calls the provider directly. No gateway process or port is required for normal School Fish use.
 
 The HTTP service is optional, for external clients or manual testing:
 
 ```bash
 cd llm-gateway
 npm start
-# yah-llm-gateway listening on http://127.0.0.1:8790
+# sfh-llm-gateway listening on http://127.0.0.1:8790
 ```
 
 Or use the CLI directly:
 
 ```bash
-node bin/yah-llm-gateway.js providers
-node bin/yah-llm-gateway.js providers anthropic
-node bin/yah-llm-gateway.js models
-node bin/yah-llm-gateway.js chat \
+node bin/sfh-llm-gateway.js providers
+node bin/sfh-llm-gateway.js providers anthropic
+node bin/sfh-llm-gateway.js models
+node bin/sfh-llm-gateway.js chat \
   --task chat \
   --message "Say hello"
 ```
@@ -31,7 +31,7 @@ Set keys with provider environment variables (for example `DEEPSEEK_API_KEY`, `O
 
 ## Model exposure and task routing
 
-YAH follows the model/provider selected in its Provider configuration. Before each request it rewrites `%APPDATA%\yah\llm.json` (override with `YAH_LLM_CONFIG`) to expose exactly the active model and route every task to it. The standalone HTTP service reads `llm-gateway/config.json`, falling back to `config.example.json`, and supports the generic multi-model format below. A model is exposed when it has an `id`, `label`, `provider` and `model`. Example:
+School Fish follows the model/provider selected in its Provider configuration. Before each request it rewrites `<dataDir>/llm.json` (override with `SFH_LLM_CONFIG`) to expose exactly the active model and route every task to it. The standalone HTTP service reads `llm-gateway/config.json`, falling back to `config.example.json`, and supports the generic multi-model format below. A model is exposed when it has an `id`, `label`, `provider` and `model`. Example:
 
 ```json
 {
@@ -39,7 +39,7 @@ YAH follows the model/provider selected in its Provider configuration. Before ea
     {
       "id": "deepseek-v4.1-flash",
       "label": "DeepSeek V4.1 Flash",
-      "description": "Active model exposed by YAH",
+      "description": "Active model exposed by School Fish",
       "provider": "opencode-go",
       "model": "deepseek-v4.1-flash",
       "apiKeyFromRequest": true,
@@ -58,15 +58,15 @@ YAH follows the model/provider selected in its Provider configuration. Before ea
 }
 ```
 
-Task names are `chat`, `assistant`, `architect`, `researcher`, `programmer` and `tester`. YAH sends the task name matching the active agent; its generated config maps every task to the active model. A request with an explicit `model` alias overrides the task route in the generic gateway.
+Task names are `chat`, `assistant`, `architect`, `researcher`, `programmer` and `tester`. School Fish sends the task name matching the active agent; its generated config maps every task to the active model. A request with an explicit `model` alias overrides the task route in the generic gateway.
 
-`apiKeyFromRequest` lets the gateway use the `apiKey` sent by YAH. OpenCode and OpenCode Go models always accept the request key. Other providers read their own environment variables (for example `OPENROUTER_API_KEY`) unless the model opts in.
+`apiKeyFromRequest` lets the gateway use the `apiKey` sent by School Fish. OpenCode and OpenCode Go models always accept the request key. Other providers read their own environment variables (for example `OPENROUTER_API_KEY`) unless the model opts in.
 
-YAH's Settings panel shows the active provider/model, lets the user choose reasoning effort and update the OpenCode Go API key, and manages versioned Skills. Provider connections and models are read from `%APPDATA%\yah\provider.json`.
+School Fish's Settings panel shows the active provider/model, lets the user choose reasoning effort and update the OpenCode Go API key, and manages versioned Skills. Provider connections and models are read from `<dataDir>/provider.json`.
 
 ```bash
-node bin/yah-llm-gateway.js models
-node bin/yah-llm-gateway.js chat --task programmer --message "Review this diff"
+node bin/sfh-llm-gateway.js models
+node bin/sfh-llm-gateway.js chat --task programmer --message "Review this diff"
 ```
 
 ## HTTP API
@@ -79,10 +79,10 @@ node bin/yah-llm-gateway.js chat --task programmer --message "Review this diff"
 | `GET` | `/v1/models?provider=deepseek` | Proxy the provider's model list when it exposes one |
 | `GET` | `/v1/config` | Exposed models, task routes and default model |
 | `PUT` | `/v1/config` | Replace exposed models and task routes |
-| `POST` | `/v1/chat` | Canonical YAH request, SSE stream of YAH events |
+| `POST` | `/v1/chat` | Canonical School Fish request, SSE stream of School Fish events |
 | `POST` | `/v1/chat/complete` | Same request, returns the final message as JSON |
 
-### YAH canonical request
+### School Fish canonical request
 
 ```json
 {
@@ -94,7 +94,7 @@ node bin/yah-llm-gateway.js chat --task programmer --message "Review this diff"
   "baseURL": "optional override",
   "protocol": "optional force: openai-chat | openai-responses | anthropic-messages | gemini | cohere-chat | azure-openai | bedrock-converse",
   "messages": [
-    { "role": "system", "content": "You are YAH." },
+    { "role": "system", "content": "You are School Fish." },
     { "role": "user", "content": "Inspect the project" },
     {
       "role": "assistant",
@@ -125,7 +125,7 @@ node bin/yah-llm-gateway.js chat --task programmer --message "Review this diff"
 }
 ```
 
-### YAH canonical events
+### School Fish canonical events
 
 `POST /v1/chat` returns SSE frames:
 
@@ -184,14 +184,14 @@ The catalog also contains media-only providers from models.dev; the chat gateway
 - **GitHub Copilot**: `GITHUB_COPILOT_TOKEN` or `apiKey`; Copilot headers are added automatically
 - **Custom / local**: pass `provider: "custom"`, `baseURL`, `protocol: "openai-chat"`, and optionally `apiKey`
 
-## YAH integration
+## School Fish integration
 
-The gateway is independent of the YAH Electron app. YAH can call the HTTP API directly or use the bundled client:
+The gateway is independent of the School Fish Electron app. School Fish can call the HTTP API directly or use the bundled client:
 
 ```js
-const { streamYahChat } = require('./llm-gateway/src/client');
+const { streamSfhChat } = require('./llm-gateway/src/client');
 
-await streamYahChat({
+await streamSfhChat({
   endpoint: 'http://127.0.0.1:8790',
   request: {
     provider: 'deepseek',
@@ -223,14 +223,14 @@ for await (const event of gateway.stream({
 
 ```text
 llm-gateway/
-  bin/yah-llm-gateway.js      CLI: serve / providers / chat
+  bin/sfh-llm-gateway.js      CLI: serve / providers / chat
   src/catalog.js              models.dev provider catalog + protocol resolution
   src/providers.json          generated provider catalog (326 providers)
   src/gateway.js              routing, auth, URL building, event queue
-  src/events.js               YAH canonical events and usage normalization
+  src/events.js               School Fish canonical events and usage normalization
   src/transport.js            fetch, SSE, NDJSON and error handling
   src/protocols/              OpenAI Chat, OpenAI Responses, Anthropic, Gemini,
                               Cohere, Azure, Bedrock
   src/server.js               HTTP server
-  src/client.js               YAH client helper
+  src/client.js               School Fish client helper
 ```

@@ -6,12 +6,12 @@
 function pauseReason() {
   const error = new Error('paused');
   error.name = 'AbortError';
-  error.code = 'YAH_PAUSE';
+  error.code = 'SFH_PAUSE';
   return error;
 }
 
 function isPauseSignal(signal) {
-  return signal?.reason?.code === 'YAH_PAUSE';
+  return signal?.reason?.code === 'SFH_PAUSE';
 }
 
 // Abort reason used when the user terminates a node from its toolbar. Unlike
@@ -19,12 +19,12 @@ function isPauseSignal(signal) {
 function terminateReason() {
   const error = new Error('terminated');
   error.name = 'AbortError';
-  error.code = 'YAH_TERMINATE';
+  error.code = 'SFH_TERMINATE';
   return error;
 }
 
 function isTerminateSignal(signal) {
-  return signal?.reason?.code === 'YAH_TERMINATE';
+  return signal?.reason?.code === 'SFH_TERMINATE';
 }
 
 module.exports = { pauseReason, isPauseSignal, terminateReason, isTerminateSignal };

@@ -108,13 +108,13 @@ const SPECIAL_HEADERS = {
     'anthropic-version': '2023-06-01',
   },
   'github-copilot': {
-    'Editor-Version': 'yah-llm-gateway/1.0',
+    'Editor-Version': 'sfh-llm-gateway/1.0',
     'Copilot-Integration-Id': 'vscode-chat',
     'User-Agent': 'GitHubCopilotChat/0.26.7',
   },
   openrouter: {
     'HTTP-Referer': 'https://github.com/AntarcticBearHKL/Yet-Another-Harness',
-    'X-Title': 'YAH',
+    'X-Title': 'School Fish',
   },
 };
 

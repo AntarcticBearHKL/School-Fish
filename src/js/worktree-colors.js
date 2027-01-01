@@ -9,7 +9,7 @@
  *   nearby branches never collapse into similar colors.
  */
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
   const PALETTE = [
     '#f2a7b8', '#f5b08a', '#f1cd6a', '#b9d98e', '#86d6b9', '#7fd3d2',
     '#8cc5ee', '#a8b4ee', '#b3a4e6', '#d6a5e3', '#eb9fc4', '#f29a93',
@@ -124,5 +124,5 @@
     return (id && colors?.get?.(id)) || '';
   }
 
-  YAH.worktreeColors = { PALETTE, assign, edgeColor, worktreeIdOf, hueOf, hueDistance };
+  SFH.worktreeColors = { PALETTE, assign, edgeColor, worktreeIdOf, hueOf, hueDistance };
 })();

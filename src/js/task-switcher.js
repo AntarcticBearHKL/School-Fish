@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const { esc } = YAH.dom;
+  const SFH = (window.SFH = window.SFH || {});
+  const { esc } = SFH.dom;
   const mask = document.getElementById('task-switcher-mask');
   const input = document.getElementById('task-switcher-input');
   const listEl = document.getElementById('task-switcher-list');
@@ -15,7 +15,7 @@
   }
 
   function collect() {
-    const state = YAH.state.state;
+    const state = SFH.state.state;
     const out = [];
     for (const project of state.projects || []) {
       for (const root of project.roots || []) {
@@ -148,5 +148,5 @@
     }
   });
 
-  YAH.taskSwitcher = { configure, open, close, isOpen };
+  SFH.taskSwitcher = { configure, open, close, isOpen };
 })();

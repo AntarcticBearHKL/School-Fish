@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const { esc, ICONS } = YAH.dom;
+  const SFH = (window.SFH = window.SFH || {});
+  const { esc, ICONS } = SFH.dom;
   const projectsEl = document.getElementById('project-groups');
   const rhsiEl = document.getElementById('rhsi-groups');
   const addProjectBtn = document.getElementById('add-project');
@@ -33,11 +33,11 @@
   const collapsedProjects = new Set();
   const pendingWorkspaceProjects = new Set();
   try {
-    const saved = JSON.parse(localStorage.getItem('yah.collapsedProjects') || '[]');
+    const saved = JSON.parse(localStorage.getItem('sfh.collapsedProjects') || '[]');
     if (Array.isArray(saved)) saved.forEach(id => { if (typeof id === 'string') collapsedProjects.add(id); });
   } catch (_) {}
   function saveCollapsedProjects() {
-    storeValue('yah.collapsedProjects', JSON.stringify([...collapsedProjects]));
+    storeValue('sfh.collapsedProjects', JSON.stringify([...collapsedProjects]));
   }
   function setProjectCollapsed(projectId, collapsed) {
     if (collapsed) collapsedProjects.add(projectId);
@@ -80,7 +80,7 @@
       sidebarRestore.tabIndex = sidebarCollapsed ? 0 : -1;
     }
     if (sidebarToggle) sidebarToggle.setAttribute('aria-expanded', sidebarCollapsed ? 'false' : 'true');
-    if (persist) storeValue('yah.sidebarCollapsed', sidebarCollapsed ? '1' : '0');
+    if (persist) storeValue('sfh.sidebarCollapsed', sidebarCollapsed ? '1' : '0');
     if (notify) notifyCanvasResize();
   }
 
@@ -145,8 +145,8 @@
   }
 
   function initLayout() {
-    applySidebarWidth(storedValue('yah.sidebarWidth', SIDEBAR_DEFAULT));
-    setSidebarCollapsed(storedValue('yah.sidebarCollapsed', '0') === '1', { persist: false, notify: false });
+    applySidebarWidth(storedValue('sfh.sidebarWidth', SIDEBAR_DEFAULT));
+    setSidebarCollapsed(storedValue('sfh.sidebarCollapsed', '0') === '1', { persist: false, notify: false });
 
     sidebarToggle?.addEventListener('click', ev => {
       ev.preventDefault();
@@ -185,14 +185,14 @@
       drag = null;
       document.body.classList.remove('sidebar-resizing');
       try { resizer.releasePointerCapture(ev.pointerId); } catch (_) {}
-      storeValue('yah.sidebarWidth', sidebarWidth);
+      storeValue('sfh.sidebarWidth', sidebarWidth);
       notifyCanvasResize();
     };
     resizer.addEventListener('pointerup', endResize);
     resizer.addEventListener('pointercancel', endResize);
     resizer.addEventListener('dblclick', () => {
       applySidebarWidth(SIDEBAR_DEFAULT);
-      storeValue('yah.sidebarWidth', sidebarWidth);
+      storeValue('sfh.sidebarWidth', sidebarWidth);
       notifyCanvasResize();
     });
     window.addEventListener('resize', () => {
@@ -205,7 +205,7 @@
   let rhsiSig = '';
   function renderRhsi(projects) {
     if (!rhsiEl) return;
-    const state = YAH.state.state;
+    const state = SFH.state.state;
     const rhsiProject = projects.find(project => project.kind === 'rhsi');
     if (!rhsiProject) {
       if (rhsiSig !== '') { rhsiSig = ''; rhsiEl.innerHTML = ''; }
@@ -332,7 +332,7 @@
   }
 
   function render() {
-    const state = YAH.state.state;
+    const state = SFH.state.state;
     const projects = state.projects || [];
     const existingIds = new Set(projects.map(project => project.id));
     let pruned = false;
@@ -504,5 +504,5 @@
   addProjectBtn.addEventListener('click', () => callbacks.onNewProject?.());
   initLayout();
 
-  YAH.sidebar = { configure, render, setWorkspacePending, clearWorkspacePending };
+  SFH.sidebar = { configure, render, setWorkspacePending, clearWorkspacePending };
 })();

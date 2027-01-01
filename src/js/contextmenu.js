@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const { esc } = YAH.dom;
+  const SFH = (window.SFH = window.SFH || {});
+  const { esc } = SFH.dom;
   const menu = document.getElementById('context-menu');
 
   let open = false;
@@ -77,7 +77,7 @@
   window.addEventListener('resize', close);
   window.addEventListener('scroll', close, true);
   // Also close when the user drags/moves the native window from a drag region.
-  window.yah?.onWindowActivity?.(() => close());
+  window.sfh?.onWindowActivity?.(() => close());
 
-  YAH.contextmenu = { open: openMenu, close };
+  SFH.contextmenu = { open: openMenu, close };
 })();

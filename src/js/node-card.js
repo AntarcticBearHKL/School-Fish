@@ -12,7 +12,7 @@
  * context ring.
  */
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
   const CONTEXT_LIMIT = 1000 * 1000;
   const STAT_ICONS = {
     time: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
@@ -79,7 +79,7 @@
 
   function progressButton(block) {
     const control = controlOf(block);
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const cls = `node-toolbar-btn node-toolbar-progress ctl-${control.key}${control.action ? '' : ' is-static'}`;
     const inner = `${control.icon}<span>${esc(control.label)}</span>`;
     if (!control.action) return `<span class="${cls}" title="${esc(control.tip)}" aria-label="${esc(control.tip)}">${inner}</span>`;
@@ -87,32 +87,32 @@
   }
 
   function terminateButton() {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const tip = 'Terminate node: immediately cut off output and mark as terminated';
     return `<button class="node-toolbar-btn node-toolbar-terminate" type="button" data-block-control="terminate" title="${esc(tip)}" aria-label="${esc(tip)}">${STOP_ICON}<span>Terminate</span></button>`;
   }
 
   // Every node already owns one worktree id (six chars) and its matching
-  // branch `yah/ch/.../<id>`; show the six-char branch code at the right of the first
+  // branch `sfh/ch/.../<id>`; show the six-char branch code at the right of the first
   // status row, colored with the same worktree color as the canvas edges.
   function branchInfoOf(block) {
     const meta = block?.inputMeta || {};
     const worktreeId = String(meta.worktreeId || '').trim();
     const branch = String(meta.worktreeBranch || '').trim();
-    const suffix = branch ? branch.replace(/^yah\//, '') : '';
+    const suffix = branch ? branch.replace(/^sfh\//, '') : '';
     const id = worktreeId || suffix;
     if (!id) return null;
-    return { id, short: id.slice(0, 6), branch: branch || `yah/${id}`, worktreeId };
+    return { id, short: id.slice(0, 6), branch: branch || `sfh/${id}`, worktreeId };
   }
 
   function branchColorOf(block, allBlocks) {
     const wt = String(block?.inputMeta?.worktreeId || '').trim();
-    if (!wt || !YAH.worktreeColors?.assign) return '';
+    if (!wt || !SFH.worktreeColors?.assign) return '';
     try {
       const source = Array.isArray(allBlocks) && allBlocks.some(item => item?.id === block?.id)
         ? allBlocks
         : [block, ...(Array.isArray(allBlocks) ? allBlocks : [])];
-      const colors = YAH.worktreeColors.assign(source);
+      const colors = SFH.worktreeColors.assign(source);
       return colors?.get?.(wt) || '';
     } catch (_) {
       return '';
@@ -131,12 +131,12 @@
       : paused ? 'Paused'
       : isGroup && status === 'error' ? `Failed · ${Number(gm.failed) || 0} threads`
       : isGroup && status === 'running' ? `Running · ${Number(gm.done) || 0}/${Number(gm.total) || 0}`
-      : YAH.dom.statusLabel(block?.status, block);
+      : SFH.dom.statusLabel(block?.status, block);
     return { status, label };
   }
 
   function branchSpanHtml(block, allBlocks, includeGroup = false) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     if (!includeGroup && block?.kind === 'group') return '';
     const branch = branchInfoOf(block);
     if (!branch) return '';
@@ -148,7 +148,7 @@
   // node's six-char branch/worktree id sits right-aligned on the same row in
   // the worktree edge color. The toolbar's first button is the action control.
   function statusBar(block, allBlocks) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const info = statusInfoOf(block);
     const icon = STATUS_ICONS[info.status] || STATUS_ICONS.queued;
     const branchHtml = branchSpanHtml(block, allBlocks);
@@ -160,7 +160,7 @@
   // while the node is unfinished, and are placed at the far right behind a
   // vertical divider. Finished nodes only expose navigation/actions.
   function nodeToolbar(block) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     if (block?.kind === 'background') {
       if (String(block.status || 'running') !== 'running') return '';
       return `<div class="node-toolbar"><button class="node-toolbar-btn node-toolbar-stop" type="button" data-stop-background="${esc(block.id || '')}" title="Stop background task" aria-label="Stop background task">${STOP_ICON}<span>Stop</span></button></div>`;
@@ -194,7 +194,7 @@
   }
 
   function idleToolbar() {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const staticBtn = (icon, label) => `<span class="node-toolbar-btn is-static">${icon}<span>${label}</span></span>`;
     const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="Create a new chain in the current workspace" aria-label="New Chain">${NEW_CHAIN_ICON}<span>New Chain</span></button>`;
     const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="Fork a new workspace from the last Block in this chain" aria-label="Fork a new workspace from the last Block in this chain">${FORK_ICON}<span>Fork</span></button>`;
@@ -287,7 +287,7 @@
   }
 
   function contextRing(block, allBlocks) {
-    const esc = YAH.dom.esc;
+    const esc = SFH.dom.esc;
     const total = currentContextTokens(block, allBlocks);
     const ratio = Math.max(0, Math.min(1, total / CONTEXT_LIMIT));
     const rawPct = (total / CONTEXT_LIMIT) * 100;
@@ -329,7 +329,7 @@
   }
 
   function footHtml(block, allBlocks) {
-    const { formatDuration, esc } = YAH.dom;
+    const { formatDuration, esc } = SFH.dom;
     const stats = statsOf(block);
     const durationMs = Number(block.stats?.durationMs) || 0;
     const duration = formatDuration(durationMs);
@@ -348,7 +348,7 @@
 
   /* ---------------- live thinking / step ---------------- */
   function liveStep(block, allBlocks) {
-    const { errorText } = YAH.dom;
+    const { errorText } = SFH.dom;
     if (block.status !== 'done' && block.inputMeta?.pausedAt) return { text: 'Paused · Click "Resume" to continue from the latest loop', kind: 'muted' };
     if (block.status === 'error') return { text: errorText(block.error), kind: 'error' };
     if (block.status === 'cancelled') return { text: 'Cancelled', kind: 'muted' };
@@ -371,7 +371,7 @@
       if (phase === 'pending-merge') return { text: 'Waiting to merge back…', kind: 'step', streaming: true };
     }
 
-    const process = YAH.dom?.processItemsForDisplay ? YAH.dom.processItemsForDisplay(block.process) : (Array.isArray(block.process) ? block.process : []);
+    const process = SFH.dom?.processItemsForDisplay ? SFH.dom.processItemsForDisplay(block.process) : (Array.isArray(block.process) ? block.process : []);
     const resultIds = new Set(process.filter(item => item && item.kind === 'tool_result' && item.callId).map(item => item.callId));
     for (let i = process.length - 1; i >= 0; i -= 1) {
       const item = process[i];
@@ -400,7 +400,7 @@
   }
 
   function bodyHtml(block, allBlocks) {
-    const { esc, rich } = YAH.dom;
+    const { esc, rich } = SFH.dom;
     if (block.status === 'done') {
       const result = String(block.result || '').trim();
       if (!result) return '<div class="node-body"><div class="node-live kind-muted">(No reply)</div></div>';
@@ -418,7 +418,7 @@
   // `parts()` returns each region separately so the canvas can patch only the
   // region that changed — streaming updates must never rebuild the toolbar DOM.
   function compactParts(block, allBlocks) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const rows = Array.isArray(block.compactSkills) ? block.compactSkills : [];
     const names = rows.map(row => String(row?.name || '').trim()).filter(Boolean);
     const title = names.length
@@ -436,7 +436,7 @@
   }
 
   function agentParts(block, allBlocks) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const meta = block.inputMeta || {};
     const name = meta.agentName || meta.agentId || 'Agent';
     const prompts = Array.isArray(block.skills) ? block.skills.length : 0;
@@ -456,7 +456,7 @@
   }
 
   function groupBodyHtml(block, allBlocks, includeRing = true) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const meta = block.inputMeta || {};
     const gm = meta.group || {};
     const threads = (allBlocks || []).filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === block.id);
@@ -486,7 +486,7 @@
     return `<div class="node-body group-body">
         <div class="group-meta">${rows.join('')}</div>
         <div class="group-meta group-stats">
-          <span class="node-stat" title="Total duration ${esc(YAH.dom.formatDuration(durationMs))}">${STAT_ICONS.time}<span>${esc(YAH.dom.formatDuration(durationMs))}</span></span>
+          <span class="node-stat" title="Total duration ${esc(SFH.dom.formatDuration(durationMs))}">${STAT_ICONS.time}<span>${esc(SFH.dom.formatDuration(durationMs))}</span></span>
           <span class="node-stat" title="Total output tokens">${STAT_ICONS.speed}<span>${esc(formatTokens(outputTokens))} tok</span></span>
           <span class="node-stat" title="Tool calls ${toolCalls}"><span>Tools ${toolCalls}</span></span>
           ${includeRing ? contextRing(block, allBlocks) : ''}
@@ -549,10 +549,10 @@
       .filter(item => item && item.kind === 'task' && String(item.inputMeta?.threadGroupId || '') === groupId)
       .sort((a, b) => (Number(a.inputMeta?.threadIndex) || 0) - (Number(b.inputMeta?.threadIndex) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
     if (!threads.length) return '';
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const rows = threads.map(thread => {
       const meta = thread.inputMeta || {};
-      const branch = String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : '')).trim();
+      const branch = String(meta.worktreeBranch || (meta.worktreeId ? `sfh/${meta.worktreeId}` : '')).trim();
       if (!branch) return '';
       const status = mergeStatusOf(thread);
       const icon = status === 'merged' ? '✓' : status === 'conflict' ? '!' : '○';
@@ -564,7 +564,7 @@
   }
 
   function goalTitleHtml(block, role, allBlocks, options = {}) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const kind = block?.kind || 'task';
     const isOrch = kind === 'task' && String(block?.inputMeta?.agentId || '') === 'orch';
     const roleLabel = kind === 'group' ? 'PARALLEL'
@@ -629,7 +629,7 @@
 
   /* ---------------- middle chain nodes: title line + stats/status line ---------------- */
   function chainStatsHtml(block) {
-    const { formatDuration, esc } = YAH.dom;
+    const { formatDuration, esc } = SFH.dom;
     const stats = statsOf(block);
     const durationMs = Number(block.stats?.durationMs) || 0;
     const duration = formatDuration(durationMs);
@@ -644,7 +644,7 @@
   }
 
   function chainGroupStatsHtml(block, threads) {
-    const { formatDuration, esc } = YAH.dom;
+    const { formatDuration, esc } = SFH.dom;
     const gm = block?.inputMeta?.group || {};
     const total = threads.length || Number(gm.total) || 0;
     let done = 0;
@@ -666,7 +666,7 @@
   }
 
   function chainStatusHtml(block) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const info = statusInfoOf(block);
     let icon = '';
     if (info.status === 'running' || info.status === 'waiting' || info.status === 'queued') {
@@ -700,7 +700,7 @@
   }
 
   function designBadgeHtml(block) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const meta = block?.inputMeta || {};
     if (!meta.designId) return '';
     const status = String(meta.designStatus || 'open');
@@ -713,7 +713,7 @@
   }
 
   function chainTitleHtml(block, options = {}) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const text = chainTitleText(block, options);
     const qmark = options?.question && (block?.kind || 'task') === 'task' ? '<span class="chain-qmark" aria-hidden="true">Q</span>' : '';
     return `<div class="node-title chain-node-title" title="${esc(text)}">${qmark}<span class="chain-node-title-text">${esc(text)}</span>${designBadgeHtml(block)}</div>`;
@@ -761,7 +761,7 @@
   }
 
   function virtualParts(block) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const text = String(block?.input || '').trim();
     const agentName = String(block?.inputMeta?.agentName || 'Orchestrator');
     return {
@@ -787,7 +787,7 @@
   }
 
   function backgroundCard(block) {
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const bg = block.inputMeta?.background || {};
     const note = bg.note || block.inputMeta?.title || firstLine(block.input, 32) || 'Background Task';
     const command = String(bg.command || block.input || '').trim();
@@ -813,7 +813,7 @@
     if (resolvedRole === 'agent' || block.kind === 'agent') return agentParts(block, allBlocks);
     if (resolvedRole === 'compact' || block.kind === 'compact') return compactParts(block, allBlocks);
     if (resolvedRole === 'group' || block.kind === 'group') return groupParts(block, allBlocks);
-    const { esc } = YAH.dom;
+    const { esc } = SFH.dom;
     const meta = block.inputMeta || {};
     const title = meta.title || firstLine(block.input, 32) || 'Worker';
     return {
@@ -831,5 +831,5 @@
     return `${p.status}${p.toolbar}${p.title}${p.body}${p.merge || ''}${p.foot}`;
   }
 
-  YAH.nodeCard = { markup, parts, goalParts, chainParts, roleOf, toolbarHtml: nodeToolbar, idleToolbarHtml: idleToolbar, backgroundCard, cleanInline, firstLine };
+  SFH.nodeCard = { markup, parts, goalParts, chainParts, roleOf, toolbarHtml: nodeToolbar, idleToolbarHtml: idleToolbar, backgroundCard, cleanInline, firstLine };
 })();

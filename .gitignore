@@ -3,13 +3,13 @@ dist/
 *.log
 .DS_Store
 *.tmp
-.yah/
+.sfh/
 
-# YAH runtime data: database, provider configs, per-project memory, agent folder
+# SFH runtime data: database, provider configs, per-project memory, agent folder
 data/
 data/memory/
 data/agent/
-# per-Agent git worktrees created under YAH/repo/<project>/<6-char-id>
+# per-Agent git worktrees created under SFH/repo/<project>/<6-char-id>
 repo/
 
 # Bundled official Git Bash runtime for Windows (installed locally, not tracked)

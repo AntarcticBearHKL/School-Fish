@@ -5,8 +5,8 @@
 // compact two-line rows, collapsed by default, newest first. Merge requests
 // from the Main Chain queue get their own section.
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const { esc } = YAH.dom;
+  const SFH = (window.SFH = window.SFH || {});
+  const { esc } = SFH.dom;
 
   function pad2(value) { return String(value).padStart(2, '0'); }
   function fmtShortTime(ts) {
@@ -83,7 +83,7 @@
   function reportHtml(report) {
     return `<details class="req-report">
       <summary><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 1.8h4.2L9 3.6v6.6H3z"/><path d="M7 1.8v2h2"/></svg><span>Report · ${esc(report.title || 'Completion report')}</span><span class="req-report-time">${esc(fmtShortTime(report.createdAt))}</span></summary>
-      <div class="req-report-body">${YAH.dom.rich(report.content || '')}</div>
+      <div class="req-report-body">${SFH.dom.rich(report.content || '')}</div>
     </details>`;
   }
   function goalGrowHtml(board, goal) {
@@ -222,7 +222,7 @@
           <span class="req-count">Goals ${doneCount}/${linkedGoals.length}</span>
           ${mergeChip}
           ${origin ? `<span class="req-origin">From ${esc(origin)}</span>` : ''}
-          ${YAH.dom.requirementTimeHtml(item)}
+          ${SFH.dom.requirementTimeHtml(item)}
         </span>
       </button>
       <div class="req-detail">${detailParts}</div>
@@ -359,13 +359,13 @@
       <span class="gv-tab-hint">${esc(activeDef.hint)}</span>
     </div>`;
 
-    const heartbeatHtml = YAH.dom.goalActivityHtml(board);
+    const heartbeatHtml = SFH.dom.goalActivityHtml(board);
     return `${heartbeatHtml}
       ${tabsHtml}
       <section class="gv-tab-panel" id="gv-panel-${activeTab}" role="tabpanel" aria-labelledby="gv-tab-${activeTab}" data-gv-panel="${activeTab}">${activeDef.body}</section>`;
   }
 
-  YAH.goalBoardRender = {
+  SFH.goalBoardRender = {
     renderHtml,
     requirementCardHtml,
     mergeRequestHtml,

@@ -8,7 +8,7 @@
 // the previous layer; left-clicking blank space keeps the layer open; Escape
 // also closes it.
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
   const PART_KEYS = ['status', 'toolbar', 'title', 'body', 'merge', 'foot'];
   const expanded = new Set();
   const selectedThread = new Map(); // groupId -> thread block id
@@ -160,7 +160,7 @@
       if (!threadEl) return;
       ev.preventDefault();
       ev.stopPropagation();
-      YAH.canvas?.openReport?.(threadEl.dataset.threadId || '');
+      SFH.canvas?.openReport?.(threadEl.dataset.threadId || '');
     });
     overlay.addEventListener('click', ev => {
       ev.stopPropagation();
@@ -174,7 +174,7 @@
       for (const el of grid.querySelectorAll('.group-thread[data-thread-id]')) {
         el.classList.toggle('selected', el.dataset.threadId === next);
       }
-      YAH.canvas?.setThreadSelection?.(next);
+      SFH.canvas?.setThreadSelection?.(next);
     });
     document.addEventListener('keydown', ev => {
       if (ev.key === 'Escape' && openGroupId) close();
@@ -195,7 +195,7 @@
 
   function renderThreads(groupId) {
     if (!grid || !groupId) return;
-    const allBlocks = YAH.state?.state?.conversation?.blocks || [];
+    const allBlocks = SFH.state?.state?.conversation?.blocks || [];
     const threads = threadsFor(groupId, allBlocks);
     const selectedId = selectedThread.get(groupId) || '';
     const seen = new Set();
@@ -209,7 +209,7 @@
       }
       const cls = threadClass(thread, selectedId === thread.id);
       if (threadEl.className !== cls) threadEl.className = cls;
-      applyParts(threadEl, YAH.nodeCard.parts(thread, 'worker', allBlocks));
+      applyParts(threadEl, SFH.nodeCard.parts(thread, 'worker', allBlocks));
     });
     for (const threadEl of [...grid.querySelectorAll('.group-thread[data-thread-id]')]) {
       if (!seen.has(threadEl.dataset.threadId)) threadEl.remove();
@@ -237,11 +237,11 @@
     openGroupId = groupId;
     expanded.clear();
     expanded.add(groupId);
-    YAH.canvas?.setThreadSelection?.('');
+    SFH.canvas?.setThreadSelection?.('');
     renderThreads(groupId);
     overlay.classList.add('open');
     fitBox();
-    YAH.canvas?.refreshFloatingToolbar?.();
+    SFH.canvas?.refreshFloatingToolbar?.();
   }
 
   function close() {
@@ -252,9 +252,9 @@
     pan = null;
     const hadThread = selectedThread.has(groupId);
     selectedThread.delete(groupId);
-    if (hadThread) YAH.canvas?.setThreadSelection?.('');
+    if (hadThread) SFH.canvas?.setThreadSelection?.('');
     if (overlay) overlay.classList.remove('open', 'panning');
-    YAH.canvas?.refreshFloatingToolbar?.();
+    SFH.canvas?.refreshFloatingToolbar?.();
   }
 
   function toggle(groupId) {
@@ -272,5 +272,5 @@
 
   function isExpanded(groupId) { return !!groupId && openGroupId === groupId; }
 
-  YAH.groupUi = { isThreadBlock, threadsFor, toggle, open, close, sync, isExpanded, expanded };
+  SFH.groupUi = { isThreadBlock, threadsFor, toggle, open, close, sync, isExpanded, expanded };
 })();

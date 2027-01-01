@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
 
   const state = {
     projects: [],
@@ -103,5 +103,5 @@
     return { id: ref.id, version: ref.version, name: skill?.name || ref.id, content: [] };
   }
 
-  YAH.state = { state, projectOfConversation, currentRoot, blockById, replaceProjectList, setConversation, upsertBlock, resolveSkill, clearSelection, setSelection, setGoalSelection };
+  SFH.state = { state, projectOfConversation, currentRoot, blockById, replaceProjectList, setConversation, upsertBlock, resolveSkill, clearSelection, setSelection, setGoalSelection };
 })();

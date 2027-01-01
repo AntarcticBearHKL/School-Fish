@@ -1,8 +1,8 @@
 'use strict';
 
-// Hosts the shared Provider runtime (provider-runtime.js) for YAH.
+// Hosts the shared Provider runtime (provider-runtime.js) for School Fish.
 // The runtime owns its own loopback HTTP server (index page + /api/state +
-// /api/provider/*); YAH's API server only exposes its loopback URL and a
+// /api/provider/*); School Fish's API server only exposes its loopback URL and a
 // /provider redirect so the Provider window loads the embedded page.
 
 const path = require('node:path');
@@ -27,14 +27,14 @@ function legacyAi() {
   }
 }
 
-// Keep the unified Provider page in YAH's own visual tokens: Alibaba PuHuiTi
+// Keep the unified Provider page in School Fish's own visual tokens: Alibaba PuHuiTi
 // font and the warm accent palette used by the main window.
-function yahThemeHead() {
-  const host = process.env.YAH_HOST && process.env.YAH_HOST !== '0.0.0.0' ? process.env.YAH_HOST : '127.0.0.1';
-  const port = Number(process.env.YAH_LOCAL_PORT) || 3789;
+function sfhThemeHead() {
+  const host = process.env.SFH_HOST && process.env.SFH_HOST !== '0.0.0.0' ? process.env.SFH_HOST : '127.0.0.1';
+  const port = Number(process.env.SFH_LOCAL_PORT) || 3789;
   const origin = `http://${host}:${port}`;
   const font = (file) => `url("${origin}/assets/fonts/${file}") format("woff2")`;
-  return `<style id="yah-provider-theme">
+  return `<style id="sfh-provider-theme">
 @font-face { font-family: "Alibaba PuHuiTi 3"; src: ${font('AlibabaPuHuiTi-3-55-Regular.woff2')}; font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "Alibaba PuHuiTi 3"; src: ${font('AlibabaPuHuiTi-3-65-Medium.woff2')}; font-weight: 500; font-style: normal; font-display: swap; }
 @font-face { font-family: "Alibaba PuHuiTi 3"; src: ${font('AlibabaPuHuiTi-3-75-SemiBold.woff2')}; font-weight: 600; font-style: normal; font-display: swap; }
@@ -83,7 +83,7 @@ async function ensureProviderRuntime() {
       assetsDir: path.join(__dirname, '..', 'assets', 'provider'),
       getTheme: () => 'light',
       getLegacyAi: legacyAi,
-      extraHead: yahThemeHead(),
+      extraHead: sfhThemeHead(),
     });
     const nextInfo = await next.start();
     runtime = next;

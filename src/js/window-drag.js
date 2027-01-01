@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
+  const SFH = (window.SFH = window.SFH || {});
   const HARD_BLOCK = 'button, a, input, textarea, select, option, label, [contenteditable="true"], [role="button"], [role="menuitem"], .project-row, .root-item, .sidebar-resizer, .chain-resizer, .window-resize, .scroll-control, .space-dock';
   const SOFT_BLOCK = `${HARD_BLOCK}, .modal, .context-menu, .question-drawer, .node, .canvas-viewport, .pane`;
   const SURFACES = '.sidebar, .window-controls, .space-overlay, .subrail, .subcontent';
@@ -41,7 +41,7 @@
   }
 
   function closeWindow() {
-    if (window.yah?.close) window.yah.close();
+    if (window.sfh?.close) window.sfh.close();
     else window.close();
   }
 
@@ -52,7 +52,7 @@
     if (nx === drag.winX && ny === drag.winY) return;
     drag.winX = nx;
     drag.winY = ny;
-    window.yah?.moveWindow?.(nx, ny);
+    window.sfh?.moveWindow?.(nx, ny);
   }
 
   function scheduleMove() {
@@ -65,7 +65,7 @@
   }
 
   function startDrag(ev, surface) {
-    if (!window.yah?.moveWindow || !window.yah?.getWindowBounds) return;
+    if (!window.sfh?.moveWindow || !window.sfh?.getWindowBounds) return;
     drag = {
       pointerId: ev.pointerId,
       surface,
@@ -82,7 +82,7 @@
     ev.stopPropagation();
     document.body.classList.add('window-dragging');
     try { surface.setPointerCapture(ev.pointerId); } catch (_) {}
-    Promise.resolve(window.yah.getWindowBounds()).then(bounds => {
+    Promise.resolve(window.sfh.getWindowBounds()).then(bounds => {
       if (!drag || !bounds) return;
       drag.bounds = bounds;
       applyMove();
@@ -142,7 +142,7 @@
     if (width === resizeDrag.width && height === resizeDrag.height) return;
     resizeDrag.width = width;
     resizeDrag.height = height;
-    window.yah?.resizeWindow?.(width, height);
+    window.sfh?.resizeWindow?.(width, height);
   }
 
   function scheduleResize() {
@@ -165,7 +165,7 @@
   }
 
   resizeHandle?.addEventListener('pointerdown', ev => {
-    if (ev.button !== 0 || !window.yah?.resizeWindow || !window.yah?.getWindowBounds) return;
+    if (ev.button !== 0 || !window.sfh?.resizeWindow || !window.sfh?.getWindowBounds) return;
     if (document.body.classList.contains('window-maximized')) return;
     ev.preventDefault();
     ev.stopPropagation();
@@ -182,7 +182,7 @@
     };
     document.body.classList.add('window-resizing');
     try { resizeHandle.setPointerCapture(ev.pointerId); } catch (_) {}
-    Promise.resolve(window.yah.getWindowBounds()).then(bounds => {
+    Promise.resolve(window.sfh.getWindowBounds()).then(bounds => {
       if (!resizeDrag || !bounds) return;
       resizeDrag.bounds = bounds;
       resizeDrag.width = bounds.width;
@@ -203,5 +203,5 @@
     if (resizeDrag && ev.pointerId === resizeDrag.pointerId) endResize(ev);
   }, true);
 
-  YAH.windowDrag = { surfaceFor };
+  SFH.windowDrag = { surfaceFor };
 })();

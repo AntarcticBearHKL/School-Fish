@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-// YAH for Windows ships its own official Git Bash under vendor/git-bash and
+// School Fish for Windows ships its own official Git Bash under vendor/git-bash and
 // never reads the system Git / Shell configuration. The settings window only
 // reports this bundled runtime and checks whether a newer official release is
 // available on GitHub.
@@ -143,7 +143,7 @@ function compareVersions(left, right) {
 async function checkGitBashLatest(options = {}) {
   const current = gitBashStatus();
   const headers = {
-    'User-Agent': 'YAH-Harness',
+    'User-Agent': 'SFH-Harness',
     'Accept': 'application/vnd.github+json',
   };
   const token = String(options.token || '').trim();

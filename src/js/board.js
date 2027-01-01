@@ -4,9 +4,9 @@
 // any task's chain, freehand pen strokes, and human annotation notes that can
 // be sent to the Agent as a new requirement in the linked task.
 (function () {
-  const YAH = (window.YAH = window.YAH || {});
-  const api = YAH.api;
-  const { esc } = YAH.dom;
+  const SFH = (window.SFH = window.SFH || {});
+  const api = SFH.api;
+  const { esc } = SFH.dom;
 
   const surface = document.getElementById('board-surface');
   const worldEl = document.getElementById('board-world');
@@ -21,7 +21,7 @@
 
   const MIN_SCALE = 0.12;
   const MAX_SCALE = 2.5;
-  const VIEW_KEY_PREFIX = 'yah.boardView.';
+  const VIEW_KEY_PREFIX = 'sfh.boardView.';
   const CARD_BOX = {
     report: { width: 268, height: 168, minWidth: 180, minHeight: 110 },
     note: { width: 236, height: 132, minWidth: 150, minHeight: 92 },
@@ -61,12 +61,12 @@
   }
 
   function currentProjectId() {
-    const state = YAH.state.state;
+    const state = SFH.state.state;
     return String(state.activeProjectId || state.conversation?.projectId || state.projects?.[0]?.id || '');
   }
 
   function activeConversationId() {
-    return String(YAH.state.state.activeConversationId || YAH.state.state.conversation?.id || '');
+    return String(SFH.state.state.activeConversationId || SFH.state.state.conversation?.id || '');
   }
 
   // Bottom-center board popups were removed; errors are logged instead.
@@ -148,7 +148,7 @@
   function snapTitle(block) {
     const meta = block.inputMeta || {};
     const raw = meta.question || meta.title || String(block.input || '').split(/\r?\n/).map(line => line.trim()).find(Boolean) || block.id || '';
-    return YAH.nodeCard.cleanInline(raw).slice(0, 120) || 'Block';
+    return SFH.nodeCard.cleanInline(raw).slice(0, 120) || 'Block';
   }
 
   function snapBody(block) {
@@ -158,7 +158,7 @@
     else if (String(block.summary || '').trim()) source = block.summary;
     else if (block.status !== 'done' && String(block.inputMeta?.question || '').trim()) source = block.inputMeta.question;
     else if (String(block.input || '').trim()) source = block.input;
-    return YAH.nodeCard.cleanInline(source).slice(0, 180);
+    return SFH.nodeCard.cleanInline(source).slice(0, 180);
   }
 
   function reportSnapshot(block, existing = {}) {
@@ -170,7 +170,7 @@
       title: snapTitle(block),
       body: snapBody(block),
       status: String(block.status || existing.status || ''),
-      branch: String(meta.worktreeBranch || (meta.worktreeId ? `yah/${meta.worktreeId}` : existing.branch || '')),
+      branch: String(meta.worktreeBranch || (meta.worktreeId ? `sfh/${meta.worktreeId}` : existing.branch || '')),
       roleLabel: block.kind === 'group' ? 'PARALLEL' : meta.agentId === 'orch' ? 'ORCH' : 'WORKER',
       blockKind: block.kind || existing.blockKind || 'task',
     };
@@ -616,7 +616,7 @@
       const data = item.data || {};
       data.snapshot = reportSnapshot(block, data.snapshot || {});
       // If the task title changed, keep it while refreshing fields.
-      const convTitle = (YAH.state.state.projects || [])
+      const convTitle = (SFH.state.state.projects || [])
         .flatMap(project => project.roots || [])
         .find(root => root.id === block.conversationId)?.title;
       if (convTitle) data.snapshot.taskTitle = convTitle;
@@ -879,7 +879,7 @@
     state.popover = null;
     const card = itemEls.get(itemId);
     const frame = card?.querySelector('.design-frame');
-    try { frame?.contentWindow?.postMessage({ type: 'yah-design-clear-selection' }, '*'); } catch (_) {}
+    try { frame?.contentWindow?.postMessage({ type: 'sfh-design-clear-selection' }, '*'); } catch (_) {}
     const pop = card?.querySelector('[data-design-annot-popover]');
     if (pop) { pop.hidden = true; pop.innerHTML = ''; }
   }
@@ -994,7 +994,7 @@
     }
     const version = Number(designVersionByItem.get(itemId)) || undefined;
     let screenshot = null;
-    if (frame && window.yah?.captureRect) {
+    if (frame && window.sfh?.captureRect) {
       const r = frame.getBoundingClientRect();
       const x = Math.max(0, Math.round(r.left));
       const y = Math.max(0, Math.round(r.top));
@@ -1004,7 +1004,7 @@
         card.classList.add('capturing');
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         try {
-          const raw = await window.yah.captureRect({ x, y, width, height });
+          const raw = await window.sfh.captureRect({ x, y, width, height });
           if (raw) screenshot = await compressDesignScreenshot(raw);
         } catch (_) {}
         card.classList.remove('capturing');
@@ -1306,7 +1306,7 @@
 
   window.addEventListener('message', ev => {
     const data = ev.data;
-    if (!data || data.source !== 'yah-design-annotation' || data.type !== 'selection') return;
+    if (!data || data.source !== 'sfh-design-annotation' || data.type !== 'selection') return;
     for (const [itemId, card] of itemEls.entries()) {
       const frame = card.querySelector?.('.design-frame');
       if (!frame || frame.contentWindow !== ev.source) continue;
@@ -1667,7 +1667,7 @@
   /* ---------------- drop block -> report card ---------------- */
   surface.addEventListener('dragover', ev => {
     const types = Array.from(ev.dataTransfer?.types || []);
-    if (!types.includes('text/plain') && !types.includes('application/x-yah-block')) return;
+    if (!types.includes('text/plain') && !types.includes('application/x-sfh-block')) return;
     ev.preventDefault();
     ev.dataTransfer.dropEffect = 'copy';
     surface.classList.add('drop-hot');
@@ -1680,7 +1680,7 @@
     surface.classList.remove('drop-hot');
     let payload = null;
     try {
-      const raw = ev.dataTransfer.getData('application/x-yah-block') || ev.dataTransfer.getData('text/plain') || '{}';
+      const raw = ev.dataTransfer.getData('application/x-sfh-block') || ev.dataTransfer.getData('text/plain') || '{}';
       payload = JSON.parse(raw);
     } catch (_) { payload = null; }
     if (!payload?.blockId) return;
@@ -1707,5 +1707,5 @@
     }
   });
 
-  YAH.board = { configure, render, refresh, onBoardEvent, onDesignEvent, onBlockUpdate, toast, setTool, fitView, resetView };
+  SFH.board = { configure, render, refresh, onBoardEvent, onDesignEvent, onBlockUpdate, toast, setTool, fitView, resetView };
 })();

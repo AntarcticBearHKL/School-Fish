@@ -143,7 +143,7 @@ function settingsPayload(settings = store.loadSettings()) {
   };
 }
 
-// Mobile (Yah-Mobile) only needs the compact middle-column fields for the chain
+// Mobile (School Fish Mobile) only needs the compact middle-column fields for the chain
 // list. A light Block omits process/groupInputs/result bodies so switching
 // tasks over LAN stays fast; the detail/report window still fetches the full
 // block from /api/blocks/:id.
@@ -200,7 +200,7 @@ function createAppServer(options = {}) {
       if (isApi && !pairing.isAuthorized(req)) {
         res.writeHead(401, {
           'content-type': 'application/json; charset=utf-8',
-          'www-authenticate': 'Bearer realm="yah"',
+          'www-authenticate': 'Bearer realm="sfh"',
           'cache-control': 'no-store',
         });
         res.end(JSON.stringify({ error: 'unauthorized' }));
@@ -276,7 +276,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
   // segments[0] === 'api'
 
   if (method === 'GET' && pathname === '/api/health') {
-    return json(res, 200, { ok: true, name: 'yah', version: '0.4.0', runtime: process.versions.electron ? 'electron' : 'node' });
+    return json(res, 200, { ok: true, name: 'sfh', version: '0.4.0', runtime: process.versions.electron ? 'electron' : 'node' });
   }
 
   if (pathname === '/api/sandbox' || pathname.startsWith('/api/sandbox/')) {
