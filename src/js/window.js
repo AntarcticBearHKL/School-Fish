@@ -121,6 +121,7 @@
     let activeKey = '';
     let railSignature = '';
     let renderedKey = '';
+    let renderedHeading = '';
     let renderedInfo = '';
     let renderedPane = '';
     let pendingSubmitted = false;
@@ -303,10 +304,9 @@
       return `<div class="node-info">${rows.map(([label, value]) => `<div class="node-info-row"><span class="node-info-label">${esc(label)}</span><span class="node-info-value">${esc(value)}</span></div>`).join('')}</div>`;
     }
 
-    function skillDocHtml(skill, fallbackId) {
-      const title = String(skill.name || skill.id || fallbackId || 'Skill');
+    function skillDocHtml(skill) {
       const content = Array.isArray(skill.content) ? skill.content.join('\n') : String(skill.content || '');
-      return `<article class="skill-doc"><h2 class="skill-doc-title">${esc(title)}</h2><div class="skill-doc-body">${esc(content)}</div></article>`;
+      return `<article class="skill-doc"><div class="skill-doc-body">${esc(content)}</div></article>`;
     }
 
     // Building markdown for every tab up front made opening large blocks slow.
@@ -611,17 +611,19 @@
       const scrollTop = subcontent.scrollTop;
       const tab = tabs.find(item => item.key === activeKey) || tabs[0];
       const key = tab ? tab.key : '';
-      const heading = document.getElementById('subwin-heading');
-      if (heading) heading.textContent = tab ? tab.label : '';
+      const headingText = tab ? tab.label : '';
+      const headingHtml = headingText ? `<h1 class="block-pane-title">${esc(headingText)}</h1>` : '';
       const infoHtml = tab ? rowMetaHtml(tab.info) : '';
       const paneHtml = tab ? tab.html : '<div class="pane-empty">—</div>';
       const paneEl = subcontent.querySelector('.pane');
       const metaEl = subcontent.querySelector('.row-meta');
-      if (renderedKey !== key || !paneEl || (tab && !metaEl && infoHtml)) {
+      const headingEl = subcontent.querySelector('.block-pane-title');
+      if (renderedKey !== key || !paneEl || (tab && !metaEl && infoHtml) || (tab && !headingEl && headingHtml)) {
         renderedKey = key;
+        renderedHeading = headingText;
         renderedInfo = infoHtml;
         renderedPane = paneHtml;
-        subcontent.innerHTML = tab ? `${infoHtml}<div class="pane">${paneHtml}</div>` : '<div class="pane pane-empty">—</div>';
+        subcontent.innerHTML = tab ? `${headingHtml}${infoHtml}<div class="pane">${paneHtml}</div>` : '<div class="pane pane-empty">—</div>';
         pendingSubmitted = false;
         bindPendingActions();
         subcontent.scrollTop = resetScroll ? 0 : scrollTop;
@@ -629,6 +631,10 @@
       }
       // Same tab: patch only the changed region so streaming text refreshes
       // live while static tabs keep their DOM and selection untouched.
+      if (renderedHeading !== headingText) {
+        renderedHeading = headingText;
+        if (headingEl) headingEl.textContent = headingText;
+      }
       if (renderedInfo !== infoHtml) {
         renderedInfo = infoHtml;
         if (metaEl) metaEl.outerHTML = infoHtml;
