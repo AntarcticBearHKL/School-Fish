@@ -602,7 +602,11 @@ function dispatchRequest(request) {
     vars.chains = chains.map(item => `- ${item.branch} @ ${item.worktreePath || vars.workspacePath} (chain ${item.chainId || ''})`).join('\n') || '(none)';
     input = featurePrompts.renderFeaturePrompt('requirement_workspace_merge', vars);
     meta.title = `Merge requirement ${vars.requirementName || vars.requirementId} into workspace`;
-    meta.workspaceDirs = [vars.workspacePath].filter(Boolean);
+    // The Main Chain must enter each chain worktree to sync the workspace
+    // branch into it before merging the chain branch back, so those worktree
+    // directories must be inside the shell/write sandbox roots for this task.
+    const chainWorktreeDirs = chains.map(item => String(item.worktreePath || '').trim()).filter(Boolean);
+    meta.workspaceDirs = [...new Set([vars.workspacePath, ...chainWorktreeDirs].filter(Boolean))];
   } else if (request.requestType === 'requirement_main_merge') {
     const branches = Array.isArray(payload.branches) ? payload.branches : [];
     vars.targetBranch = payload.targetBranch || request.targetBranch || ctx.mainBranch;

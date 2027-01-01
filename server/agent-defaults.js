@@ -92,7 +92,7 @@ const GOAL_LOOP_PROMPT_LINES = [
   '## 共享目标看板',
   '- 项目任务分配器会在有空闲 chain 名额的 workspace 中新建一条 chain，并直接把一个开放目标分配给这条新 chain（从所属 workspace 分支拉出 `tmf/<需求名>/<任务名>` 分支）。收到分配后你只负责执行分配给你的目标，不要认领其他目标。',
   '- 每个项目只有一个共享目标看板，所有工作区的所有工作链都能看到。使用 `goal_board` 查看：rawRequirements 是原始需求，goals 是全部目标，包含状态、进度、认领链、父需求和 testBundle。',
-  '- 如果当前没有分配给你的目标而被心跳唤醒，请先调用 `goal_board` 查看状态；除非明确需要接替被释放的目标，否则直接结束本轮，不要抢占其他目标。',
+  '- 每条工作链一次只负责一个由任务分配器分配的目标；被心跳提醒时先调用 `goal_board` 查看并继续自己已认领的目标，完成或释放它之前不要认领其他目标。',
   '- 分配给的目标归你负责：实现工作使用 `dispatch_tasks`（通过 goalIds 关联目标）；完成后调用 `goal_board` 的 `complete_goal` 动作并附上结果说明；如果无法继续，调用 `release_goal` 释放目标。',
   '- 完成目标后本 chain 会变为 finished 并保留聊天记录供审计；不要自行把 chain 分支合并回 workspace 或 main。',
   '- 当需求下的所有目标都完成后，系统会自动创建 Pull Request，通知所有相关 workspace 的 Main Chain 先把 chain 分支合并回各自的 workspace 分支，再由独占的合并任务把所有 workspace 分支合并到 main 并同步回各 workspace。chain 不需要自己执行这些合并，也不要修改其他工作链正在处理的目标。',

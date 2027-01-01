@@ -210,16 +210,17 @@ async function runSummary(blockId, generation) {
   })();
   const { agentId, skill } = resolveSummarySkill(block);
   let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     if (generations.get(blockId) !== generation) return;
     try {
       if (!skill) throw new Error('no work-summary Skill found for this Agent');
       const system = (Array.isArray(skill.content) ? skill.content.join('\n') : String(skill.content || '')).trim();
       const candidates = earlierKnowledge(projectId, blockId);
       const baseInput = buildSummaryInput(block, candidates);
-      const input = attempt === 0
-        ? baseInput
-        : `${baseInput}\n\n## Retry Instructions\nYour previous output was not valid JSON. Output only one compact, valid, complete JSON object with keys summary, facts, keywords, relations, agentMemory; do not output any other text. Keep fact entries concise but complete, and avoid output truncation.`;
+      const retryHint = attempt < 2
+        ? 'Your previous output was not valid JSON. Output only one compact, valid, complete JSON object with keys summary, facts, keywords, relations, agentMemory; do not output any other text. Keep fact entries concise but complete, and avoid output truncation.'
+        : 'Your previous output was not valid JSON (possibly truncated). Output only one smaller, valid, complete JSON object with keys summary, facts, keywords, relations, agentMemory. Keep at most 24 facts, 12 relations and 6 agentMemory items; every string must be concise. Do not output any other text.';
+      const input = attempt === 0 ? baseInput : `${baseInput}\n\n## Retry Instructions\n${retryHint}`;
       const result = await model.streamModel({
         messages: [
           { role: 'system', content: system },

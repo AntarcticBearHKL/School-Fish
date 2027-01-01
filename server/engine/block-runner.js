@@ -13,6 +13,28 @@ const summaryJobs = require('./summary');
 const workIndex = require('../work-index');
 const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled']);
 
+// A goal-assigned Orchestrator finishes a pure-planning goal (for example
+// "Analyze Requirement") by updating the goal board and completing the goal
+// without dispatching implementation work. Once its assigned goal is already
+// resolved, the final reply must be accepted instead of being nudged to call
+// dispatch_tasks.
+function assignedGoalResolved(block) {
+  const meta = block?.inputMeta || {};
+  const primaryId = String(meta.goalId || '').trim();
+  const ids = primaryId
+    ? [primaryId]
+    : (Array.isArray(meta.claimedGoalIds) ? meta.claimedGoalIds.map(value => String(value || '').trim()).filter(Boolean) : []);
+  if (!ids.length) return false;
+  try {
+    return ids.some(id => {
+      const goal = store.getGoal(id);
+      return !!goal && (goal.status === 'done' || goal.status === 'cancelled');
+    });
+  } catch (_) {
+    return false;
+  }
+}
+
 const STREAM_FLUSH_MS = 250;
 const STREAM_STATS_MS = 500;
 
@@ -397,6 +419,7 @@ async function runWorkLoop(blockId, runtime, signal, saver) {
         && !current.inputMeta?.mainChainJob
         && current.inputMeta?.designRevision !== true
         && !current.inputMeta?.dispatchGroupId
+        && !assignedGoalResolved(current)
         && (!current.inputMeta?.groupResultOf || current.inputMeta?.redispatchRequested === true);
       if (needsDispatch && Number(runtime.orchNudgeCount || 0) < 2) {
         runtime.orchNudgeCount = Number(runtime.orchNudgeCount || 0) + 1;

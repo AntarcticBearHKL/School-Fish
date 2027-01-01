@@ -26,10 +26,22 @@ let soonTimer = null;
 let ticking = false;
 const lastWakeByChain = new Map();
 const idleReminderCounts = new Map();
-// Last goal-board version each idle chain was woken for. Re-waking only
-// happens when the board actually changes (new goal, completion, claim change)
-// instead of broadcasting a heartbeat every interval for an unchanged board.
-const chainSeenBoardSignature = new Map();
+
+// Goals whose claim lease just expired and the chain that owned them. The
+// owning chains are abandoned (history kept, worktree released) so the
+// dispatcher can create a fresh chain for the reopened goal.
+function expiredClaimChains(nowTs) {
+  try {
+    const { getDb } = require('./db/connection');
+    return getDb().prepare(`SELECT id, claimed_by_chain_id FROM goals WHERE status = 'doing'
+      AND lease_expires_at IS NOT NULL AND lease_expires_at > 0 AND lease_expires_at < ?`)
+      .all(Number(nowTs) || Date.now())
+      .map(row => ({ goalId: String(row.id || ''), chainId: String(row.claimed_by_chain_id || '').trim() }))
+      .filter(row => !!row.chainId);
+  } catch (_) {
+    return [];
+  }
+}
 
 function publishGoals(projectId, conversationId = '') {
   try { events.publish({ type: 'goals', projectId, conversationId }); } catch (_) {}
@@ -195,7 +207,11 @@ function tick() {
   ticking = true;
   try {
     const now = Date.now();
+    const expiredOwners = expiredClaimChains(now);
     const released = store.releaseExpiredGoalClaims(now);
+    for (const owner of expiredOwners) {
+      try { require('./chain-dispatcher').abandonChain(owner.chainId); } catch (_) {}
+    }
     publishReleased(released);
 
     const projects = store.listProjects().filter(project => project.kind !== 'rhsi');
@@ -224,9 +240,8 @@ function tick() {
           if (releasedGoal) goal.status = 'open';
         } catch (_) {}
       }
-      const openGoals = goals.filter(goal => goal.status === 'open');
       const doingGoals = goals.filter(goal => goal.status === 'doing');
-      if (!openGoals.length && !doingGoals.length) continue;
+      if (!doingGoals.length) continue;
 
       const blockCache = new Map();
       for (const chain of chains) {
@@ -236,54 +251,35 @@ function tick() {
           try { store.extendChainGoalLeases(chain.chainId, LEASE_MS, now); } catch (_) {}
           continue;
         }
+        // Only chains that still own a claimed goal are reminded. Open goals
+        // are never handed out by the heartbeat: the capacity-aware dispatcher
+        // is the single source of fresh goal-assigned chains.
         const myDoing = doingGoals.filter(goal => goal.claimedByChainId === chain.chainId);
-        // Test bundles locked to another workspace and goals with unfinished
-        // dependencies are not offered to this chain by heartbeat; the claim
-        // API enforces the same rules.
-        const eligibleOpen = openGoals.filter(goal => (
-          goalEligibleForWorkspace(goal, chain.conversationId)
-          && store.goalDependenciesReady(goal)
-        ));
+        if (!myDoing.length) continue;
         const lastWake = Number(lastWakeByChain.get(chain.chainId)) || 0;
         if (now - lastWake < WAKE_COOLDOWN_MS) continue;
 
-        if (myDoing.length) {
-          const reminderKey = `${chain.chainId}:${myDoing.map(goal => goal.id).sort().join(',')}`;
-          const attempts = Number(idleReminderCounts.get(reminderKey)) || 0;
-          if (attempts >= MAX_IDLE_REMINDERS) {
-            // The chain stayed idle without finishing/releasing its claim after
-            // repeated reminders: put the goal back into the open pool.
-            for (const goal of myDoing) {
-              try {
-                store.releaseGoal(goal.id, { chainId: chain.chainId });
-                publishGoals(goal.projectId, goal.claimedByConversationId || goal.conversationId || '');
-              } catch (_) {}
-            }
-            idleReminderCounts.delete(reminderKey);
-            scheduleSoon(500);
-            continue;
+        const reminderKey = `${chain.chainId}:${myDoing.map(goal => goal.id).sort().join(',')}`;
+        const attempts = Number(idleReminderCounts.get(reminderKey)) || 0;
+        if (attempts >= MAX_IDLE_REMINDERS) {
+          // The chain stayed idle without finishing/releasing its claim after
+          // repeated reminders: reopen the goal and abandon this chain so the
+          // dispatcher can assign a fresh chain once a slot is free.
+          for (const goal of myDoing) {
+            try {
+              store.releaseGoal(goal.id, { chainId: chain.chainId });
+              publishGoals(goal.projectId, goal.claimedByConversationId || goal.conversationId || '');
+            } catch (_) {}
           }
-          idleReminderCounts.set(reminderKey, attempts + 1);
-          try {
-            if (wakeChain(project, chain, { openGoals: eligibleOpen, myDoing, reminder: true })) {
-              lastWakeByChain.set(chain.chainId, now);
-            }
-          } catch (error) {
-            console.error(`goal heartbeat wake failed for chain ${chain.chainId}:`, error?.message || error);
-          }
+          try { require('./chain-dispatcher').abandonChain(chain.chainId); } catch (_) {}
+          idleReminderCounts.delete(reminderKey);
+          scheduleSoon(500);
           continue;
         }
-
-        if (!eligibleOpen.length) continue;
-        const boardSignature = JSON.stringify({
-          open: eligibleOpen.map(goal => goal.id).sort(),
-          doing: doingGoals.map(goal => `${goal.id}:${goal.claimedByChainId || ''}:${goal.testBundleWorkspaceId || ''}`).sort(),
-        });
-        if (chainSeenBoardSignature.get(chain.chainId) === boardSignature) continue;
+        idleReminderCounts.set(reminderKey, attempts + 1);
         try {
-          if (wakeChain(project, chain, { openGoals: eligibleOpen, myDoing: [], reminder: false })) {
+          if (wakeChain(project, chain, { openGoals: [], myDoing, reminder: true })) {
             lastWakeByChain.set(chain.chainId, now);
-            chainSeenBoardSignature.set(chain.chainId, boardSignature);
           }
         } catch (error) {
           console.error(`goal heartbeat wake failed for chain ${chain.chainId}:`, error?.message || error);
@@ -333,7 +329,6 @@ function stopController() {
   if (soonTimer) { clearTimeout(soonTimer); soonTimer = null; }
   lastWakeByChain.clear();
   idleReminderCounts.clear();
-  chainSeenBoardSignature.clear();
 }
 
 module.exports = {

@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 65;
+const SCHEMA_VERSION = 66;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -1769,7 +1769,7 @@ function ensureSchema() {
           let skipping = false;
           for (const line of current) {
             const text = String(line);
-            if (text.trim() === '## 目标循环') { skipping = true; continue; }
+            if (text.trim() === '## ??????') { skipping = true; continue; }
             if (skipping && /^##\s+/.test(text.trim())) skipping = false;
             if (!skipping) nextItems.push(line);
           }
@@ -2506,6 +2506,56 @@ function ensureSchema() {
           db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
             row.id, version, latest?.name || 'Orchestrator 提示词', latest?.description || '',
             serializeSkillItems(next), hashSkillItems(next), ts, 'goal dispatcher + pull request merge workflow'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+          changedVersions.set(row.id, version);
+        }
+        if (changedVersions.size) {
+          const agentBlocks = db.prepare("SELECT id, skills FROM blocks WHERE kind = 'agent' AND skills IS NOT NULL AND skills != '[]' AND skills != ''").all();
+          for (const block of agentBlocks) {
+            let refs = [];
+            try { refs = JSON.parse(block.skills || '[]'); } catch (_) { refs = []; }
+            if (!Array.isArray(refs) || !refs.length) continue;
+            let changed = false;
+            const nextRefs = refs.map(ref => {
+              if (!ref || typeof ref !== 'object') return ref;
+              const version = changedVersions.get(ref.id);
+              if (!version || Number(ref.version) === Number(version)) return ref;
+              changed = true;
+              return { ...ref, version };
+            });
+            if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
+          }
+        }
+      }
+      if (version > 0 && version < 66) {
+        // v66: make sure the Orchestrator Shared Goal Board section is unique
+        // and reflects the final dispatcher-owned single-assignment workflow.
+        // Older prompts used either heading; strip every copy before appending once.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.orch' OR id LIKE 'agent.%.orch'`).all();
+        const changedVersions = new Map();
+        const goalHeadings = new Set(['## 共享目标看板', '## 目标循环', '## 共享目标板', '## Shared Goal Board']);
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const next = [];
+          let skipping = false;
+          for (const line of current) {
+            const text = String(line).trim();
+            if (goalHeadings.has(text)) { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text)) skipping = false;
+            if (!skipping) next.push(line);
+          }
+          next.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          if (latest && JSON.stringify(current) === JSON.stringify(next)) continue;
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Orchestrator 提示词', latest?.description || '',
+            serializeSkillItems(next), hashSkillItems(next), ts, 'single-assignment goal workflow prompt refresh'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
           changedVersions.set(row.id, version);

@@ -526,12 +526,19 @@ function workspaceMainInfoForBlock(block, project, projects = store.listProjects
   };
 }
 
+function chainRootCleaned(meta) {
+  const status = String(meta?.chainStatus || '').trim();
+  return meta?.worktreeCleaned === true || status === 'merged' || status === 'abandoned';
+}
+
 function canvasWorktreeForBlock(block, project, projects = store.listProjects()) {
   if (!block || !project) return null;
   const conversationId = block.conversationId || '';
   if (!conversationId) return null;
   const agent = chainRootForBlock(block);
   if (!agent || agent.inputMeta?.workspaceMain || agent.inputMeta?.mainChain) return null;
+  // Cleaned chains keep their chat/block history but never restore a worktree.
+  if (chainRootCleaned(agent.inputMeta)) return null;
   const worktreeId = String(agent.inputMeta?.worktreeId || '');
   if (!worktreeId) return null;
   const branch = String(agent.inputMeta.worktreeBranch || branchNameFor(worktreeId));
@@ -828,9 +835,17 @@ function ensureProjectWorktrees(project, projects = []) {
         return;
       }
       visited.add(block.id);
-      // Merged parallel worktrees are deleted on purpose; never recreate them
-      // on restart/backfill.
-      if (current.worktreeCleaned === true) return;
+      // Merged/abandoned chain worktrees are deleted on purpose. Skip the whole
+      // subtree so descendant task blocks are never mistaken for orphan tasks
+      // and never recreate their old worktrees/branches on restart/backfill.
+      if (block.kind === 'agent' && chainRootCleaned(current)) {
+        skipTree(block);
+        return;
+      }
+      if (current.worktreeCleaned === true) {
+        skipTree(block);
+        return;
+      }
       let nextMeta = {
         worktreeId: current.worktreeId || '',
         worktreeBranch: current.worktreeBranch || '',
@@ -893,9 +908,16 @@ function ensureProjectWorktrees(project, projects = []) {
 
     const topAgents = blocks.filter(b => b.kind === 'agent' && !b.parentBlockId).sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
     for (const agent of topAgents) visit(agent, null, 0);
-    // Orphan task blocks (no Agent root) also get a standalone worktree.
+    // Orphan task blocks (no Agent root) also get a standalone worktree, but
+    // descendants of a cleaned/merged chain root must never be restored.
     for (const block of blocks.sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0))) {
-      if (block.kind === 'task' && !visited.has(block.id)) visit(block, null, 0);
+      if (block.kind !== 'task' || visited.has(block.id)) continue;
+      const root = chainRootForBlock(block);
+      if (root && chainRootCleaned(root.inputMeta)) {
+        skipTree(block);
+        continue;
+      }
+      visit(block, null, 0);
     }
   }
   return changed;
@@ -927,6 +949,8 @@ function getBlockWorktree(block) {
     return { worktreeId: '', branch: mainInfo.branch, path: mainInfo.path, mainChain: true };
   }
   if (meta.worktreeCleaned === true) return null;
+  const ownerRoot = chainRootForBlock(block);
+  if (ownerRoot && chainRootCleaned(ownerRoot.inputMeta)) return null;
   let dir = meta.worktreeId ? worktreePath(project, projects, meta.worktreeId) : null;
   if (meta.worktreeId && !fs.existsSync(dir)) dir = ensureWorktreeExists(project, projects, meta);
   if (!meta.worktreeId) {

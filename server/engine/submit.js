@@ -415,12 +415,11 @@ function submitRawRequirement(projectId, conversationId, input, options = {}) {
     const convRow = store.getConversationRow(convId);
     if (!convRow || convRow.project_id !== project.id) throw Object.assign(new Error('task not found in project'), { status: 404 });
   } else {
-    const created = createTask(project.id, { agentId: 'orch' });
+    // Raw requirements are dispatched to fresh chains by the capacity-aware
+    // dispatcher; never pre-create an agent/chain root in the workspace.
+    const created = createTask(project.id, {});
     convId = created.conversation.id;
   }
-  // Ensure the workspace has at least one chain root so the heartbeat
-  // controller can wake it to look at the shared board.
-  if (!store.getAgentBlock(convId)) ensureAgentBlock(convId, 'orch');
   const rawRequirement = store.createRawRequirement({
     projectId: project.id,
     conversationId: convId,

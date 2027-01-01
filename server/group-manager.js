@@ -281,6 +281,22 @@ function dispatchTasks(parentBlockId, args = {}) {
   const pipeline = require('./worktree-pipeline');
   const ctx = pipeline.contextForTask(parent);
   if (!ctx?.project) throw Object.assign(new Error('project not found for current node'), { status: 400 });
+  // Safety net: when the orchestrator omits goalIds entirely but this chain
+  // owns exactly one claimed goal, link the dispatched subtasks to it so the
+  // goal board always shows the execution tasks of its goal.
+  if (items.length && items.every(item => !item.goalIds.length)) {
+    try {
+      const chain = store.getChain(parent.id, { compact: true }) || [];
+      const root = chain.find(block => block && block.kind === 'agent' && !block.inputMeta?.mainChain && !block.inputMeta?.workspaceMain);
+      if (root) {
+        const claimed = store.listGoals({ projectId: ctx.project.id, statuses: ['doing'], limit: 2000 })
+          .filter(goal => goal.claimedByChainId === root.id);
+        if (claimed.length === 1) {
+          for (const item of items) item.goalIds = [claimed[0].id];
+        }
+      }
+    } catch (_) {}
+  }
   // Goal links are project-shared: a chain may link any real goal of the
   // current project (normally the goal(s) it claimed on the shared board).
   // Other chains' open goals are not this chain's responsibility.

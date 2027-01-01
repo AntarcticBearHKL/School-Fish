@@ -104,20 +104,24 @@ function abandonChain(chainId) {
   });
 }
 
+function chainRootForTask(taskBlock) {
+  if (!taskBlock?.id) return null;
+  try {
+    const chain = store.getChain(taskBlock.id, { compact: true }) || [];
+    return chain.find(block => block && block.kind === 'agent' && !isMainChain(block)) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function finishChainForTask(taskBlock) {
   if (!taskBlock || taskBlock.kind !== 'task') return null;
   if (taskBlock.inputMeta?.mainChainJob) return null;
-  let chainId = String(taskBlock.inputMeta?.chainRootId || '').trim();
-  if (!chainId) {
-    try {
-      const chain = store.getChain(taskBlock.id, { compact: true });
-      const root = chain.find(block => block && block.kind === 'agent' && !isMainChain(block));
-      if (root) chainId = root.id;
-    } catch (_) {}
-  }
-  if (!chainId) return null;
-  const root = store.getBlock(chainId, { compact: true });
-  if (!root || isMainChain(root) || isFinishedChain(root)) return root;
+  // inputMeta.chainRootId is the legacy worktree id, never the chain block id;
+  // resolve the owning worker-chain Agent root from the block hierarchy.
+  const root = chainRootForTask(taskBlock);
+  if (!root) return null;
+  if (isFinishedChain(root)) return root;
   const convId = root.conversationId;
   const blocks = store.listBlocks(convId, { compact: true });
   if (chainHasActiveTasks(convId, root.id, blocks)) return root;
@@ -189,7 +193,12 @@ function dispatchOpenGoals(project) {
   const submit = require('./engine/submit');
   const goalLoop = require('./goal-loop');
   let dispatched = 0;
-  for (const goal of openGoals) {
+  for (const listedGoal of openGoals) {
+    // Re-read the goal: an earlier iteration in this tick may have claimed a
+    // sibling with the same testBundle and locked it to another workspace.
+    const goal = store.getGoal(listedGoal.id);
+    if (!goal || goal.status !== 'open') continue;
+    try { if (!store.goalDependenciesReady(goal)) continue; } catch (_) { continue; }
     const lockedWorkspace = String(goal.testBundleWorkspaceId || '').trim();
     const eligible = workspaces.filter(ws => (
       ws.free > 0 && (!lockedWorkspace || lockedWorkspace === ws.conv.id)
