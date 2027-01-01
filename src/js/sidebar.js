@@ -260,11 +260,10 @@
     section.innerHTML = `<div class="project-row" data-open-project="${esc(project.id)}" aria-expanded="true">
         <span class="project-name"></span>
         <div class="project-icons">
-          <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
           <button class="project-icon-btn" type="button" data-new-workspace="${esc(project.id)}" aria-label="New Workspace" data-tip="New Workspace">${ICONS.plus}</button>
           <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="Environment Variables" data-tip="Environment Variables">${ICONS.env}</button>
-          <button class="project-icon-btn" type="button" data-goal-board="${esc(project.id)}" aria-label="Goal Board" data-tip="Goal Board">${ICONS.goal}</button>
-          <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="Long-Term Memory" data-tip="Long-Term Memory">${ICONS.memory}</button>
+          <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
+          <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="Project Memory" data-tip="Project Memory">${ICONS.memory}</button>
         </div>
       </div>
       <div class="project-roots"></div>`;
@@ -476,12 +475,6 @@
     if (env) {
       ev.stopPropagation();
       callbacks.onEnv?.(env.dataset.env);
-      return;
-    }
-    const goalBoard = ev.target.closest('[data-goal-board]');
-    if (goalBoard) {
-      ev.stopPropagation();
-      callbacks.onGoalBoard?.(goalBoard.dataset.goalBoard);
       return;
     }
     const workMemory = ev.target.closest('[data-work-memory]');
