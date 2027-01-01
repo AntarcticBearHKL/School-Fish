@@ -13,10 +13,8 @@
   const zoomLayerEl = document.getElementById('board-zoom-layer');
   const itemsEl = document.getElementById('board-items');
   const drawLayer = document.getElementById('board-draw-layer');
-  const emptyEl = document.getElementById('board-empty');
   const marqueeEl = document.getElementById('board-marquee');
   const zoomBtn = document.getElementById('board-zoom');
-  const toolBtns = document.querySelectorAll('.board-tool[data-board-tool]');
   const actionBtns = document.querySelectorAll('.board-tool[data-board-action]');
 
   const MIN_SCALE = 0.12;
@@ -553,7 +551,6 @@
     for (const [id, state] of designReviewStates) {
       if (state.popover && itemEls.has(id)) renderDesignPopover(id);
     }
-    if (emptyEl) emptyEl.hidden = items.length > 0;
   }
 
   async function load(force = false) {
@@ -565,7 +562,6 @@
       selectedItemIds.clear();
       if (viewProjectId) loadView('');
       resetItemDom();
-      if (emptyEl) emptyEl.hidden = true;
       return;
     }
     if (!force && pid === projectId && loaded) { renderItems(); return; }
@@ -585,7 +581,6 @@
       if (marqueeEl) marqueeEl.classList.remove('active');
       loadView(pid);
       resetItemDom();
-      if (emptyEl) emptyEl.hidden = true;
     }
     try {
       const res = await api.getBoard(pid);
@@ -650,19 +645,10 @@
   /* ---------------- board tools ---------------- */
   function setTool(tool) {
     activeTool = tool;
-    toolBtns.forEach(btn => btn.classList.toggle('active', btn.dataset.boardTool === tool));
     if (surface) surface.dataset.tool = tool;
   }
-  toolBtns.forEach(btn => {
-    btn.addEventListener('click', ev => {
-      ev.stopPropagation();
-      setTool(btn.dataset.boardTool || 'select');
-    });
-  });
+  setTool('select');
   const CLEAR_ACTIONS = {
-    'clear-strokes': { kinds: ['stroke'], message: 'Strokes cleared' },
-    'clear-notes': { kinds: ['note'], message: 'Notes and text deleted' },
-    'clear-reports': { kinds: ['report'], message: 'All report cards cleared' },
     'clear-all': { kinds: ['report', 'note', 'stroke'], message: 'Board cleared' },
   };
   async function clearBoardItems(kinds, message) {
@@ -1669,7 +1655,6 @@
         const res = await api.createBoardItem(projectId, { kind: 'stroke', conversationId: convId, data: { points, color: '#d97757', width: 2 } });
         if (res?.item) items.push(res.item);
         renderStrokes();
-        if (emptyEl) emptyEl.hidden = items.length > 0;
       } catch (error) {
         finished.path.remove();
         toast(error.message || 'Failed to save drawing');

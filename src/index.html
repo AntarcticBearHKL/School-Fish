@@ -123,26 +123,7 @@
         <section class="board-panel" id="board-panel">
           <div class="board-surface" id="board-surface">
             <div class="board-tools" id="board-tools">
-              <button class="board-tool active" type="button" data-board-tool="select" title="Select" aria-label="Select">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6.5 1.6L9.5 19Z"/></svg>
-              </button>
-              <button class="board-tool" type="button" data-board-tool="draw" title="Draw" aria-label="Draw">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c2.5-1 3.2-2.3 2.2-3.4C4.7 15 7.5 11.8 10 10c3-2.2 7-3.5 9.6-2 2 1.2 1.4 4.2-1.5 6.2-2.8 2-7.2 2.8-9.8 1.8"/></svg>
-              </button>
-              <button class="board-tool" type="button" data-board-tool="text" title="Text" aria-label="Text">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M9 19h6"/></svg>
-              </button>
-              <span class="board-tools-sep" aria-hidden="true"></span>
-              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-strokes" title="Clear strokes" aria-label="Clear strokes">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l8.5-8.5a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L10 18H6z"/><path d="M9 18h9"/><path d="M4 4l16 16"/></svg>
-              </button>
-              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-notes" title="Clear notes and text" aria-label="Clear notes and text">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 9h8M8 13h5"/><path d="M15 16l3 3M18 16l-3 3"/></svg>
-              </button>
-              <button class="board-tool board-action danger-soft" type="button" data-board-action="clear-reports" title="Clear report cards" aria-label="Clear report cards">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="12" height="14" rx="2"/><path d="M8 5V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-3"/><path d="M8 11l4 4M12 11l-4 4"/></svg>
-              </button>
-              <button class="board-tool board-action danger" type="button" data-board-action="clear-all" title="Clear board" aria-label="Clear board">
+              <button class="board-tool board-clear-all" type="button" data-board-action="clear-all" title="Clear board" aria-label="Clear board">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>
               </button>
             </div>
@@ -152,7 +133,6 @@
                 <div class="board-items" id="board-items"></div>
               </div>
             </div>
-            <div class="board-empty" id="board-empty" hidden>EMPTY</div>
             <div class="board-marquee" id="board-marquee" aria-hidden="true"></div>
             <button class="board-zoom" id="board-zoom" type="button" title="Ctrl + wheel to zoom · Click to fit content · Double-click to reset to 100%" aria-label="Fit content">100%</button>
           </div>
