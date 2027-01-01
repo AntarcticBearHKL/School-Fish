@@ -2,7 +2,7 @@
 
 // Git worktrees for Agent nodes / parallel branches.
 //
-// Layout under School Fish's repo root (default <install>/repo, override SFH_REPO_DIR):
+// Layout under SchoolFish's repo root (default <install>/repo, override SFH_REPO_DIR):
 //   repo/<project-folder>/<6-char-id>/
 //
 // Flat name-only branches (all are leaves, so Git never has D/F ref conflicts):

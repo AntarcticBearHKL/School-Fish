@@ -1,7 +1,7 @@
 {
   "name": "sfh-llm-gateway",
   "version": "1.0.0",
-  "description": "Standalone multi-provider LLM gateway that normalizes every provider stream into School Fish's canonical chat format.",
+  "description": "Standalone multi-provider LLM gateway that normalizes every provider stream into SchoolFish's canonical chat format.",
   "private": true,
   "type": "commonjs",
   "main": "src/index.js",

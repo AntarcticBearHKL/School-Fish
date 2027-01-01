@@ -1742,7 +1742,7 @@ async function consoleAction(args) {
     entries: items,
     attachedAt: new Date(entry.attachedAt).toISOString(),
     note:
-      'Console output is captured while School Fish is attached to this tab. Reload the page after opening it to capture earlier startup messages.',
+      'Console output is captured while SchoolFish is attached to this tab. Reload the page after opening it to capture earlier startup messages.',
   });
 }
 
@@ -1966,7 +1966,7 @@ async function chromeTool(args = {}, context = null) {
   if (blockId) {
     processGuard.registerCleanup(blockId, CLEANUP_KEY, () => closeChromeForBlock(blockId));
   }
-  // One shared, School Fish-managed browser per project: ignore custom port/profile so
+  // One shared, SchoolFish-managed browser per project: ignore custom port/profile so
   // parallel Blocks cannot create competing Chrome instances.
   const nextArgs = { ...(args || {}) };
   delete nextArgs.port;
@@ -2021,7 +2021,7 @@ async function chromeTool(args = {}, context = null) {
   });
 }
 
-// Server startup cleanup: when no task Block is active, any still-running School Fish
+// Server startup cleanup: when no task Block is active, any still-running SchoolFish
 // Chrome is orphaned from a previous server/browser leak and is closed.
 async function closeOrphanBrowser() {
   const port = state.port || DEFAULT_PORT;

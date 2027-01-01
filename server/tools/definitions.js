@@ -132,7 +132,7 @@ const BACKGROUND_STOP = fn(
 );
 const BACKGROUND_ADOPT = fn(
   'background_adopt',
-  'Adopt an already-running process as a managed background service. Use this when a server was started outside School Fish or before the current School Fish session. Requires the process id and a short note. ' +
+  'Adopt an already-running process as a managed background service. Use this when a server was started outside SchoolFish or before the current SchoolFish session. Requires the process id and a short note. ' +
     'Limits: at most 8 running background services per project; adopting a PID releases it (and its descendants) from Block shell-child cleanup so it is allowed to survive after the Block finishes. The process then appears in background_list and can be stopped with background_stop.',
   {
     pid: num('Process id to adopt'),
@@ -172,7 +172,7 @@ const CHROME = fn(
   'chrome',
   'Control the shared, project-level Chrome or Edge window over the DevTools Protocol, without Playwright. ' +
     'Use only when the task actually requires browser/page verification (for static reading use webfetch instead). ' +
-    'Limits: School Fish manages ONE shared browser per project; port/profile are not configurable. ' +
+    'Limits: SchoolFish manages ONE shared browser per project; port/profile are not configurable. ' +
     'Each Block may keep at most 3 tabs — opening another tab automatically closes the oldest tab owned by that Block. ' +
     'Tabs opened or used by a Block are closed automatically when the Block reaches any terminal state (done, error, cancelled, paused or deleted); the shared browser process is closed automatically once no active Block owns a tab. Never rely on Chrome or its tabs surviving the Block. ' +
     'Use launch/open to start with the shared profile and remote debugging, then ' +

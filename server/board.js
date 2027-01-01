@@ -191,7 +191,7 @@ function syncDesignCard(designId, options = {}) {
 }
 
 // Closing a design window removes it from the canvas; the design artifact and
-// all its versions stay in School Fish's data storage and can be opened again by a new
+// all its versions stay in SchoolFish's data storage and can be opened again by a new
 // design_review call.
 function removeDesignCard(designId, options = {}) {
   const id = String(designId || '').trim();

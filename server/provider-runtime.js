@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * School Fish provider runtime (hosted by server/provider-runtime-service.js).
+ * SchoolFish provider runtime (hosted by server/provider-runtime-service.js).
  *
  * A CommonJS port of the Android provider stack:
  *   - ProviderStore.java  -> state resolution (provider.json / legacy AI fallback)
@@ -2596,7 +2596,7 @@ function finalizeTest(ok, steps, raw, streamMetrics, cfg, providerId, providerNa
       const rt = rawGen.usage.totalTokens;
       if (rt !== undefined && rt !== null) bits.push(optLong(rawGen.usage, 'totalTokens', 0) + ' tokens');
     }
-    bits.push('School Fish built-in direct runtime');
+    bits.push('SchoolFish built-in direct runtime');
     bits.push('Total time ' + fixed2(total / 1000) + 's');
     const skipped = [];
     for (const s of steps) {
@@ -2682,7 +2682,7 @@ async function runConnectionTest(input, ctx) {
   }
 
   steps.push(makeStep('endpoint', 'pass', 0,
-    cfg.protocol + ' · School Fish built-in direct runtime · ' + (cfg.baseURL ? cfg.baseURL : '—'), null));
+    cfg.protocol + ' · SchoolFish built-in direct runtime · ' + (cfg.baseURL ? cfg.baseURL : '—'), null));
 
   if (!key && !keyOptional) {
     const missingKey = makeError('missing_key', 0, 'Missing API Key', false);

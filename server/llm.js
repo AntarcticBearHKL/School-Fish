@@ -37,7 +37,7 @@ function activeSelection() {
   };
 }
 
-// Every model call goes through School Fish's
+// Every model call goes through SchoolFish's
 // Provider runtime gateway. The gateway resolves the active provider and model
 // from provider.json on every request, so all LLM traffic follows the Provider
 // panel (including key/env/template resolution and protocol translation).

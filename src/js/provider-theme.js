@@ -1,6 +1,6 @@
 'use strict';
 
-// Applies School Fish's floating-window chrome to the embedded Provider runtime page:
+// Applies SchoolFish's floating-window chrome to the embedded Provider runtime page:
 // floating window controls, blank-area dragging / right-click close, maximized
 // state, and graceful fallback initials for provider logos.
 (function () {

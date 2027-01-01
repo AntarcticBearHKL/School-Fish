@@ -600,7 +600,7 @@ async function backgroundAdopt(args, context = null) {
     `pid: ${job.pid}`,
     `note: ${job.note}`,
     `status: running`,
-    'It is now managed by School Fish; use background_stop to stop it.',
+    'It is now managed by SchoolFish; use background_stop to stop it.',
   ].join('\n');
 }
 

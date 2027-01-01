@@ -39,7 +39,7 @@ function start() {
   const hasActiveTasks = ['running', 'queued', 'waiting'].some(status => store.listBlocksWithStatus(status).length > 0);
   if (!hasActiveTasks) {
     require('./tools/legacy/chrome').closeOrphanBrowser()
-      .then(closed => { if (closed) console.log('Closed orphan School Fish Chrome browser'); })
+      .then(closed => { if (closed) console.log('Closed orphan SchoolFish Chrome browser'); })
       .catch(error => console.error('chrome orphan cleanup failed:', error?.message || error));
   }
   const projects = store.listProjects();
@@ -64,21 +64,21 @@ function start() {
   server.listen(port, host, () => {
     mark('listen');
     perfLog('total', Date.now() - bootStart);
-    console.log(`School Fish server listening on http://${host}:${port}`);
+    console.log(`SchoolFish server listening on http://${host}:${port}`);
   });
 
-  // Separate LAN listener for School Fish Mobile. The desktop API stays on 127.0.0.1;
+  // Separate LAN listener for SchoolFish Mobile. The desktop API stays on 127.0.0.1;
   // this listener requires the pairing token carried by the QR code.
   let lanServer = null;
   if (process.env.SFH_LAN !== '0') {
     try {
       lanServer = createAppServer({ authToken: pairing.token(), apiOnly: true });
-      lanServer.on('error', error => console.error('School Fish LAN server error:', error?.message || error));
+      lanServer.on('error', error => console.error('SchoolFish LAN server error:', error?.message || error));
       lanServer.listen(pairing.lanPort(), '0.0.0.0', () => {
-        console.log(`School Fish LAN (mobile) listening on http://0.0.0.0:${pairing.lanPort()}`);
+        console.log(`SchoolFish LAN (mobile) listening on http://0.0.0.0:${pairing.lanPort()}`);
       });
     } catch (error) {
-      console.error('School Fish LAN server failed:', error?.message || error);
+      console.error('SchoolFish LAN server failed:', error?.message || error);
     }
   }
 

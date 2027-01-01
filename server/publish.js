@@ -71,7 +71,7 @@ function publishConversation(conversationId, targetBranchInput) {
   const targetBranch = String(targetBranchInput || '').trim();
   if (!targetBranch) throw Object.assign(new Error('Please select a target branch to publish to'), { status: 400 });
   if (targetBranch === canvasBranch) throw Object.assign(new Error('Target branch cannot be the current canvas branch'), { status: 400 });
-  if (!internalBranchesFilter(targetBranch)) throw Object.assign(new Error('Cannot publish directly to a School Fish internal worktree branch'), { status: 400 });
+  if (!internalBranchesFilter(targetBranch)) throw Object.assign(new Error('Cannot publish directly to a SchoolFish internal worktree branch'), { status: 400 });
   const project = store.getProject(conv.projectId);
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const workspace = projectLayout.workspaceDirFor(project);

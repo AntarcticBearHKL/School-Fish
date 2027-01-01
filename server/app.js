@@ -143,7 +143,7 @@ function settingsPayload(settings = store.loadSettings()) {
   };
 }
 
-// Mobile (School Fish Mobile) only needs the compact middle-column fields for the chain
+// Mobile (SchoolFish Mobile) only needs the compact middle-column fields for the chain
 // list. A light Block omits process/groupInputs/result bodies so switching
 // tasks over LAN stays fast; the detail/report window still fetches the full
 // block from /api/blocks/:id.

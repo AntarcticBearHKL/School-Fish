@@ -114,7 +114,7 @@ const SPECIAL_HEADERS = {
   },
   openrouter: {
     'HTTP-Referer': 'https://github.com/AntarcticBearHKL/Yet-Another-Harness',
-    'X-Title': 'School Fish',
+    'X-Title': 'SchoolFish',
   },
 };
 

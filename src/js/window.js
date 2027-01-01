@@ -2118,7 +2118,7 @@
             <button class="flat-btn" id="settings-gitbash-check" type="button">Check for updates</button>
           </div>
           <p class="settings-hint" id="settings-gitbash-latest">Checking the latest official version…</p>
-          <p class="settings-hint">On Windows, School Fish always uses the official Git Bash bundled with the app (<code>vendor/git-bash</code>) and no longer reads or configures the system Git / shell.</p>
+          <p class="settings-hint">On Windows, SchoolFish always uses the official Git Bash bundled with the app (<code>vendor/git-bash</code>) and no longer reads or configures the system Git / shell.</p>
         </section>
         <div class="provider-actions">
           <span class="provider-status" id="settings-status"></span>

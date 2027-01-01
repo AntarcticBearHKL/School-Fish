@@ -1,8 +1,8 @@
 {
-  "name": "sfh",
-  "productName": "School Fish",
+  "name": "schoolfish",
+  "productName": "SchoolFish",
   "version": "0.4.0",
-  "description": "School Fish (好多鱼) - a modular block-based agent harness",
+  "description": "SchoolFish (好多鱼) - a modular block-based agent harness",
   "main": "src/main.js",
   "private": true,
   "license": "MIT",

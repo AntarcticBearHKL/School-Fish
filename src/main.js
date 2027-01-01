@@ -12,7 +12,7 @@ for (const stream of [process.stdout, process.stderr]) {
   try { stream?.on?.('error', () => {}); } catch (_) {}
 }
 
-app.setName('School Fish');
+app.setName('SchoolFish');
 const INSTALL_ROOT = path.join(__dirname, '..');
 const DATA_DIR = process.env.SFH_DATA_DIR ? path.resolve(process.env.SFH_DATA_DIR) : path.join(INSTALL_ROOT, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -153,7 +153,7 @@ function createWindow() {
     ...bounds,
     minWidth: 900,
     minHeight: 560,
-    title: 'School Fish',
+    title: 'SchoolFish',
     icon: path.join(__dirname, '..', 'assets', 'sfh.ico'),
     frame: false,
     transparent: true,
@@ -228,7 +228,7 @@ function openChildWindow(key, query, options = {}) {
     x, y, width, height,
     minWidth: Math.min((options.minWidth || 640) + CHILD_SHADOW_PAD * 2, width),
     minHeight: Math.min((options.minHeight || 460) + CHILD_SHADOW_PAD * 2, height),
-    title: options.title || 'School Fish',
+    title: options.title || 'SchoolFish',
     icon: path.join(__dirname, '..', 'assets', 'sfh.ico'),
     frame: false,
     transparent: true,
@@ -352,7 +352,7 @@ if (gotLock) {
     try {
       await ensureBackend();
     } catch (error) {
-      dialog.showErrorBox('School Fish', error.message || String(error));
+      dialog.showErrorBox('SchoolFish', error.message || String(error));
       app.quit();
       return;
     }

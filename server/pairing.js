@@ -1,6 +1,6 @@
 'use strict';
 
-// Mobile pairing: School Fish's desktop API stays bound to 127.0.0.1. A separate
+// Mobile pairing: SchoolFish's desktop API stays bound to 127.0.0.1. A separate
 // token-protected API listener is exposed on the LAN for the Android client.
 // The QR code encodes a sfh://pair URL carrying the LAN address and token.
 
@@ -72,7 +72,7 @@ function pairUrl(host) {
     host,
     port: String(lanPort()),
     token: token(),
-    name: 'School Fish',
+    name: 'SchoolFish',
   });
   return `sfh://pair?${params.toString()}`;
 }

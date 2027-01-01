@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-// School Fish for Windows ships its own official Git Bash under vendor/git-bash and
+// SchoolFish for Windows ships its own official Git Bash under vendor/git-bash and
 // never reads the system Git / Shell configuration. The settings window only
 // reports this bundled runtime and checks whether a newer official release is
 // available on GitHub.
