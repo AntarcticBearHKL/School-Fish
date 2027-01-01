@@ -1615,6 +1615,19 @@
       if (action === 'run-ask') { runAsk(); return; }
     });
 
+    // Double-clicking any Block row in Search or Database opens its detail window.
+    subcontent.addEventListener('dblclick', ev => {
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      const row = t.closest('[data-lm-result], [data-lm-db]');
+      if (!row) return;
+      const blockId = row.dataset.lmResult || row.dataset.lmDb || '';
+      if (!blockId) return;
+      ev.preventDefault();
+      const item = findItem(blockId);
+      openBlockWindow(blockId, item?.conversationId || '', projectId);
+    });
+
     api.subscribeEvents(event => {
       if ((event.type === 'work-index' && event.projectId === projectId) || event.type === 'blocks.deleted' || event.type === 'blocks.archived') {
         loadList(true);

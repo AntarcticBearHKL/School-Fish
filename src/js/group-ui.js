@@ -160,7 +160,7 @@
       if (!threadEl) return;
       ev.preventDefault();
       ev.stopPropagation();
-      TMF.canvas?.openReport?.(threadEl.dataset.threadId || '');
+      TMF.canvas?.openBlock?.(threadEl.dataset.threadId || '');
     });
     overlay.addEventListener('click', ev => {
       ev.stopPropagation();

@@ -3,7 +3,7 @@
 // Middle task-chain panel: one active task's O -> W -> O -> W -> O blocks as a
 // flat linear list (no goal frames, no connector lines). Block cards are still
 // the basic units: select, drag to the project board, fork, and double-click
-// to open the original Block detail/report window.
+// to always open the original Block detail window.
 (function () {
   const TMF = (window.TMF = window.TMF || {});
 
@@ -1122,12 +1122,8 @@
     if (!card || ev.target.closest('button')) return;
     ev.preventDefault();
     ev.stopPropagation();
-    const block = allBlocksOfActive().find(item => item.id === card.dataset.blockId);
-    if (!block) return;
-    if (block.kind === 'group') return;
-    const finished = block.kind === 'task' && block.status === 'done' && !!String(block.result || '').trim();
-    if (finished) callbacks.onOpenReport?.(block.id);
-    else callbacks.onOpen?.(block.id);
+    const blockId = card.dataset.blockId || '';
+    if (blockId) callbacks.onOpen?.(blockId);
   });
   listEl.addEventListener('contextmenu', ev => {
     const card = ev.target.closest('.chain-card');
@@ -1333,6 +1329,11 @@
   function focusBlock(blockId) {
     return highlightBlock(blockId, { scroll: true, center: true });
   }
+  function openBlockFor(blockId) {
+    if (!blockId) return false;
+    callbacks.onOpen?.(blockId);
+    return true;
+  }
   function openReportFor(blockId) {
     if (!blockId) return false;
     const block = (TMF.state.state.conversation?.blocks || []).find(item => item.id === blockId);
@@ -1438,6 +1439,7 @@
     releaseStackSheet,
     setThreadSelection,
     refreshFloatingToolbar: updateFloatingToolbar,
+    openBlock: openBlockFor,
     openReport: openReportFor,
     openFork,
     selectChain,
