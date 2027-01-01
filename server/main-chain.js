@@ -4,7 +4,7 @@
 //
 // Every workspace owns one automatic system Agent root ("Main Chain") that
 // works directly in the independent workspace clone on branch
-// sfh/ws/<conversationId>. It never claims goals. Whenever a work chain
+// sfh/<workspaceName>. It never claims goals. Whenever a work chain
 // finishes a segment of work, a merge request is queued for this workspace.
 // The Main Chain heartbeat checks the persisted request queue and dispatches
 // requests one by one as normal Agent task Blocks using the editable
@@ -16,6 +16,7 @@ const worktrees = require('./worktrees');
 const gitOps = require('./git-ops');
 const featurePrompts = require('./feature-prompts');
 const events = require('./engine/events');
+const branchNames = require('./branch-names');
 
 const HEARTBEAT_INTERVAL_MS = Math.max(2000, Number(process.env.SFH_MAIN_CHAIN_HEARTBEAT_MS) || 8000);
 let heartbeatTimer = null;
@@ -115,7 +116,7 @@ function projectContext(conversationId, extra = {}) {
   const project = store.getProject(row.project_id);
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const projects = store.listProjects();
-  const conversation = { id: row.id, title: row.title || '', projectId: row.project_id };
+  const conversation = { id: row.id, title: row.title || '', name: row.name || '', projectId: row.project_id };
   const workspace = worktrees.ensureWorkspaceReady(project, conversation, projects);
   if (!workspace?.path) throw Object.assign(new Error(workspace?.error || 'workspace clone unavailable'), { status: 500 });
   const mainBranch = worktrees.ensureProjectMainBranch(project) || project.mainBranch || 'main';
@@ -177,7 +178,10 @@ function chainHasActiveTasks(conversationId, chainId, blocks) {
 
 function chainBranchOf(conversationId, chain) {
   const meta = chain?.inputMeta || {};
-  return String(meta.worktreeBranch || (meta.worktreeId ? worktrees.chainBranchFor(conversationId, meta.worktreeId) : '')).trim();
+  if (meta.worktreeBranch) return String(meta.worktreeBranch).trim();
+  if (meta.chainName) return branchNames.chainBranch(meta.chainName);
+  if (meta.worktreeId) return worktrees.branchNameFor(meta.worktreeId);
+  return '';
 }
 
 function createChainMergeRequest(conversationId, chain, options = {}) {
@@ -189,7 +193,7 @@ function createChainMergeRequest(conversationId, chain, options = {}) {
   if (!project || project.kind === 'rhsi') return null;
   const chainBranch = chainBranchOf(cid, chain);
   if (!chainBranch) return null;
-  const conversation = { id: row.id, title: row.title || '', projectId: row.project_id };
+  const conversation = { id: row.id, title: row.title || '', name: row.name || '', projectId: row.project_id };
   let info = options.info || null;
   if (!info?.path) info = worktrees.ensureWorkspaceReady(project, conversation, store.listProjects());
   if (!info?.path) return null;
@@ -243,7 +247,7 @@ function checkAndQueueMerges(conversationId, options = {}) {
   if (!row) return 0;
   const project = store.getProject(row.project_id);
   if (!project || project.kind === 'rhsi') return 0;
-  const conversation = { id: row.id, title: row.title || '', projectId: row.project_id };
+  const conversation = { id: row.id, title: row.title || '', name: row.name || '', projectId: row.project_id };
   let info = null;
   try { info = worktrees.ensureWorkspaceReady(project, conversation, store.listProjects()); } catch (_) { info = null; }
   if (!info?.path) return 0;

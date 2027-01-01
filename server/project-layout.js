@@ -10,10 +10,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const connection = require('./db/connection');
+const branchNames = require('./branch-names');
 
 const AGENT_DIR = 'agent';
 const SYSTEM_AGENT_DIR = '_system';
-const WORKSPACE_BRANCH_PREFIX = 'sfh/ws/';
+const WORKSPACE_BRANCH_PREFIX = 'sfh/';
 const LEGACY_WORKSPACE_BRANCH_PREFIX = 'sfh-ws/';
 
 function dataDir() {
@@ -94,9 +95,21 @@ function conversationWorkspaceDir(project, conversation, projects = []) {
   return path.join(projectRepoDir(project, projects), 'workspaces', workspaceFolderName(conversation));
 }
 
+function workspaceNameFor(conversation) {
+  let name = String(conversation?.name || '').trim();
+  if (!name && conversation?.id) {
+    try {
+      const { getDb } = require('./db/connection');
+      const row = getDb().prepare('SELECT name FROM conversations WHERE id = ?').get(String(conversation.id));
+      name = String(row?.name || '').trim();
+    } catch (_) { name = ''; }
+  }
+  return name || String(conversation?.id || '').trim();
+}
+
 function conversationWorkspaceBranch(conversation) {
-  const id = String(conversation?.id || '').trim();
-  return id ? `${WORKSPACE_BRANCH_PREFIX}${id}` : '';
+  const name = workspaceNameFor(conversation);
+  return name ? branchNames.workspaceBranch(name) : '';
 }
 
 function isInternalBranch(branch) {
@@ -214,6 +227,7 @@ module.exports = {
   repoRoot,
   projectRepoDir,
   workspaceFolderName,
+  workspaceNameFor,
   conversationWorkspaceDir,
   conversationWorkspaceBranch,
   isInternalBranch,

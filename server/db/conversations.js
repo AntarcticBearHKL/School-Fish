@@ -2,6 +2,7 @@
 
 const { getDb, now, newId, clip, parseObject } = require('./connection');
 const { parseSkillContent } = require('./skills');
+const names = require('../names');
 
 const STATUSES = ['inbox', 'doing', 'review', 'done'];
 
@@ -16,6 +17,7 @@ function conversationFromRow(row) {
     id: row.id,
     projectId: row.project_id,
     title: row.title,
+    name: row.name || '',
     status: cleanStatus(row.status),
     requirementInput: row.requirement_input || '',
     rhsiScope: row.rhsi_scope || '',
@@ -111,12 +113,18 @@ function createConversation(projectId, title = '', options = {}) {
   const db = getDb();
   const ts = now();
   const cid = newId('conv');
+  const requestedName = String(options?.name || '').trim();
+  const name = requestedName && /^[a-z0-9-]+$/i.test(requestedName) && !names.projectNameTaken(projectId, requestedName)
+    ? requestedName
+    : names.uniqueWorkspaceName(projectId);
+  const requestedTitle = String(title || '').trim();
+  const finalTitle = requestedTitle || name;
   const status = cleanStatus(options?.status, 'done');
   const requirementInput = String(options?.requirementInput ?? '');
   const rhsiScope = clip(options?.rhsiScope, 80);
   const rhsiMeta = options?.rhsiMeta && typeof options.rhsiMeta === 'object' ? JSON.stringify(options.rhsiMeta) : '{}';
-  db.prepare('INSERT INTO conversations (id, project_id, title, status, requirement_input, rhsi_scope, rhsi_meta, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-    cid, projectId, clip(title, 200), status, requirementInput, rhsiScope, rhsiMeta, ts, ts
+  db.prepare('INSERT INTO conversations (id, project_id, title, name, status, requirement_input, rhsi_scope, rhsi_meta, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    cid, projectId, clip(finalTitle, 200), name, status, requirementInput, rhsiScope, rhsiMeta, ts, ts
   );
   return conversationFromRow(getConversationRow(cid));
 }
@@ -126,16 +134,10 @@ function updateConversationTitle(id, title) {
   return conversationFromRow(getConversationRow(id));
 }
 
-// Workspaces in a normal project are auto-named workspace 1, workspace 2, ...
-// in creation order and can never be renamed by the user.
+// Workspaces in normal projects are auto-named with a random noun + 6 digits
+// and can never be renamed by the user. Kept as a helper for legacy callers.
 function nextWorkspaceTitle(projectId) {
-  const rows = getDb().prepare('SELECT title FROM conversations WHERE project_id = ?').all(String(projectId || ''));
-  let max = 0;
-  for (const row of rows) {
-    const match = String(row?.title || '').trim().match(/^workspace\s+(\d+)$/i);
-    if (match) max = Math.max(max, Number(match[1]) || 0);
-  }
-  return `workspace ${Math.max(max, rows.length) + 1}`;
+  return names.uniqueWorkspaceName(projectId);
 }
 
 function updateConversationStatus(id, status) {

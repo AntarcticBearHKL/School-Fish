@@ -3,6 +3,7 @@
 const { getDb, now, newId, clip, parseArray, parseObject } = require('./connection');
 const { normalizeEnv, validateEnv, defaultEnvForProject, mergeDefaultEnv } = require('../env');
 const projectLayout = require('../project-layout');
+const branchNames = require('../branch-names');
 
 function projectFromRow(row) {
   if (!row) return null;
@@ -79,7 +80,7 @@ function listProjects() {
   const rows = db.prepare('SELECT * FROM projects ORDER BY sort_order ASC, created_at ASC').all();
   const allProjects = rows.map(projectFromRow);
   const conversationRows = db.prepare(`
-    SELECT c.id AS conversation_id, c.project_id, c.title, c.status AS requirement_status,
+    SELECT c.id AS conversation_id, c.project_id, c.title, c.name AS conversation_name, c.status AS requirement_status,
            c.requirement_input, c.rhsi_scope, c.rhsi_meta,
            c.created_at AS conversation_created_at, c.updated_at AS conversation_updated_at,
            (
@@ -103,13 +104,13 @@ function listProjects() {
       let branch = '';
       try {
         const meta = r.agent_meta ? JSON.parse(r.agent_meta || '{}') : {};
-        branch = String(meta.worktreeBranch || (meta.worktreeId ? `sfh/${meta.worktreeId}` : ''));
+        branch = String(meta.worktreeBranch || (meta.chainName ? branchNames.chainBranch(meta.chainName) : ''));
       } catch (_) {}
       const isWorkspace = project.kind !== 'rhsi';
       const workspaceInfo = isWorkspace
         ? {
-            workspaceDir: projectLayout.conversationWorkspaceDir(project, { id: r.conversation_id, title: r.title || '' }, allProjects),
-            workspaceBranch: projectLayout.conversationWorkspaceBranch({ id: r.conversation_id }),
+            workspaceDir: projectLayout.conversationWorkspaceDir(project, { id: r.conversation_id, title: r.title || '', name: r.conversation_name || '' }, allProjects),
+            workspaceBranch: projectLayout.conversationWorkspaceBranch({ id: r.conversation_id, name: r.conversation_name || '' }),
           }
         : {};
       const counts = chainStats.get(r.conversation_id) || { chainCount: 0, workingChainCount: 0 };
@@ -117,6 +118,7 @@ function listProjects() {
         id: r.conversation_id,
         conversationId: r.conversation_id,
         title: r.title || 'Untitled',
+        name: r.conversation_name || '',
         branch: isWorkspace ? (workspaceInfo.workspaceBranch || branch) : branch,
         chainBranch: branch,
         mainChain: chainStats.get(r.conversation_id)?.mainChain || null,

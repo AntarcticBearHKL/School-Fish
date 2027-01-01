@@ -5,17 +5,17 @@
 // Layout under School Fish's repo root (default <install>/repo, override SFH_REPO_DIR):
 //   repo/<project-folder>/<6-char-id>/
 //
-// Branch hierarchy:
-//   - Workspace clone base:       sfh/ws/<workspaceId> (environment checkout only)
-//   - Requirement / test bundle:  sfh/req/<requirementId>/tb/<testBundle>
-//   - Goal work branch:           sfh/req/<req>/tb/<bundle>/goal/<goalId>
-//   - Parallel task branch:       sfh/req/<req>/tb/<bundle>/goal/<goalId>/task/<id>
-//   - Unassigned chain canvas:    sfh/pending/<worktreeId>
+// Flat name-only branches (all are leaves, so Git never has D/F ref conflicts):
+//   - Workspace clone base: sfh/<workspaceName>
+//   - Work chain base:      sfh/<chainName>
+//   - Requirement:          sfh/<requirementName>
+//   - Goal work branch:     sfh/<goalName>
+//   - Parallel task branch: sfh/<worktreeId>
 // Rules:
-//   - A chain canvas keeps one worktree and switches to the semantic goal
-//     branch when it claims a goal (see activateChainGoal).
-//   - Tasks continue the parent branch; parallel/worker tasks fork a task
-//     branch under the same requirement / test bundle / goal.
+//   - A chain canvas keeps one worktree and switches to its goal branch when
+//     it claims a goal (see activateChainGoal).
+//   - Workspace/chain/requirement/goal relations are stored in the database;
+//     branch names are just the entity's own unique name.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -24,10 +24,11 @@ const projectLayout = require('./project-layout');
 const store = require('./store');
 const gitOps = require('./git-ops');
 const branchNames = require('./branch-names');
+const names = require('./names');
 
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const ID_LENGTH = 6;
-const BRANCH_PREFIX = 'sfh/';
+const BRANCH_PREFIX = branchNames.PREFIX;
 const WORKSPACE_BRANCH_PREFIX = projectLayout.WORKSPACE_BRANCH_PREFIX;
 const MAX_ID_ATTEMPTS = 256;
 
@@ -52,22 +53,18 @@ function mergeTargetMeta(meta) {
   };
 }
 
-// Legacy flat branch name (still accepted as a fallback for old metadata).
+// Legacy flat branch fallback for old metadata only.
 function branchNameFor(worktreeId) {
-  return `${BRANCH_PREFIX}${worktreeId}`;
+  return branchNames.chainBranch(worktreeId);
 }
 
-function chainBranchFor(workspaceId, worktreeId) {
-  const ws = String(workspaceId || '').trim();
-  const id = String(worktreeId || '').trim();
-  return ws && id ? `sfh/ch/${ws}/${id}` : '';
+function chainBranchFor(chainName) {
+  const name = String(chainName || '').trim();
+  return name ? branchNames.chainBranch(name) : '';
 }
 
 function workerBranchFor(workspaceId, chainRootId, worktreeId) {
-  const ws = String(workspaceId || '').trim();
-  const chain = String(chainRootId || '').trim();
-  const id = String(worktreeId || '').trim();
-  return ws && chain && id ? `sfh/wk/${ws}/${chain}/${id}` : '';
+  return worktreeId ? branchNames.taskBranch(worktreeId) : '';
 }
 
 function workspaceBranchFor(conversation) {
@@ -79,7 +76,7 @@ function workspacePathForConversation(project, projects, conversationId) {
   if (!cid || !project) return '';
   const row = store.getConversationRow(cid);
   if (!row || row.project_id !== project.id) return '';
-  const conversation = { id: row.id, title: row.title || '', projectId: row.project_id };
+  const conversation = { id: row.id, title: row.title || '', name: row.name || '', projectId: row.project_id };
   return projectLayout.conversationWorkspaceDir(project, conversation, projects);
 }
 
@@ -206,7 +203,7 @@ function remoteBranchExists(repoDir, branch) {
 }
 
 // A workspace is an independent git clone with its own .git directory,
-// checked out on branch sfh/ws/<conversationId>. Feature prompts (delivered to
+// checked out on branch sfh/<workspaceName>. Feature prompts (delivered to
 // the workspace Main Chain) initialize the toolchain and dependency
 // environment inside this clone; no fixed resource-copy script is used.
 // Legacy worktree-based workspaces remain readable and are left in place.
@@ -274,7 +271,7 @@ function workspaceInfoForConversation(conversationId) {
   if (!convRow) return null;
   const project = store.getProject(convRow.project_id);
   if (!project || project.kind === 'rhsi') return null;
-  const conversation = { id: convRow.id, title: convRow.title || '', projectId: convRow.project_id };
+  const conversation = { id: convRow.id, title: convRow.title || '', name: convRow.name || '', projectId: convRow.project_id };
   const projects = store.listProjects();
   const info = ensureWorkspaceReady(project, conversation, projects);
   if (!info?.path) return null;
@@ -394,17 +391,22 @@ function randomWorktreeId() {
   return id;
 }
 
-function allocateIdentity(project, projects, workspace, branchPrefix = BRANCH_PREFIX) {
+function allocateIdentity(project, projects, workspace, branchPrefix = branchNames.taskBranchPrefix(), explicitBranch = '') {
   const folder = projectRepoDir(project, projects);
-  const prefix = String(branchPrefix || BRANCH_PREFIX);
+  const prefix = String(branchPrefix || branchNames.taskBranchPrefix());
+  const fixedBranch = String(explicitBranch || '').trim();
   for (let attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt += 1) {
     const id = randomWorktreeId();
-    const branch = `${prefix}${id}`;
+    const branch = fixedBranch || `${prefix}${id}`;
     const dir = path.join(folder, id);
     if (fs.existsSync(dir)) continue;
-    if (branchExists(workspace, branch)) continue;
+    if (branchExists(workspace, branch)) {
+      if (fixedBranch) break;
+      continue;
+    }
     return { id, branch, dir, folder };
   }
+  if (fixedBranch) throw new Error(`branch already exists: ${fixedBranch}`);
   throw new Error('could not allocate a unique 6-character worktree id');
 }
 
@@ -414,8 +416,9 @@ function metaFrom(entry) {
 
 function registerWorktree(project, projects, workspace, options = {}) {
   const baseRef = String(options.baseRef || 'HEAD');
-  const branchPrefix = String(options.branchPrefix || BRANCH_PREFIX);
-  const ident = allocateIdentity(project, projects, workspace, branchPrefix);
+  const branchPrefix = String(options.branchPrefix || branchNames.taskBranchPrefix());
+  const explicitBranch = String(options.branch || '').trim();
+  const ident = allocateIdentity(project, projects, workspace, branchPrefix, explicitBranch);
   fs.mkdirSync(ident.folder, { recursive: true });
   gitArgs(workspace, ['worktree', 'add', '-b', ident.branch, ident.dir, baseRef]);
   return { worktreeId: ident.id, worktreeBranch: ident.branch, worktreePath: ident.dir };
@@ -559,21 +562,23 @@ function createAgentWorktree(project, projects = [], options = {}) {
   let baseRef = mainBranch && branchExists(repo.workspaceDir, mainBranch) ? mainBranch : 'HEAD';
   let repoDir = repo.workspaceDir;
   const conversationId = String(options.conversationId || '').trim();
+  const chainName = String(options.chainName || '').trim() || names.uniqueChainName(project.id);
   let workspaceId = '';
   if (conversationId && project.kind !== 'rhsi') {
     const convRow = store.getConversationRow(conversationId);
     if (convRow && convRow.project_id === project.id) {
       workspaceId = convRow.id;
-      const conversation = { id: convRow.id, title: convRow.title || '', projectId: convRow.project_id };
+      const conversation = { id: convRow.id, title: convRow.title || '', name: convRow.name || '', projectId: convRow.project_id };
       const info = ensureWorkspaceReady(project, conversation, projects);
       if (info?.path && isValidRepo(info.path)) repoDir = info.path;
       if (info?.branch && branchExists(repoDir, info.branch)) baseRef = info.branch;
     }
   }
-  const branchPrefix = 'sfh/pending/';
-  const entry = registerWorktree(project, projects, repoDir, { baseRef, branchPrefix });
+  const branch = branchNames.chainBranch(chainName);
+  const entry = registerWorktree(project, projects, repoDir, { baseRef, branch });
   return {
     ...metaFrom(entry),
+    chainName,
     ...(workspaceId ? { workspaceId, chainRootId: entry.worktreeId } : {}),
   };
 }
@@ -585,10 +590,9 @@ function ensureBranchAt(repoDir, branch, baseRef) {
   return !!res && res.status === 0;
 }
 
-// Called when a chain claims a goal. Ensures the requirement/test-bundle
-// branch and goal branch exist in the workspace clone and switches the chain
-// worktree onto the goal branch so all work for that goal happens on
-// sfh/req/<req>/tb/<bundle>/goal/<goal>.
+// Called when a chain claims a goal. Ensures the requirement branch and goal
+// branch exist in the workspace clone and switches the chain worktree onto
+// the goal branch so all work for that goal happens on sfh/<goalName>.
 function activateChainGoal(project, chainRoot, goal) {
   if (!project || !chainRoot || !goal) return null;
   const block = store.getBlock(chainRoot.id) || chainRoot;
@@ -597,7 +601,7 @@ function activateChainGoal(project, chainRoot, goal) {
   if (!conversationId) return null;
   const convRow = store.getConversationRow(conversationId);
   if (!convRow) return null;
-  const conversation = { id: convRow.id, title: convRow.title || '', projectId: convRow.project_id };
+  const conversation = { id: convRow.id, title: convRow.title || '', name: convRow.name || '', projectId: convRow.project_id };
   const projects = store.listProjects();
   const info = ensureWorkspaceReady(project, conversation, projects);
   if (!info?.path) throw new Error('workspace clone is unavailable for goal branch setup');
@@ -609,13 +613,18 @@ function activateChainGoal(project, chainRoot, goal) {
     || gitOps.revParse(repoDir, 'HEAD')
     || 'HEAD';
   const requirementId = String(goal.rawRequirementId || 'none').trim() || 'none';
-  const bundleBranch = branchNames.bundleBranch(requirementId, goal.testBundle || 'general');
-  const goalBranch = branchNames.goalBranch(requirementId, goal.testBundle || 'general', goal.id || 'goal');
+  const rawRequirement = requirementId && requirementId !== 'none' ? store.getRawRequirement(requirementId) : null;
+  const requirementName = String(rawRequirement?.name || '').trim() || requirementId;
+  const goalName = String(goal.name || '').trim() || String(goal.id || 'goal');
+  const bundleBranch = branchNames.requirementBranch(requirementName);
+  const goalBranch = branchNames.goalBranch(goalName);
   ensureBranchAt(repoDir, bundleBranch, baseMain);
   ensureBranchAt(repoDir, goalBranch, bundleBranch);
   let worktreeId = String(meta.worktreeId || '').trim();
   if (!worktreeId) {
-    const created = createAgentWorktree(project, projects, { conversationId });
+    const chainName = String(meta.chainName || '').trim() || names.uniqueChainName(project.id);
+    meta.chainName = chainName;
+    const created = createAgentWorktree(project, projects, { conversationId, chainName });
     worktreeId = created.worktreeId;
     meta.worktreeId = created.worktreeId;
     meta.chainRootId = created.chainRootId || created.worktreeId;
@@ -625,7 +634,7 @@ function activateChainGoal(project, chainRoot, goal) {
   if (!wtDir || !fs.existsSync(wtDir)) {
     wtDir = ensureWorktreeExists(project, projects, {
       worktreeId,
-      worktreeBranch: meta.worktreeBranch || branchNames.goalBranch(requirementId, goal.testBundle || 'general', goal.id || 'goal'),
+      worktreeBranch: meta.worktreeBranch || goalBranch,
       workspaceId: conversationId,
     }) || '';
   }
@@ -643,6 +652,7 @@ function activateChainGoal(project, chainRoot, goal) {
   meta.activeRequirementId = requirementId;
   meta.activeTestBundle = String(goal.testBundle || '');
   meta.activeBundleBranch = bundleBranch;
+  meta.activeRequirementBranch = bundleBranch;
   meta.workspaceId = conversationId;
   const updated = store.updateBlock(block.id, { inputMeta: meta });
   if (updated) {
@@ -653,6 +663,8 @@ function activateChainGoal(project, chainRoot, goal) {
     worktreeBranch: goalBranch,
     bundleBranch,
     requirementId,
+    requirementName,
+    goalName,
     testBundle: String(goal.testBundle || ''),
     workspacePath: repoDir,
   };
@@ -664,8 +676,8 @@ function eventsPublishBlock(block) {
 
 // Child chain nodes inherit the parent worktree (so Orchestrators and serial
 // tasks all work on the canvas branch). Only explicit fork requests (parallel
-// dispatch threads, subagents) fork a new worker branch
-// sfh/wk/<workspaceId>/<chainRootId>/<workerId>.
+// dispatch threads, subagents) fork a new flat task branch:
+// sfh/<worktreeId>.
 function resolveChildWorktree(project, projects = [], options = {}) {
   const parentMeta = options.parentMeta || {};
   const parentId = parentMeta.worktreeId ? String(parentMeta.worktreeId) : '';
@@ -689,7 +701,7 @@ function resolveChildWorktree(project, projects = [], options = {}) {
     if (conversationId && project.kind !== 'rhsi') {
       const convRow = store.getConversationRow(conversationId);
       if (convRow && convRow.project_id === project.id) {
-        const conversation = { id: convRow.id, title: convRow.title || '', projectId: convRow.project_id };
+        const conversation = { id: convRow.id, title: convRow.title || '', name: convRow.name || '', projectId: convRow.project_id };
         const info = ensureWorkspaceReady(project, conversation, projects);
         if (info?.path && isValidRepo(info.path)) repoDir = info.path;
         if (info?.branch && branchExists(repoDir, info.branch)) baseRef = info.branch;
@@ -701,7 +713,7 @@ function resolveChildWorktree(project, projects = [], options = {}) {
     }
     const entry = registerWorktree(project, projects, repoDir, {
       baseRef,
-      branchPrefix: 'sfh/pending/',
+      branchPrefix: branchNames.taskBranchPrefix(),
     });
     return {
       ...metaFrom(entry),
@@ -725,7 +737,7 @@ function resolveChildWorktree(project, projects = [], options = {}) {
   if (!repoDir) repoDir = repo.workspaceDir;
   const baseRef = parentBranch && branchExists(repoDir, parentBranch) ? parentBranch : 'HEAD';
   const targetChainRoot = chainRootId || parentId;
-  const branchPrefix = branchNames.taskBranchPrefix(parentBranch);
+  const branchPrefix = branchNames.taskBranchPrefix();
   const entry = registerWorktree(project, projects, repoDir, { baseRef, branchPrefix });
   return {
     ...metaFrom(entry),
@@ -778,8 +790,11 @@ function ensureProjectWorktrees(project, projects = []) {
     const visited = new Set();
 
     const persist = (block, nextMeta) => {
-      if (!nextMeta.worktreeId || !metaIfChanged(block, nextMeta)) return;
-      const merged = { ...(block.inputMeta || {}), worktreeId: nextMeta.worktreeId, worktreeBranch: nextMeta.worktreeBranch };
+      if (!nextMeta.worktreeId) return;
+      const prev = block.inputMeta || {};
+      const merged = { ...prev, worktreeId: nextMeta.worktreeId, worktreeBranch: nextMeta.worktreeBranch };
+      if (nextMeta.chainName) merged.chainName = nextMeta.chainName;
+      if (prev.worktreeId === merged.worktreeId && prev.worktreeBranch === merged.worktreeBranch && prev.chainName === merged.chainName) return;
       store.updateBlock(block.id, { inputMeta: merged });
       block.inputMeta = merged;
       changed += 1;
@@ -803,17 +818,23 @@ function ensureProjectWorktrees(project, projects = []) {
       // Merged parallel worktrees are deleted on purpose; never recreate them
       // on restart/backfill.
       if (current.worktreeCleaned === true) return;
-      let nextMeta = { worktreeId: current.worktreeId || '', worktreeBranch: current.worktreeBranch || '' };
+      let nextMeta = {
+        worktreeId: current.worktreeId || '',
+        worktreeBranch: current.worktreeBranch || '',
+        chainName: current.chainName || '',
+      };
       if (block.kind === 'agent') {
+        const chainName = String(nextMeta.chainName || '').trim() || names.uniqueChainName(project.id);
+        nextMeta.chainName = chainName;
         if (nextMeta.worktreeId) {
           const dir = ensureWorktreeExists(project, projects, nextMeta);
           if (!dir) {
-            try { nextMeta = createAgentWorktree(project, projects, { conversationId: conv.id }); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
+            try { nextMeta = createAgentWorktree(project, projects, { conversationId: conv.id, chainName }); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
           } else if (!nextMeta.worktreeBranch) {
-            nextMeta.worktreeBranch = branchNameFor(nextMeta.worktreeId);
+            nextMeta.worktreeBranch = branchNames.chainBranch(chainName);
           }
         } else {
-          try { nextMeta = createAgentWorktree(project, projects, { conversationId: conv.id }); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
+          try { nextMeta = createAgentWorktree(project, projects, { conversationId: conv.id, chainName }); } catch (error) { console.error(`agent worktree backfill failed:`, error?.message || error); }
         }
       } else if (block.kind === 'task') {
         if (nextMeta.worktreeId) {

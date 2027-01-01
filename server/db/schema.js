@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 61;
+const SCHEMA_VERSION = 62;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   title TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'done',
   requirement_input TEXT NOT NULL DEFAULT '',
   rhsi_scope TEXT NOT NULL DEFAULT '',
@@ -255,6 +256,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_memories_agent ON agent_memories(agent_id, 
 
 CREATE TABLE IF NOT EXISTS raw_requirements (
   id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   conversation_id TEXT NOT NULL DEFAULT '',
   source_block_id TEXT NOT NULL DEFAULT '',
@@ -271,6 +273,7 @@ CREATE INDEX IF NOT EXISTS idx_raw_requirements_conversation ON raw_requirements
 
 CREATE TABLE IF NOT EXISTS goals (
   id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   conversation_id TEXT NOT NULL DEFAULT '',
   raw_requirement_id TEXT NOT NULL DEFAULT '',
@@ -2316,6 +2319,43 @@ function ensureSchema() {
             changed = true;
           }
           if (changed) db.prepare('UPDATE blocks SET tools = ? WHERE id = ?').run(JSON.stringify(tools), row.id);
+        }
+      }
+      if (version > 0 && version < 62) {
+        // v62: random entity names and flat name-only branches. Workspaces,
+        // requirements, goals and work chains each get one noun+6-digits name
+        // used directly as the branch leaf sfh/<name>.
+        const addColumnIfMissing = (table, column, ddl) => {
+          const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(col => col.name);
+          if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+        };
+        addColumnIfMissing('conversations', 'name', "name TEXT NOT NULL DEFAULT ''");
+        addColumnIfMissing('raw_requirements', 'name', "name TEXT NOT NULL DEFAULT ''");
+        addColumnIfMissing('goals', 'name', "name TEXT NOT NULL DEFAULT ''");
+        const names = require('../names');
+        const convRows = db.prepare("SELECT id, project_id FROM conversations WHERE name = '' OR name IS NULL ORDER BY created_at ASC, rowid ASC").all();
+        for (const row of convRows) {
+          db.prepare('UPDATE conversations SET name = ? WHERE id = ?').run(names.uniqueWorkspaceName(row.project_id), row.id);
+        }
+        const rawRows = db.prepare("SELECT id, project_id FROM raw_requirements WHERE name = '' OR name IS NULL ORDER BY created_at ASC, rowid ASC").all();
+        for (const row of rawRows) {
+          db.prepare('UPDATE raw_requirements SET name = ? WHERE id = ?').run(names.uniqueRequirementName(row.project_id), row.id);
+        }
+        const goalRows = db.prepare("SELECT id, project_id FROM goals WHERE name = '' OR name IS NULL ORDER BY created_at ASC, rowid ASC").all();
+        for (const row of goalRows) {
+          db.prepare('UPDATE goals SET name = ? WHERE id = ?').run(names.uniqueGoalName(row.project_id), row.id);
+        }
+        const agentRows = db.prepare(`SELECT b.id, b.input_meta, c.project_id FROM blocks b
+          JOIN conversations c ON c.id = b.conversation_id
+          WHERE b.kind = 'agent' AND (b.parent_block_id IS NULL OR b.parent_block_id = '')`).all();
+        for (const row of agentRows) {
+          let meta = {};
+          try { meta = JSON.parse(row.input_meta || '{}'); } catch (_) { meta = {}; }
+          if (!meta || typeof meta !== 'object') continue;
+          if (meta.mainChain === true || meta.workspaceMain === true) continue;
+          if (String(meta.chainName || '').trim()) continue;
+          meta.chainName = names.uniqueChainName(row.project_id);
+          db.prepare('UPDATE blocks SET input_meta = ? WHERE id = ?').run(JSON.stringify(meta), row.id);
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

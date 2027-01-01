@@ -11,6 +11,7 @@ const agentScope = require('../agent-scope');
 const worktrees = require('../worktrees');
 const events = require('./events');
 const lifecycle = require('./lifecycle');
+const names = require('../names');
 
 // Resolve an Agent inside a project: 'worker' / 'orch' (or a full agent key
 // such as 'prj_x.worker') always maps to the owning project's own Agent. When
@@ -34,9 +35,10 @@ function createAgentBlock(conversationId, agentId) {
   const ts = Date.now();
   let worktreeMeta = {};
   const project = convRow ? store.getProject(convRow.project_id) : null;
+  const chainName = names.uniqueChainName(convRow.project_id);
   if (project) {
     try {
-      worktreeMeta = worktrees.createAgentWorktree(project, store.listProjects(), { conversationId: convRow.id });
+      worktreeMeta = worktrees.createAgentWorktree(project, store.listProjects(), { conversationId: convRow.id, chainName });
     } catch (error) {
       console.error(`agent worktree creation failed for ${agent.id}:`, error?.message || error);
     }
@@ -49,7 +51,7 @@ function createAgentBlock(conversationId, agentId) {
     skills: config.skills,
     tools: config.tools,
     sender: { kind: 'agent', name: agent.name },
-    inputMeta: { agentId: agent.role, agentKey: agent.id, agentName: agent.name, ...worktreeMeta },
+    inputMeta: { agentId: agent.role, agentKey: agent.id, agentName: agent.name, chainName, ...worktreeMeta },
     status: 'done',
     startedAt: ts,
     endedAt: ts,
@@ -95,8 +97,7 @@ function createTask(projectId, options = {}) {
   const project = store.getProject(String(projectId || '').trim());
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const requestedAgentId = typeof options === 'string' ? options : (options?.agentId || '');
-  const title = project.kind === 'rhsi' ? '' : store.nextWorkspaceTitle(project.id);
-  const conv = store.createConversation(project.id, title);
+  const conv = store.createConversation(project.id, '');
   let workspaceInfo = null;
   if (project.kind !== 'rhsi') {
     try {
@@ -475,7 +476,7 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
   }
   const title = project.kind === 'rhsi'
     ? (text.split(/\r?\n/)[0].trim().slice(0, 80) || 'Forked Task')
-    : store.nextWorkspaceTitle(project.id);
+    : '';
   const conv = store.createConversation(project.id, title, { status: 'doing', requirementInput: text });
   let workspaceInfo = null;
   if (project.kind !== 'rhsi') {
@@ -484,10 +485,11 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
     }
   }
   let worktreeMeta = {};
+  const forkChainName = names.uniqueChainName(project.id);
   try {
     worktreeMeta = project.kind === 'rhsi'
       ? worktrees.resolveChildWorktree(project, store.listProjects(), { parentMeta: sourceMeta, fork: true })
-      : worktrees.createAgentWorktree(project, store.listProjects(), { conversationId: conv.id });
+      : worktrees.createAgentWorktree(project, store.listProjects(), { conversationId: conv.id, chainName: forkChainName });
   } catch (error) {
     throw Object.assign(new Error(`Failed to create fork worktree: ${error?.message || error}`), { status: 500 });
   }
@@ -511,7 +513,7 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
     skills: config.skills,
     tools: config.tools,
     sender: { kind: 'agent', name: agent.name },
-    inputMeta: { agentId: agent.role, agentKey: agent.id, agentName: agent.name, ...worktreeMeta },
+    inputMeta: { agentId: agent.role, agentKey: agent.id, agentName: agent.name, chainName: forkChainName, ...worktreeMeta },
     status: 'done',
     startedAt: ts,
     endedAt: ts,

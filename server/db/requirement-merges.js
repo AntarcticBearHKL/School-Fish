@@ -90,7 +90,11 @@ function listRequirementMergesForProject(projectId, options = {}) {
 
 function branchesForGoal(goal) {
   if (!goal) return '';
-  return branchNames.bundleBranch(goal.rawRequirementId || 'none', goal.testBundle || 'general');
+  const requirementId = String(goal.rawRequirementId || '').trim();
+  if (!requirementId) return branchNames.requirementBranch('requirement');
+  let raw = null;
+  try { raw = getDb().prepare('SELECT name FROM raw_requirements WHERE id = ?').get(requirementId); } catch (_) { raw = null; }
+  return branchNames.requirementBranch(String(raw?.name || '').trim() || requirementId);
 }
 
 function isNonCodeGoal(goal) {
@@ -155,7 +159,7 @@ function ensureRequirementMerge(requirementId) {
   const workspaceBranches = deriveWorkspaceBranches(rid, goals);
   const noCodeGoals = goals.length > 0 && goals.every(isNonCodeGoal);
   if (!noCodeGoals && !workspaceBranches.size && raw.conversation_id) {
-    workspaceBranches.set(String(raw.conversation_id), new Set([branchNames.bundleBranch(rid, 'general')]));
+    workspaceBranches.set(String(raw.conversation_id), new Set([branchNames.requirementBranch(String(raw.name || '').trim() || rid)]));
   }
   const ts = now();
   const mergeId = newId('rmg');

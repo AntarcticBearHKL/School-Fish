@@ -67,7 +67,7 @@ function heartbeatMessage({ openGoals, myDoing, reminder, chain = null, project 
     projectName: project?.name || '',
     workspaceTitle: chain?.conversationTitle || '',
     chainId: chain?.chainId || '',
-    chainBranch: chain?.worktreeBranch || (chain?.worktreeId ? `sfh/${chain.worktreeId}` : ''),
+    chainBranch: chain?.worktreeBranch || (chain?.chainName ? require('./branch-names').chainBranch(chain.chainName) : ''),
     reminder: reminder ? 'true' : 'false',
     openGoalCount: open.length,
     openGoals: formatGoals(open),

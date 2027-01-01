@@ -1,19 +1,20 @@
 'use strict';
 
-// Semantic branch naming for requirement work:
-//   requirement/test-bundle branch: sfh/req/<requirementId>/tb/<testBundle>
-//   goal branch:                    sfh/req/<req>/goal/<testBundle>/<goalId>
-//   parallel task branch:           sfh/req/<req>/task/<testBundle>/<goalId>/<shortId>
-//
-// Git refs cannot have both a branch `.../tb/foo` and a child branch
-// `.../tb/foo/goal/bar` (file/directory conflict), so goal and task branches
-// live in sibling namespaces under the requirement id instead of nesting under
-// the bundle ref. Pending/unassigned chain canvases use sfh/pending/<shortId>.
-//
-// Legacy nested names (`.../tb/<bundle>/goal/<goalId>[/task/<id>]`) remain
-// parseable for older metadata/branches.
+// Flat name-only branches. Every entity branch is a single leaf under sfh/
+// using only the entity's own random name (noun + 6 digits):
+//   workspace:   sfh/<workspaceName>
+//   chain:       sfh/<chainName>
+//   requirement: sfh/<requirementName>
+//   goal:        sfh/<goalName>
+//   task:        sfh/<worktreeId>
+// Entity kinds and their ws -> chain -> requirement -> goal relationships are
+// stored in the database; names are unique per project, so a branch name maps
+// back to exactly one entity. Keeping every branch a leaf also avoids Git
+// parent/child ref (D/F) conflicts.
 
-function branchSegment(value, fallback = 'general') {
+const PREFIX = 'sfh/';
+
+function branchSegment(value, fallback = 'item') {
   let text = String(value ?? '').trim().toLowerCase();
   if (!text) return fallback;
   text = text
@@ -21,66 +22,67 @@ function branchSegment(value, fallback = 'general') {
     .replace(/-+/g, '-')
     .replace(/^[-.]+|[-.]+$/g, '');
   if (!text) return fallback;
-  if (text.length > 48) {
+  if (text.length > 64) {
     let hash = 0;
     for (let i = 0; i < text.length; i += 1) hash = ((hash * 31) + text.charCodeAt(i)) >>> 0;
-    text = `${text.slice(0, 36)}-${hash.toString(36).slice(0, 6)}`;
+    text = `${text.slice(0, 50)}-${hash.toString(36).slice(0, 6)}`;
   }
   return text;
 }
 
-function requirementSegment(requirementId) {
-  return branchSegment(requirementId, 'unassigned');
+function namedBranch(name, fallback = 'item') {
+  return `${PREFIX}${branchSegment(name, fallback)}`;
 }
 
-function bundleBranch(requirementId, testBundle) {
-  const req = requirementSegment(requirementId);
-  const bundle = branchSegment(testBundle, 'general');
-  return `sfh/req/${req}/tb/${bundle}`;
+function workspaceBranch(workspaceName) {
+  return namedBranch(workspaceName, 'workspace');
 }
 
-function goalBranch(requirementId, testBundle, goalId) {
-  const req = requirementSegment(requirementId);
-  const bundle = branchSegment(testBundle, 'general');
-  const goal = branchSegment(goalId, 'goal');
-  return `sfh/req/${req}/goal/${bundle}/${goal}`;
+function chainBranch(chainName) {
+  return namedBranch(chainName, 'chain');
 }
 
-function taskBranchPrefix(parentBranch) {
-  const branch = String(parentBranch || '').trim();
-  // Current goal branch: sfh/req/<req>/goal/<bundle>/<goal>
-  let match = /^sfh\/req\/([^/]+)\/goal\/([^/]+)\/([^/]+)$/.exec(branch);
-  if (match) return `sfh/req/${match[1]}/task/${match[2]}/${match[3]}/`;
-  // Current task branch: sfh/req/<req>/task/<bundle>/<goal>/<shortId>
-  match = /^sfh\/req\/([^/]+)\/task\/([^/]+)\/([^/]+)\/[^/]+$/.exec(branch);
-  if (match) return `sfh/req/${match[1]}/task/${match[2]}/${match[3]}/`;
-  // Legacy nested goal or task branch: sfh/req/<req>/tb/<bundle>/goal/<goal>[/task/<id>]
-  match = /^sfh\/req\/([^/]+)\/tb\/([^/]+)\/goal\/([^/]+)(?:\/task\/[^/]+)?$/.exec(branch);
-  if (match) return `sfh/req/${match[1]}/task/${match[2]}/${match[3]}/`;
-  // Legacy nested bundle task branch: sfh/req/<req>/tb/<bundle>/task/<id>
-  match = /^sfh\/req\/([^/]+)\/tb\/([^/]+)(?:\/task\/[^/]+)?$/.exec(branch);
-  if (match) return `sfh/req/${match[1]}/task/${match[2]}/loose/`;
-  return 'sfh/task/';
+function requirementBranch(requirementName) {
+  return namedBranch(requirementName, 'requirement');
+}
+
+function goalBranch(goalName) {
+  return namedBranch(goalName, 'goal');
+}
+
+function taskBranchPrefix() {
+  return PREFIX;
+}
+
+function taskBranch(taskId) {
+  return `${PREFIX}${branchSegment(taskId, 'task')}`;
+}
+
+// Kept as an alias for older callers; requirements have one integration
+// branch named after the requirement itself.
+function bundleBranch(requirementName) {
+  return requirementBranch(requirementName);
 }
 
 function parseBranch(branch) {
   const value = String(branch || '').trim();
-  let match = /^sfh\/req\/([^/]+)\/goal\/([^/]+)\/([^/]+)$/.exec(value);
-  if (match) return { kind: 'goal', requirementId: match[1], testBundle: match[2], goalId: match[3] };
-  match = /^sfh\/req\/([^/]+)\/task\/([^/]+)\/([^/]+)\/[^/]+$/.exec(value);
-  if (match) return { kind: 'task', requirementId: match[1], testBundle: match[2], goalId: match[3] };
-  // Legacy nested goal / task branches.
-  match = /^sfh\/req\/([^/]+)\/tb\/([^/]+)\/goal\/([^/]+)(?:\/task\/[^/]+)?$/.exec(value);
-  if (match) return { kind: 'goal', requirementId: match[1], testBundle: match[2], goalId: match[3] };
-  match = /^sfh\/req\/([^/]+)\/tb\/([^/]+)(?:\/task\/[^/]+)?$/.exec(value);
-  if (match) return { kind: 'bundle', requirementId: match[1], testBundle: match[2], goalId: '' };
+  let match = /^sfh\/([a-z]+[0-9]{6})$/.exec(value);
+  if (match) return { kind: 'entity', name: match[1] };
+  match = /^sfh\/([a-z0-9]{6})$/.exec(value);
+  if (match) return { kind: 'task', id: match[1], name: match[1] };
   return null;
 }
 
 module.exports = {
+  PREFIX,
   branchSegment,
-  bundleBranch,
+  namedBranch,
+  workspaceBranch,
+  chainBranch,
+  requirementBranch,
   goalBranch,
   taskBranchPrefix,
+  taskBranch,
+  bundleBranch,
   parseBranch,
 };

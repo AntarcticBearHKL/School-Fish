@@ -92,9 +92,9 @@
     return `<button class="node-toolbar-btn node-toolbar-terminate" type="button" data-block-control="terminate" title="${esc(tip)}" aria-label="${esc(tip)}">${STOP_ICON}<span>Terminate</span></button>`;
   }
 
-  // Every node already owns one worktree id (six chars) and its matching
-  // branch `sfh/ch/.../<id>`; show the six-char branch code at the right of the first
-  // status row, colored with the same worktree color as the canvas edges.
+  // Every node owns one worktree id and a flat name-only branch (sfh/<name>
+  // for a chain or goal, sfh/<worktreeId> for a task); show the full branch
+  // name on the first status row, colored with the canvas edge color.
   function branchInfoOf(block) {
     const meta = block?.inputMeta || {};
     const worktreeId = String(meta.worktreeId || '').trim();

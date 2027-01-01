@@ -6,6 +6,7 @@
 const { getDb, now, newId, parseArray, clip } = require('./connection');
 const mainChainRequests = require('./main-chain-requests');
 const requirementMerges = require('./requirement-merges');
+const names = require('../names');
 
 const RAW_STATUSES = ['pending', 'planned', 'doing', 'done', 'cancelled'];
 const GOAL_STATUSES = ['open', 'doing', 'done', 'blocked', 'cancelled'];
@@ -34,6 +35,7 @@ function rawFromRow(row) {
   if (!row) return null;
   return {
     id: row.id,
+    name: row.name || '',
     projectId: row.project_id || '',
     conversationId: row.conversation_id || '',
     sourceBlockId: row.source_block_id || '',
@@ -51,6 +53,7 @@ function goalFromRow(row) {
   if (!row) return null;
   return {
     id: row.id,
+    name: row.name || '',
     projectId: row.project_id || '',
     conversationId: row.conversation_id || '',
     rawRequirementId: row.raw_requirement_id || '',
@@ -87,10 +90,14 @@ function createRawRequirement(input = {}) {
   if (!text) throw Object.assign(new Error('input is required'), { status: 400 });
   const id = newId('raw');
   const ts = now();
+  const explicitName = String(input.name || '').trim();
+  const name = explicitName && /^[a-z0-9-]+$/i.test(explicitName) && !names.projectNameTaken(projectId, explicitName)
+    ? explicitName
+    : names.uniqueRequirementName(projectId);
   getDb().prepare(`INSERT INTO raw_requirements
-      (id, project_id, conversation_id, source_block_id, input, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`).run(
-    id, projectId, conversationId, String(input.sourceBlockId || ''), clip(text, 20000), ts, ts
+      (id, name, project_id, conversation_id, source_block_id, input, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).run(
+    id, name, projectId, conversationId, String(input.sourceBlockId || ''), clip(text, 20000), ts, ts
   );
   // Every requirement immediately gets one open "Analyze Requirement" goal under it so
   // any chain can claim it and decompose the requirement into more goals.
@@ -229,10 +236,14 @@ function createGoal(input = {}) {
   const testBundle = normalizeTestBundle(input.testBundle !== undefined ? input.testBundle : input.testBundleId);
   const id = newId('goal');
   const ts = now();
+  const explicitName = String(input.name || '').trim();
+  const name = explicitName && /^[a-z0-9-]+$/i.test(explicitName) && !names.projectNameTaken(projectId, explicitName)
+    ? explicitName
+    : names.uniqueGoalName(projectId);
   getDb().prepare(`INSERT INTO goals
-      (id, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, progress, progress_note, depends_on, source_block_id, test_bundle_id, test_bundle_workspace_id, design, created_at, updated_at, completed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-    id, projectId, conversationId, raw ? raw.id : '', String(input.parentGoalId || ''), title, description,
+      (id, name, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, progress, progress_note, depends_on, source_block_id, test_bundle_id, test_bundle_workspace_id, design, created_at, updated_at, completed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    id, name, projectId, conversationId, raw ? raw.id : '', String(input.parentGoalId || ''), title, description,
     status, Number(input.priority) || 0, progress, progressNote, JSON.stringify(dependsOn), String(input.sourceBlockId || ''),
     testBundle, '', 0, ts, ts, status === 'done' ? ts : null
   );
@@ -495,6 +506,7 @@ function listProjectChains(projectId) {
       conversationTitle: row.conversation_title || '',
       agentId: String(meta.agentId || ''),
       agentName: String(meta.agentName || meta.agentId || 'Agent'),
+      chainName: String(meta.chainName || ''),
       worktreeId: String(meta.worktreeId || ''),
       worktreeBranch: String(meta.worktreeBranch || ''),
     });
