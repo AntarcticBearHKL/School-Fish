@@ -557,11 +557,95 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
   };
 }
 
+// Bulk workspace/chain setup. Targets are total chains per workspace and
+// include the automatic Main Chain. Existing workspaces and chains are never
+// removed: targets below the current count are ignored, and new workspaces are
+// appended with their own chain counts. A call-wide minChains raises every
+// workspace to at least that many chains.
+function configureProjectWorkspaces(projectId, options = {}) {
+  const project = store.getProject(String(projectId || '').trim());
+  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+  if (project.kind === 'rhsi') throw Object.assign(new Error('workspaces cannot be configured for this project'), { status: 400 });
+  const existingInput = Array.isArray(options.existing) ? options.existing : [];
+  const newInput = Array.isArray(options.newWorkspaces) ? options.newWorkspaces : [];
+  const rawMin = Number(options.minChains);
+  const minChains = Number.isFinite(rawMin) && rawMin > 1 ? Math.min(100, Math.floor(rawMin)) : 1;
+
+  const conversations = store.listConversations(project.id);
+  const convById = new Map(conversations.map(conv => [conv.id, conv]));
+  const extraChains = new Map(conversations.map(conv => [conv.id, 0]));
+  for (const chain of store.listProjectChains(project.id)) {
+    extraChains.set(chain.conversationId, (extraChains.get(chain.conversationId) || 0) + 1);
+  }
+  const currentTotal = conv => 1 + (extraChains.get(conv.id) || 0);
+
+  const desiredTotal = new Map();
+  for (const conv of conversations) {
+    desiredTotal.set(conv.id, Math.max(currentTotal(conv), minChains));
+  }
+  for (const item of existingInput) {
+    const cid = String(item?.conversationId || item?.id || '').trim();
+    if (!cid) continue;
+    const conv = convById.get(cid);
+    if (!conv) throw Object.assign(new Error('workspace not found in project'), { status: 404 });
+    const raw = Number(item?.chains ?? item?.count ?? item?.target);
+    if (!Number.isFinite(raw)) continue;
+    const target = Math.max(currentTotal(conv), Math.min(100, Math.floor(raw)));
+    desiredTotal.set(cid, Math.max(desiredTotal.get(cid) || currentTotal(conv), target));
+  }
+
+  const newChainTotals = [];
+  for (const item of newInput) {
+    const raw = typeof item === 'number' ? item : Number(item?.chains ?? item?.count ?? 1);
+    let total = Number.isFinite(raw) ? Math.floor(raw) : 1;
+    total = Math.max(1, Math.min(100, total));
+    total = Math.max(total, minChains);
+    newChainTotals.push(total);
+  }
+  if (newChainTotals.length > 100) throw Object.assign(new Error('too many workspaces'), { status: 400 });
+  let plannedChains = newChainTotals.reduce((sum, count) => sum + count, 0);
+  for (const conv of conversations) {
+    plannedChains += Math.max(0, (desiredTotal.get(conv.id) || currentTotal(conv)) - currentTotal(conv));
+  }
+  if (plannedChains > 500) throw Object.assign(new Error('too many chains to create at once'), { status: 400 });
+
+  let chainsAdded = 0;
+  const workspaceIds = [];
+  for (const conv of conversations) {
+    const extras = Math.max(0, (desiredTotal.get(conv.id) || currentTotal(conv)) - currentTotal(conv));
+    for (let i = 0; i < extras; i += 1) {
+      addAgentNode(conv.id, 'orch');
+      chainsAdded += 1;
+    }
+  }
+  for (const total of newChainTotals) {
+    const created = createTask(project.id, { agentId: total > 1 ? 'orch' : '' });
+    workspaceIds.push(created.conversation.id);
+    chainsAdded += 1; // Main Chain
+    if (total > 1) chainsAdded += 1; // first work chain created with the workspace
+    for (let i = 2; i < total; i += 1) {
+      addAgentNode(created.conversation.id, 'orch');
+      chainsAdded += 1;
+    }
+  }
+  if (chainsAdded || workspaceIds.length) events.scheduleProjects();
+  return {
+    ok: true,
+    created: {
+      workspaces: workspaceIds.length,
+      workspaceIds,
+      chains: chainsAdded,
+    },
+    projects: store.listProjects(),
+  };
+}
+
 module.exports = {
   resolveBlockConfig,
   createTask,
   createAgentBlock,
   addAgentNode,
+  configureProjectWorkspaces,
   createCompactBlock,
   createRequirement,
   submitRawRequirement,

@@ -437,6 +437,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const result = engine.createTask(segments[2], { agentId: body.agentId || '' });
     return json(res, 201, { ...result, projects: store.listProjects() });
   }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'workspaces' && segments[4] === 'configure' && !segments[5] && method === 'POST') {
+    const result = engine.configureProjectWorkspaces(segments[2], body || {});
+    return json(res, 200, result);
+  }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'requirements' && !segments[4] && method === 'POST') {
     const result = engine.createRequirement(segments[2], body.conversationId, body.input);
     return json(res, 201, result);

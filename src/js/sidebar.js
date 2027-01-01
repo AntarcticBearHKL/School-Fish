@@ -260,7 +260,7 @@
     section.innerHTML = `<div class="project-row" data-open-project="${esc(project.id)}" aria-expanded="true">
         <span class="project-name"></span>
         <div class="project-icons">
-          <button class="project-icon-btn" type="button" data-new-workspace="${esc(project.id)}" aria-label="New Workspace" data-tip="New Workspace">${ICONS.plus}</button>
+          <button class="project-icon-btn" type="button" data-configure-workspaces="${esc(project.id)}" aria-label="Workspaces &amp; Chains" data-tip="Workspaces &amp; Chains">${ICONS.sliders}</button>
           <button class="project-icon-btn" type="button" data-env="${esc(project.id)}" aria-label="Environment Variables" data-tip="Environment Variables">${ICONS.env}</button>
           <button class="project-icon-btn" type="button" data-project-agent="${esc(project.id)}" aria-label="Agent" data-tip="Agent">${ICONS.agent}</button>
           <button class="project-icon-btn" type="button" data-work-memory="${esc(project.id)}" aria-label="Project Memory" data-tip="Project Memory">${ICONS.memory}</button>
@@ -463,12 +463,11 @@
       callbacks.onOpenProjectAgent?.(agentBtn.dataset.projectAgent);
       return;
     }
-    const newWorkspace = ev.target.closest('[data-new-workspace]');
-    if (newWorkspace) {
+    const configureWorkspaces = ev.target.closest('[data-configure-workspaces]');
+    if (configureWorkspaces) {
+      ev.preventDefault();
       ev.stopPropagation();
-      const projectId = newWorkspace.dataset.newWorkspace;
-      if (collapsedProjects.has(projectId)) setProjectCollapsed(projectId, false);
-      (callbacks.onNewWorkspace || callbacks.onNewTask)?.(projectId);
+      callbacks.onConfigureWorkspaces?.(configureWorkspaces.dataset.configureWorkspaces);
       return;
     }
     const env = ev.target.closest('[data-env]');

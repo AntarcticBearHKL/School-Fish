@@ -55,6 +55,7 @@
     getProjectBranches: (projectId) => request('GET', `/api/projects/${encodeURIComponent(projectId)}/branches`),
     publishConversation: (conversationId, targetBranch) => request('POST', `/api/conversations/${encodeURIComponent(conversationId)}/publish`, { targetBranch }),
     createTask: (projectId, payload = {}) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/conversations`, payload),
+    configureWorkspaces: (projectId, payload = {}) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/workspaces/configure`, payload),
     createRequirement: (projectId, conversationId, input) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/requirements`, { conversationId, input }),
     addRawRequirement: (projectId, payload = {}) => request('POST', `/api/projects/${encodeURIComponent(projectId)}/raw-requirements`, payload),
     getAgentMemory: (agentId) => request('GET', `/api/agents/${encodeURIComponent(agentId)}/memory`),

@@ -610,6 +610,20 @@
   }
 
   /* ---------- workspaces + chains + Space dock ---------- */
+  async function openWorkspaceConfig(projectId) {
+    if (!projectId) return;
+    try {
+      const res = await api.listProjects();
+      if (Array.isArray(res?.projects)) {
+        S.projects = res.projects;
+        TMF.sidebar.render();
+      }
+    } catch (_) {}
+    const project = (S.projects || []).find(item => item.id === projectId);
+    if (!project || project.kind === 'rhsi') return;
+    TMF.modals.openWorkspaceConfig(projectId);
+  }
+
   async function createTask(projectId, agentId = '', agentName = '') {
     const pid = projectId || currentProjectId();
     if (!pid) { toast('Create or select a project first'); return; }
@@ -1137,6 +1151,19 @@
       }
       toast('Project deleted', 'success');
     },
+    onWorkspacesConfigured: async (res, projectId) => {
+      if (!res?.projects) { await refreshProjects(); return; }
+      S.projects = res.projects;
+      const activeRoot = S.activeConversationId
+        ? (S.projects.find(item => item.id === projectId)?.roots || []).find(root => root.id === S.activeConversationId)
+        : null;
+      if (activeRoot) await selectConversation(activeRoot.id);
+      TMF.sidebar.render();
+      TMF.canvas.render();
+      TMF.questionDrawer.render();
+      syncGoalView();
+      TMF.automation?.onProjectsChanged?.();
+    },
   });
 
   /* ---------- configure modules ---------- */
@@ -1146,6 +1173,7 @@
     onNewProject: () => TMF.modals.openNewProject(),
     onNewWorkspace: projectId => createTask(projectId),
     onNewTask: projectId => createTask(projectId),
+    onConfigureWorkspaces: projectId => openWorkspaceConfig(projectId),
     onEnv: projectId => openEnvWindow(projectId),
     onWorkMemory: projectId => openWorkMemoryWindow(projectId),
     onGoalBoard: projectId => openGoalBoardWindow(projectId),

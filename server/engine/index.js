@@ -19,6 +19,7 @@ module.exports = {
   init,
   createTask: submit.createTask,
   addAgentNode: submit.addAgentNode,
+  configureProjectWorkspaces: submit.configureProjectWorkspaces,
   createRequirement: submit.createRequirement,
   submitRawRequirement: submit.submitRawRequirement,
   createCompactBlock: submit.createCompactBlock,
