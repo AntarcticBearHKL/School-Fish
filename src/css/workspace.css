@@ -251,11 +251,11 @@ body.chain-resizing, body.chain-resizing * { cursor: col-resize !important; user
 .board-surface.panning .board-note,
 .board-surface.panning .board-note-text { cursor: grabbing !important; }
 .board-tools { position: absolute; left: 18px; top: 20px; z-index: 15; display: flex; }
-.board-tool { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid #e6e8ec; border-radius: 14px; background: #fff; color: #d64545; cursor: pointer; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1), 0 1px 2px rgba(15, 23, 42, 0.04); transition: background 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 80ms ease; }
-.board-tool:hover { background: #fff; color: #c53030; border-color: #f0caca; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.05); }
+.board-tool { display: grid; place-items: center; width: 37px; height: 37px; padding: 0; border: 1px solid rgba(229, 231, 235, 0.72); border-radius: 10px; background: #fff; color: #d64545; cursor: pointer; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: background 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 80ms ease; }
+.board-tool:hover { background: #fff; color: #c53030; border-color: #f0caca; }
 .board-tool:active { transform: scale(0.96); }
 .board-tool:focus-visible { outline: 2px solid rgba(214, 69, 69, 0.32); outline-offset: 2px; }
-.board-tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.board-tool svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .board-world { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2; will-change: transform; }
 /* CSS zoom re-lays out and re-rasterizes text/SVG at the target scale, so
    zooming in/out stays sharp instead of scaling a cached bitmap. */
