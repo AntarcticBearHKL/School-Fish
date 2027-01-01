@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 59;
+const SCHEMA_VERSION = 60;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -2161,6 +2161,50 @@ function ensureSchema() {
           db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
             row.id, nextVersion, latest?.name || (isOrch ? 'Orchestrator' : 'Worker'), latest?.description || '',
             serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'frontend design prompt: ask with question tool, natural tool calls'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, row.id);
+          changedSkillVersions.set(row.id, nextVersion);
+        }
+        if (changedSkillVersions.size) {
+          const agentBlocks = db.prepare("SELECT id, skills FROM blocks WHERE kind = 'agent' AND skills IS NOT NULL AND skills != '[]' AND skills != ''").all();
+          for (const block of agentBlocks) {
+            let refs = [];
+            try { refs = JSON.parse(block.skills || '[]'); } catch (_) { refs = []; }
+            if (!Array.isArray(refs) || !refs.length) continue;
+            let changed = false;
+            const nextRefs = refs.map(ref => {
+              if (!ref || typeof ref !== 'object') return ref;
+              const nextVersion = changedSkillVersions.get(ref.id);
+              if (!nextVersion || Number(ref.version) === Number(nextVersion)) return ref;
+              changed = true;
+              return { ...ref, version: nextVersion };
+            });
+            if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
+          }
+        }
+      }
+      if (version > 0 && version < 60) {
+        // v60: make branch ownership explicit: work chains merge only their
+        // child task branches and never switch to the requirement/test-bundle
+        // or main branch; the workspace Main Chain owns those merges.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.worker' OR id = 'agent.orch'
+             OR id LIKE 'agent.%.worker' OR id LIKE 'agent.%.orch'`).all();
+        const changedSkillVersions = new Map();
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const marker = 'workspace Main Chain owns chain-to-bundle merges';
+          if (current.some(line => String(line).includes(marker))) continue;
+          const nextItems = [...current, ...defaults.BRANCH_OWNERSHIP_PROMPT_LINES];
+          const nextVersion = Number(row.latest_version) + 1;
+          const ts = now();
+          const isOrch = row.id === 'agent.orch' || /\.orch$/.test(row.id);
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, nextVersion, latest?.name || (isOrch ? 'Orchestrator' : 'Worker'), latest?.description || '',
+            serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'branch ownership: work chains never merge bundle/main branches'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, row.id);
           changedSkillVersions.set(row.id, nextVersion);

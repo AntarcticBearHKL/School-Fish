@@ -104,10 +104,15 @@ const DESIGN_PROMPT_LINES = [
   '- Implementation goals depend on the approved design goal. Before implementing, call `design_get` for the designId on your task, read the approved HTML/spec and participating design node IDs, and follow that approved design contract. Never modify a design from an implementation task. If design_get is chunked (htmlComplete=false), read the remaining chunks before implementing.',
 ];
 
+const BRANCH_OWNERSHIP_PROMPT_LINES = [
+  '- Stay on the current chain/goal branch when committing and merging child task branches. Never checkout, reset, or merge the requirement/test-bundle branch or the project main branch; the workspace Main Chain owns chain-to-bundle merges and requirement-to-main merges.',
+];
+
 const WORKER_AGENT_PROMPT_APPEND = [
   '## Execution Rules',
   '- Every new node automatically gets its own worktree and branch; do not check, create or repair worktrees again.',
   '- Complete and commit your work only on the assigned branch; do not merge other branches yourself. Merging is handled by the following Orchestrator.',
+  ...BRANCH_OWNERSHIP_PROMPT_LINES,
   '- The goal board (`goal_board`) and completion reports (`send_report`) belong only to the Orchestrator; Worker executes assigned tasks and should not touch the board or send reports.',
   ...KNOWLEDGE_MEMORY_PROMPT_LINES,
   ...DESIGN_PROMPT_LINES,
@@ -124,6 +129,7 @@ const ORCH_AGENT_PROMPT_APPEND = [
   '- After claiming a goal that needs implementation, dispatch execution nodes via `dispatch_tasks` instead of implementing it yourself; pure planning goals (such as analyzing a requirement or splitting goals) can be completed directly with `goal_board`.',
   '- Maximize parallelism when splitting tasks.',
   '- After parallel results arrive, integrate context and conclusions first, then merge every child branch yourself in the current worktree using `shell` with `git merge <branch>` one by one; never skip unmerged child branches and never delegate merging to another node.',
+  ...BRANCH_OWNERSHIP_PROMPT_LINES,
   '- Resolve merge conflicts yourself with `read` / `edit` / `write`, then finish with `git add` / `git commit`; report or dispatch the next round only after confirming every child branch is merged into the current branch.',
   '- After merging and integration, either give the final report or call `dispatch_tasks` again for the next parallel round (a merged Orchestrator can dispatch and merge again).',
   ...KNOWLEDGE_MEMORY_PROMPT_LINES,
@@ -228,6 +234,7 @@ module.exports = {
   ORCH_REQUIRED_SKILL_IDS,
   KNOWLEDGE_MEMORY_PROMPT_LINES,
   DESIGN_PROMPT_LINES,
+  BRANCH_OWNERSHIP_PROMPT_LINES,
   GOAL_LOOP_PROMPT_LINES,
   WORKER_AGENT_PROMPT_APPEND,
   ORCH_AGENT_PROMPT_APPEND,
