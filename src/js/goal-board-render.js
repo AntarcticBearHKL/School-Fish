@@ -2,8 +2,8 @@
 
 // Shared Goal Board renderer for the main workspace panel and the detached
 // Goal Board window. Requirements (active and completed together) render as
-// compact two-line rows, collapsed by default, newest first. Merge requests
-// from the Main Chain queue get their own section.
+// compact two-line rows, collapsed by default, newest first. The Pull
+// Requests section shows the serialized requirement merge queue.
 (function () {
   const TMF = (window.TMF = window.TMF || {});
   const { esc } = TMF.dom;
@@ -118,51 +118,86 @@
     </div>`;
   }
 
-  function requirementMergeStatusLabel(status) {
-    return ({
-      pending: 'Queued',
-      in_progress: 'Merging',
-      done: 'Merged',
-      error: 'Failed',
-    })[status] || status || 'Queued';
+  function requirementMergeStatusLabel(merge) {
+    const status = String(merge?.status || 'pending');
+    if (status === 'done') return 'Merged';
+    if (status === 'error') return 'Failed';
+    if (status === 'pending') return 'Queued';
+    const stage = String(merge?.stage || '');
+    if (stage === 'workspace_merge') return 'Merging chains';
+    if (stage === 'main_merge') return 'Merging main';
+    if (stage === 'workspace_sync') return 'Syncing workspaces';
+    return 'Merging';
   }
   function contributionStatusLabel(status) {
     return ({
       pending: 'Waiting',
-      claimed: 'Claimed',
-      running: 'Merging',
+      claimed: 'Merging chains',
+      running: 'Merging chains',
       done: 'Merged',
       skipped: 'No changes',
       error: 'Failed',
     })[status] || status || 'Waiting';
   }
-  function requirementMergeHtml(board, merge) {
+  function contributionDetail(item) {
+    const parts = [contributionStatusLabel(item?.status)];
+    if (item?.syncStatus === 'running') parts.push('syncing');
+    else if (item?.syncStatus === 'error') parts.push('sync failed');
+    else if (item?.syncStatus === 'done' || item?.syncedAt) parts.push('synced');
+    else if (item?.syncStatus === 'pending' || item?.syncRequestId) parts.push('sync queued');
+    return parts.join(' · ');
+  }
+  function requirementMergeStageText(merge) {
+    const status = String(merge?.status || 'pending');
+    const workspaces = Array.isArray(merge?.workspaces) ? merge.workspaces : [];
+    if (status === 'done') return 'Merged into main and synced to workspaces';
+    if (status === 'error') return merge.error || 'Pull request merge failed';
+    if (status === 'pending') return 'Waiting in the Pull Request merge queue';
+    const stage = String(merge?.stage || '');
+    if (stage === 'workspace_merge') {
+      const done = workspaces.filter(item => ['done', 'skipped'].includes(String(item.status || ''))).length;
+      return `Step 1 · chains to workspace (${done}/${workspaces.length} workspaces)`;
+    }
+    if (stage === 'main_merge') {
+      const done = workspaces.filter(item => String(item.status || '') === 'done').length;
+      return `Step 2 · workspaces to main (${done}/${workspaces.length} merged locally)`;
+    }
+    if (stage === 'workspace_sync') {
+      const done = workspaces.filter(item => item.syncStatus === 'done' || item.syncedAt).length;
+      return `Step 3 · main to workspaces (${done}/${workspaces.length} synced)`;
+    }
+    return 'Merging';
+  }
+  function requirementMergeHtml(board, merge, options = {}) {
     const status = String(merge?.status || 'pending');
     const completed = status === 'done';
     const workspaces = Array.isArray(merge?.workspaces) ? merge.workspaces : [];
-    const doneCount = workspaces.filter(item => ['done', 'skipped'].includes(String(item.status || ''))).length;
     const title = String(merge?.requirementTitle || merge?.requirementId || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    const reqName = String(merge?.requirementName || '').trim();
+    const queueIndex = Number(options.queueIndex) || 0;
     const when = fmtShortTime(merge?.updatedAt || merge?.completedAt || merge?.createdAt);
     const chips = workspaces.map(item => {
       const ws = String(item.workspaceTitle || item.workspaceId || 'Workspace');
       const branchText = Array.isArray(item.branches) ? item.branches.join(', ') : '';
-      const tip = item.error || branchText || ws;
-      return `<span class="merge-ws-chip ${esc(item.status || 'pending')}" title="${esc(tip)}">${esc(ws)} · ${esc(contributionStatusLabel(item.status))}</span>`;
+      const tip = [item.syncError, item.error, branchText, ws].filter(Boolean).join(' | ');
+      const chipClass = (item.status === 'error' || item.syncStatus === 'error') ? 'error'
+        : (item.syncStatus === 'running' || item.status === 'running' || item.status === 'claimed') ? 'running'
+          : String(item.status || 'pending');
+      return `<span class="merge-ws-chip ${esc(chipClass)}" title="${esc(tip)}">${esc(ws)} · ${esc(contributionDetail(item))}</span>`;
     }).join('');
-    const activeWorkspace = workspaces.find(item => ['claimed', 'running'].includes(String(item.status || '')));
-    const detail = status === 'error'
-      ? (merge.error || 'Requirement merge failed')
-      : (activeWorkspace ? `Active: ${activeWorkspace.workspaceTitle || activeWorkspace.workspaceId}` : `${doneCount}/${workspaces.length} workspaces complete`);
+    const detail = requirementMergeStageText(merge);
+    const queueText = status === 'pending' && queueIndex ? `Queue #${queueIndex}` : '';
+    const label = `${reqName ? `tmf/${reqName} · ` : ''}${title || merge?.requirementId || 'Requirement'}`;
     return `<div class="merge-row requirement ${esc(status)}${completed ? ' completed' : ''}" title="${esc(detail)}">
       <span class="merge-dot" aria-hidden="true"></span>
       <div class="merge-main">
         <div class="merge-line">
-          <span class="merge-ws">Requirement</span>
-          <span class="merge-title">${esc(title || merge?.requirementId || 'Requirement')}</span>
-          <span class="merge-status ${esc(status)}">${esc(requirementMergeStatusLabel(status))}</span>
+          <span class="merge-ws">Pull Request</span>
+          <span class="merge-title">${esc(label)}</span>
+          <span class="merge-status ${esc(status)}">${esc(requirementMergeStatusLabel(merge))}</span>
         </div>
         <div class="merge-sub">
-          <span class="merge-route">${esc(doneCount)}/${workspaces.length} workspaces claimed & completed</span>
+          ${queueText ? `<span class="merge-route">${esc(queueText)}</span>` : ''}
           ${when ? `<span class="merge-time">${esc(when)}</span>` : ''}
           <span class="merge-detail">${esc(detail)}</span>
         </div>
@@ -196,12 +231,12 @@
     const mergeWorkspaces = Array.isArray(merge?.workspaces) ? merge.workspaces : [];
     const mergeDone = mergeWorkspaces.filter(ws => ['done', 'skipped'].includes(String(ws.status || ''))).length;
     const mergeChip = merge
-      ? `<span class="req-merge-state ${esc(merge.status || 'pending')}">Main merge ${mergeDone}/${mergeWorkspaces.length}</span>`
+      ? `<span class="req-merge-state ${esc(merge.status || 'pending')}">Pull Request ${mergeDone}/${mergeWorkspaces.length}</span>`
       : '';
     const mergeDetail = merge
       ? `<div class="req-merge-detail">
-          <span class="req-merge-heading">Main merge · ${esc(requirementMergeStatusLabel(merge.status))}</span>
-          <span class="req-merge-ws-list">${mergeWorkspaces.map(ws => `<span class="merge-ws-chip ${esc(ws.status || 'pending')}" title="${esc(ws.error || (Array.isArray(ws.branches) ? ws.branches.join(', ') : ''))}">${esc(ws.workspaceTitle || ws.workspaceId)} · ${esc(contributionStatusLabel(ws.status))}</span>`).join('') || '<span class="merge-ws-chip pending">No workspaces</span>'}</span>
+          <span class="req-merge-heading">Pull Request · ${esc(requirementMergeStatusLabel(merge))}</span>
+          <span class="req-merge-ws-list">${mergeWorkspaces.map(ws => `<span class="merge-ws-chip ${esc(ws.status || 'pending')}" title="${esc([ws.syncError, ws.error, Array.isArray(ws.branches) ? ws.branches.join(', ') : ''].filter(Boolean).join(' | '))}">${esc(ws.workspaceTitle || ws.workspaceId)} · ${esc(contributionDetail(ws))}</span>`).join('') || '<span class="merge-ws-chip pending">No workspaces</span>'}</span>
         </div>`
       : '';
     const detailParts = [
@@ -309,15 +344,23 @@
       ? `<div class="req-foot"><button class="load-more" type="button" data-gv-load-more${state.loadingMore ? ' disabled' : ''}>${state.loadingMore ? 'Loading…' : 'Load more'}</button></div>`
       : (totalReqs > 0 ? `<div class="archived-end">All ${totalReqs} loaded</div>` : '');
 
-    const activeReqMerges = requirementMerges.filter(merge => ['pending', 'in_progress'].includes(String(merge?.status || ''))).length;
-    const mergeActiveCount = mergeRequests.filter(request => ['pending', 'dispatched'].includes(String(request?.status || ''))).length
-      + activeReqMerges;
-    const mergeHint = mergeActiveCount ? `${mergeActiveCount} active` : 'Main Chain queue';
-    const requirementMergeRows = requirementMerges.map(merge => requirementMergeHtml(board, merge)).join('');
-    const requestMergeRows = mergeRequests.map(request => mergeRequestHtml(board, request)).join('');
-    const mergeBody = (requirementMerges.length || mergeRequests.length)
-      ? `<div class="merge-list">${requirementMergeRows}${requestMergeRows}</div>`
-      : '<div class="empty">No merge targets</div>';
+    // Pull Requests tab is dedicated to the serialized requirement merge
+    // queue (workspace chain merges -> exclusive main merge -> workspace sync).
+    // Internal chain/write requests are never shown here.
+    const queueMerges = requirementMerges.filter(merge => ['pending', 'in_progress'].includes(String(merge?.status || '')));
+    const activeReqMerges = queueMerges.filter(merge => String(merge?.status || '') === 'in_progress').length;
+    const queuedReqMerges = queueMerges.length - activeReqMerges;
+    const queueHints = [];
+    if (activeReqMerges) queueHints.push(`${activeReqMerges} merging`);
+    if (queuedReqMerges) queueHints.push(`${queuedReqMerges} queued`);
+    const mergeHint = queueHints.length ? queueHints.join(' · ') : 'Serialized merge queue';
+    const queueIndexById = new Map(queueMerges.map((merge, index) => [String(merge.id || ''), index + 1]));
+    const requirementMergeRows = requirementMerges.map(merge => requirementMergeHtml(board, merge, {
+      queueIndex: queueIndexById.get(String(merge.id || '')) || 0,
+    })).join('');
+    const mergeBody = requirementMerges.length
+      ? `<div class="merge-list">${requirementMergeRows}</div>`
+      : '<div class="empty">No pull requests</div>';
 
     const goalsHtml = unfinishedGoals.length
       ? unfinishedGoals.map(goal => goalRowHtml(board, goal, {
@@ -329,8 +372,8 @@
     const tabDefs = [
       {
         key: 'merges',
-        label: 'Merge Targets',
-        count: requirementMerges.length + mergeRequests.length,
+        label: 'Pull Requests',
+        count: requirementMerges.length,
         hint: mergeHint,
         body: mergeBody,
       },

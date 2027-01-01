@@ -509,6 +509,7 @@ function listProjectChains(projectId) {
       chainName: String(meta.chainName || ''),
       worktreeId: String(meta.worktreeId || ''),
       worktreeBranch: String(meta.worktreeBranch || ''),
+      chainStatus: String(meta.chainStatus || 'active'),
     });
   }
   return chains;

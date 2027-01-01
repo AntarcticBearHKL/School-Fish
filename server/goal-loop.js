@@ -148,6 +148,48 @@ function wakeChain(project, chain, options = {}) {
   return block;
 }
 
+// Start a freshly dispatched chain on a goal that the dispatcher already
+// claimed for it. The task block runs once and asks the chain to execute the
+// assigned goal without looking for other work.
+function wakeAssignedChain(project, chainRootId, goal) {
+  const block = store.getBlock(String(chainRootId || '').trim(), { compact: true });
+  if (!block || block.kind !== 'agent') return null;
+  const convRow = store.getConversationRow(block.conversationId);
+  if (!convRow) return null;
+  const chain = {
+    conversationId: block.conversationId,
+    chainId: block.id,
+    conversationTitle: convRow.title || '',
+    worktreeBranch: block.inputMeta?.worktreeBranch || '',
+    chainName: block.inputMeta?.chainName || '',
+  };
+  const base = heartbeatMessage({
+    openGoals: [],
+    myDoing: goal ? [goal] : [],
+    reminder: false,
+    chain,
+    project,
+  });
+  const input = `${base}
+
+[Dispatch Assignment] The task dispatcher has already claimed the goal above for this new chain in workspace "${chain.conversationTitle}". Start working on it immediately: use dispatch_tasks for implementation work and pass this goal id via goalIds, then call goal_board action complete_goal when done. Do not claim another goal in this round.`;
+  const submit = require('./engine/submit');
+  return submit.submitBlock({
+    conversationId: block.conversationId,
+    parentBlockId: block.id,
+    input,
+    agentId: 'orch',
+    sender: { kind: 'system', name: 'Goal Dispatcher' },
+    inputMeta: {
+      title: goal ? `Execute ${goal.title || 'goal'}` : 'Execute Goal',
+      goalAssigned: true,
+      chainRootId: block.id,
+      workspaceId: block.conversationId,
+      ...(goal ? { goalId: goal.id, requirementId: goal.rawRequirementId || '', claimedGoalIds: [goal.id] } : {}),
+    },
+  });
+}
+
 function tick() {
   if (ticking) return;
   ticking = true;
@@ -158,10 +200,16 @@ function tick() {
 
     const projects = store.listProjects().filter(project => project.kind !== 'rhsi');
     for (const project of projects) {
+      // Capacity-aware dispatcher creates fresh chains for open goals inside
+      // workspaces that still have a free active-chain slot.
+      try { require('./chain-dispatcher').dispatchOpenGoals(project); } catch (error) {
+        console.error(`goal dispatcher failed for ${project.id}:`, error?.message || error);
+      }
       let goals = [];
       try { goals = store.listGoals({ projectId: project.id, limit: 2000 }); } catch (_) { goals = []; }
       let chains = [];
       try { chains = store.listProjectChains(project.id); } catch (_) { chains = []; }
+      chains = chains.filter(chain => !['finished', 'merged', 'abandoned'].includes(String(chain.chainStatus || '')));
       if (!chains.length) continue;
 
       const chainIds = new Set(chains.map(chain => chain.chainId));
@@ -300,4 +348,5 @@ module.exports = {
   kick,
   tick,
   heartbeatMessage,
+  wakeAssignedChain,
 };

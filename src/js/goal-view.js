@@ -1,7 +1,7 @@
 'use strict';
 
 // Main-window project goal board view. The board is shared by all workspaces
-// of the project. Merge Targets, Requirements and Goals are switched with
+// of the project. Pull Requests, Requirements and Goals are switched with
 // horizontal tabs so each section gets the full panel height. Requirements
 // (active and completed together) are sorted newest first, shown as compact
 // two-line rows that start collapsed, and older ones load via Load more.

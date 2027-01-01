@@ -28,21 +28,36 @@ function resolveAgentForProject(projectId, requested, fallbackRole = 'worker') {
   return agents.getAgent(role) || agents.getAgent(fallbackRole) || agents.getAgent('worker');
 }
 
-function createAgentBlock(conversationId, agentId) {
+function createAgentBlock(conversationId, agentId, options = {}) {
   const convRow = store.getConversationRow(conversationId);
   const agent = resolveAgentForProject(convRow?.project_id || '', agentId, 'worker');
   const config = agents.resolveAgent(agent.id);
   const ts = Date.now();
   let worktreeMeta = {};
   const project = convRow ? store.getProject(convRow.project_id) : null;
-  const chainName = names.uniqueChainName(convRow.project_id);
+  const chainName = String(options?.chainName || '').trim() || names.uniqueChainName(convRow.project_id);
+  const requirementName = String(options?.requirementName || '').trim();
+  const taskName = String(options?.taskName || '').trim();
   if (project) {
     try {
-      worktreeMeta = worktrees.createAgentWorktree(project, store.listProjects(), { conversationId: convRow.id, chainName });
+      worktreeMeta = worktrees.createAgentWorktree(project, store.listProjects(), {
+        conversationId: convRow.id,
+        chainName,
+        requirementName,
+        taskName,
+        branch: options?.branch || '',
+      });
     } catch (error) {
       console.error(`agent worktree creation failed for ${agent.id}:`, error?.message || error);
     }
   }
+  const extraMeta = {
+    ...(requirementName ? { requirementName } : {}),
+    ...(taskName ? { taskName } : {}),
+    ...(options?.requirementId ? { activeRequirementId: String(options.requirementId) } : {}),
+    ...(options?.goalId ? { activeGoalId: String(options.goalId) } : {}),
+    chainStatus: String(options?.chainStatus || 'active'),
+  };
   return store.createBlock({
     conversationId,
     parentBlockId: null,
@@ -51,7 +66,7 @@ function createAgentBlock(conversationId, agentId) {
     skills: config.skills,
     tools: config.tools,
     sender: { kind: 'agent', name: agent.name },
-    inputMeta: { agentId: agent.role, agentKey: agent.id, agentName: agent.name, chainName, ...worktreeMeta },
+    inputMeta: { agentId: agent.role, agentKey: agent.id, agentName: agent.name, chainName, ...worktreeMeta, ...extraMeta },
     status: 'done',
     startedAt: ts,
     endedAt: ts,
@@ -97,7 +112,8 @@ function createTask(projectId, options = {}) {
   const project = store.getProject(String(projectId || '').trim());
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const requestedAgentId = typeof options === 'string' ? options : (options?.agentId || '');
-  const conv = store.createConversation(project.id, '');
+  const chainLimit = typeof options === 'object' && options?.chainLimit !== undefined ? options.chainLimit : undefined;
+  const conv = store.createConversation(project.id, '', chainLimit !== undefined ? { chainLimit } : {});
   let workspaceInfo = null;
   if (project.kind !== 'rhsi') {
     try {
@@ -557,86 +573,54 @@ function forkTaskFromBlock(sourceBlockId, inputText) {
   };
 }
 
-// Bulk workspace/chain setup. Targets are pure worker-chain counts per
-// workspace and never include the automatic Main Chain (which always exists
-// and does no work). Existing workspaces and worker chains are never removed:
-// targets below the current count are ignored, and new workspaces are appended
-// with their own worker-chain counts. A call-wide minChains raises every
-// workspace to at least that many worker chains.
+// Bulk workspace & chain-limit configuration. Each workspace has a pure
+// worker-chain concurrency limit (Main Chain excluded): the dispatcher creates
+// chains on demand from the workspace branch whenever an open goal exists and
+// the workspace has a free chain slot. Existing workspaces are updated in
+// place; new workspaces are appended with their own chain limit.
 function configureProjectWorkspaces(projectId, options = {}) {
   const project = store.getProject(String(projectId || '').trim());
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   if (project.kind === 'rhsi') throw Object.assign(new Error('workspaces cannot be configured for this project'), { status: 400 });
   const existingInput = Array.isArray(options.existing) ? options.existing : [];
   const newInput = Array.isArray(options.newWorkspaces) ? options.newWorkspaces : [];
-  const rawMin = Number(options.minWorkers ?? options.minChains);
-  const minChains = Number.isFinite(rawMin) && rawMin > 0 ? Math.min(100, Math.floor(rawMin)) : 0;
+  const clampLimit = (value, fallback = 3) => {
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) ? Math.min(20, Math.max(1, n)) : fallback;
+  };
 
   const conversations = store.listConversations(project.id);
   const convById = new Map(conversations.map(conv => [conv.id, conv]));
-  const workerChains = new Map(conversations.map(conv => [conv.id, 0]));
-  for (const chain of store.listProjectChains(project.id)) {
-    workerChains.set(chain.conversationId, (workerChains.get(chain.conversationId) || 0) + 1);
-  }
-  const currentWorkers = conv => workerChains.get(conv.id) || 0;
-
-  const desiredWorkers = new Map();
-  for (const conv of conversations) {
-    desiredWorkers.set(conv.id, Math.max(currentWorkers(conv), minChains));
-  }
+  let workspacesUpdated = 0;
   for (const item of existingInput) {
     const cid = String(item?.conversationId || item?.id || '').trim();
     if (!cid) continue;
     const conv = convById.get(cid);
     if (!conv) throw Object.assign(new Error('workspace not found in project'), { status: 404 });
-    const raw = Number(item?.chains ?? item?.count ?? item?.target);
-    if (!Number.isFinite(raw)) continue;
-    const target = Math.max(currentWorkers(conv), Math.min(100, Math.floor(raw)));
-    desiredWorkers.set(cid, Math.max(desiredWorkers.get(cid) || currentWorkers(conv), target));
+    const raw = item?.chainLimit ?? item?.chain_limit ?? item?.limit;
+    if (raw === undefined || raw === null || raw === '') continue;
+    const next = clampLimit(raw, conv.chainLimit || 3);
+    store.updateConversationChainLimit(conv.id, next);
+    workspacesUpdated += 1;
   }
 
-  const newWorkerCounts = [];
-  for (const item of newInput) {
-    const raw = typeof item === 'number' ? item : Number(item?.chains ?? item?.count ?? 1);
-    let total = Number.isFinite(raw) ? Math.floor(raw) : 1;
-    total = Math.max(0, Math.min(100, total));
-    total = Math.max(total, minChains);
-    newWorkerCounts.push(total);
-  }
-  if (newWorkerCounts.length > 100) throw Object.assign(new Error('too many workspaces'), { status: 400 });
-  let plannedChains = newWorkerCounts.reduce((sum, count) => sum + count, 0);
-  for (const conv of conversations) {
-    plannedChains += Math.max(0, (desiredWorkers.get(conv.id) || currentWorkers(conv)) - currentWorkers(conv));
-  }
-  if (plannedChains > 500) throw Object.assign(new Error('too many chains to create at once'), { status: 400 });
-
-  let chainsAdded = 0;
+  if (newInput.length > 100) throw Object.assign(new Error('too many workspaces'), { status: 400 });
   const workspaceIds = [];
-  for (const conv of conversations) {
-    const extras = Math.max(0, (desiredWorkers.get(conv.id) || currentWorkers(conv)) - currentWorkers(conv));
-    for (let i = 0; i < extras; i += 1) {
-      addAgentNode(conv.id, 'orch');
-      chainsAdded += 1;
-    }
-  }
-  for (const total of newWorkerCounts) {
-    const created = createTask(project.id, { agentId: total > 0 ? 'orch' : '' });
+  for (const item of newInput) {
+    const raw = typeof item === 'number' ? item : (item?.chainLimit ?? item?.chain_limit ?? item?.limit ?? 3);
+    const created = createTask(project.id, { chainLimit: clampLimit(raw, 3) });
     workspaceIds.push(created.conversation.id);
-    if (total > 0) {
-      chainsAdded += 1; // first worker chain created together with the workspace
-      for (let i = 1; i < total; i += 1) {
-        addAgentNode(created.conversation.id, 'orch');
-        chainsAdded += 1;
-      }
-    }
   }
-  if (chainsAdded || workspaceIds.length) events.scheduleProjects();
+  if (workspacesUpdated || workspaceIds.length) {
+    events.scheduleProjects();
+    try { require('../goal-loop').scheduleSoon?.(); } catch (_) {}
+  }
   return {
     ok: true,
+    updated: { workspaces: workspacesUpdated },
     created: {
       workspaces: workspaceIds.length,
       workspaceIds,
-      chains: chainsAdded,
     },
     projects: store.listProjects(),
   };

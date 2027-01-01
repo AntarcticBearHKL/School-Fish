@@ -9,7 +9,7 @@
   const PREFIX = 'tmf.goalBoard.cache.';
   const INDEX_KEY = 'tmf.goalBoard.cache.index';
   const MAX_PROJECTS = 8;
-  const VERSION = 1;
+  const VERSION = 2;
   const memory = new Map();
   let storageOk = true;
 

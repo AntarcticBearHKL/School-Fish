@@ -1,16 +1,16 @@
 'use strict';
 
-// Flat name-only branches. Every entity branch is a single leaf under tmf/
-// using only the entity's own random name (noun + 6 digits):
+// Entity branch naming under tmf/. New work chains get a two-segment branch
+// named after their requirement and task goal:
+//   work chain:  tmf/<requirementName>/<taskName>
+// The automatic Main Chain never owns a worktree branch; workspaces use their
+// own workspace branch tmf/<workspaceName>. Legacy flat names remain readable:
 //   workspace:   tmf/<workspaceName>
 //   chain:       tmf/<chainName>
-//   requirement: tmf/<requirementName>
-//   goal:        tmf/<goalName>
-//   task:        tmf/<worktreeId>
-// Entity kinds and their ws -> chain -> requirement -> goal relationships are
-// stored in the database; names are unique per project, so a branch name maps
-// back to exactly one entity. Keeping every branch a leaf also avoids Git
-// parent/child ref (D/F) conflicts.
+//   requirement: tmf/<requirementName> (legacy only; never created for new work)
+//   goal/task:   tmf/<worktreeId>
+// Never create both tmf/<name> and tmf/<name>/<child> in the same repo: Git
+// refs cannot hold a file and directory at the same path (D/F conflict).
 
 const PREFIX = 'tmf/';
 
@@ -42,6 +42,12 @@ function chainBranch(chainName) {
   return namedBranch(chainName, 'chain');
 }
 
+function requirementTaskBranch(requirementName, taskName) {
+  const requirement = branchSegment(requirementName, 'requirement');
+  const task = branchSegment(taskName, 'task');
+  return `${PREFIX}${requirement}/${task}`;
+}
+
 function requirementBranch(requirementName) {
   return namedBranch(requirementName, 'requirement');
 }
@@ -66,7 +72,9 @@ function bundleBranch(requirementName) {
 
 function parseBranch(branch) {
   const value = String(branch || '').trim();
-  let match = /^tmf\/([a-z]+[0-9]{6})$/.exec(value);
+  let match = /^tmf\/([a-z0-9._-]+)\/([a-z0-9._-]+)$/.exec(value);
+  if (match) return { kind: 'requirement-task', requirementName: match[1], taskName: match[2], name: `${match[1]}/${match[2]}` };
+  match = /^tmf\/([a-z]+[0-9]{6})$/.exec(value);
   if (match) return { kind: 'entity', name: match[1] };
   match = /^tmf\/([a-z0-9]{6})$/.exec(value);
   if (match) return { kind: 'task', id: match[1], name: match[1] };
@@ -79,6 +87,7 @@ module.exports = {
   namedBranch,
   workspaceBranch,
   chainBranch,
+  requirementTaskBranch,
   requirementBranch,
   goalBranch,
   taskBranchPrefix,

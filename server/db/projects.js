@@ -56,20 +56,32 @@ function chainStatsForConversations(db) {
           AND COALESCE(json_extract(input_meta, '$.workspaceMain'), 0) != 1
         GROUP BY conversation_id
       ),
+      active_chain_counts AS (
+        SELECT conversation_id, COUNT(*) AS active_chain_count
+        FROM blocks
+        WHERE kind = 'agent' AND (parent_block_id IS NULL OR parent_block_id = '')
+          AND COALESCE(json_extract(input_meta, '$.mainChain'), 0) != 1
+          AND COALESCE(json_extract(input_meta, '$.workspaceMain'), 0) != 1
+          AND COALESCE(json_extract(input_meta, '$.chainStatus'), 'active') NOT IN ('finished', 'merged', 'abandoned')
+        GROUP BY conversation_id
+      ),
       working_counts AS (
         SELECT conversation_id, COUNT(*) AS working_count
         FROM working
         GROUP BY conversation_id
       )
-    SELECT rc.conversation_id, rc.chain_count, COALESCE(wc.working_count, 0) AS working_count
+    SELECT rc.conversation_id, rc.chain_count, COALESCE(wc.working_count, 0) AS working_count,
+           COALESCE(ac.active_chain_count, 0) AS active_chain_count
     FROM root_counts rc
     LEFT JOIN working_counts wc ON wc.conversation_id = rc.conversation_id
+    LEFT JOIN active_chain_counts ac ON ac.conversation_id = rc.conversation_id
   `).all();
   const stats = new Map();
   for (const row of rows) {
     stats.set(row.conversation_id, {
       chainCount: Math.max(0, Number(row.chain_count) || 0),
       workingChainCount: Math.max(0, Number(row.working_count) || 0),
+      activeChainCount: Math.max(0, Number(row.active_chain_count) || 0),
     });
   }
   return stats;
@@ -81,7 +93,7 @@ function listProjects() {
   const allProjects = rows.map(projectFromRow);
   const conversationRows = db.prepare(`
     SELECT c.id AS conversation_id, c.project_id, c.title, c.name AS conversation_name, c.status AS requirement_status,
-           c.requirement_input, c.rhsi_scope, c.rhsi_meta,
+           c.requirement_input, c.rhsi_scope, c.rhsi_meta, c.chain_limit,
            c.created_at AS conversation_created_at, c.updated_at AS conversation_updated_at,
            (
              SELECT b.input_meta FROM blocks b
@@ -113,7 +125,7 @@ function listProjects() {
             workspaceBranch: projectLayout.conversationWorkspaceBranch({ id: r.conversation_id, name: r.conversation_name || '' }),
           }
         : {};
-      const counts = chainStats.get(r.conversation_id) || { chainCount: 0, workingChainCount: 0 };
+      const counts = chainStats.get(r.conversation_id) || { chainCount: 0, workingChainCount: 0, activeChainCount: 0 };
       return {
         id: r.conversation_id,
         conversationId: r.conversation_id,
@@ -125,6 +137,8 @@ function listProjects() {
         ...workspaceInfo,
         chainCount: counts.chainCount,
         workingChainCount: Math.min(counts.chainCount, counts.workingChainCount),
+        activeChainCount: Math.min(counts.chainCount, Math.max(0, Number(counts.activeChainCount) || 0)),
+        chainLimit: Math.max(1, Number(r.chain_limit) || 3),
         status: r.requirement_status || 'done',
         requirementStatus: r.requirement_status || 'done',
         requirementInput: r.requirement_input || '',

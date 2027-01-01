@@ -328,33 +328,38 @@
   function openWorkspaceConfig(projectId, initial = null) {
     const project = (TMF.state?.state?.projects || []).find(item => item.id === projectId);
     if (!project) return;
-    const MAX_CHAINS = 100;
+    const MAX_CHAIN_LIMIT = 20;
     const MAX_NEW_WORKSPACES = 100;
     const preset = initial && typeof initial === 'object' ? initial : {};
     const existing = (project.roots || []).map(root => {
-      // Worker chains only: the automatic Main Chain always exists and does
-      // no work, so it is never counted in the sidebar or in this dialog.
-      const current = Math.max(0, Number(root.chainCount) || 0);
-      return { id: root.id, name: root.title || root.name || 'Untitled', current, target: current };
+      // Chain limit counts active worker chains only (Main Chain excluded).
+      const limit = Math.min(MAX_CHAIN_LIMIT, Math.max(1, Number(root.chainLimit) || 3));
+      return {
+        id: root.id,
+        name: root.title || root.name || 'Untitled',
+        active: Math.max(0, Number(root.activeChainCount) || 0),
+        originalLimit: limit,
+        limit,
+      };
     });
-    if (Array.isArray(preset.existingTargets)) {
-      preset.existingTargets.forEach((target, index) => {
+    if (Array.isArray(preset.existingLimits)) {
+      preset.existingLimits.forEach((value, index) => {
         if (!existing[index]) return;
-        const raw = Math.floor(Number(target));
-        if (!Number.isFinite(raw)) return;
-        existing[index].target = Math.min(MAX_CHAINS, Math.max(existing[index].current, raw));
+        const n = Math.floor(Number(value));
+        if (!Number.isFinite(n)) return;
+        existing[index].limit = Math.min(MAX_CHAIN_LIMIT, Math.max(1, n));
       });
     }
     let wsTarget = Number.isInteger(preset.wsTarget)
       ? Math.min(existing.length + MAX_NEW_WORKSPACES, Math.max(existing.length, preset.wsTarget))
       : existing.length;
-    let minChains = Number.isInteger(preset.minChains)
-      ? Math.min(MAX_CHAINS, Math.max(0, preset.minChains))
-      : 0;
-    let newTargets = Array.isArray(preset.newTargets)
-      ? preset.newTargets.slice(0, Math.max(0, wsTarget - existing.length)).map(value => {
+    let defaultLimit = Number.isInteger(preset.defaultLimit)
+      ? Math.min(MAX_CHAIN_LIMIT, Math.max(1, preset.defaultLimit))
+      : 3;
+    let newLimits = Array.isArray(preset.newLimits)
+      ? preset.newLimits.slice(0, Math.max(0, wsTarget - existing.length)).map(value => {
         const n = Math.floor(Number(value));
-        return Math.min(MAX_CHAINS, Math.max(0, Number.isFinite(n) ? n : 1));
+        return Math.min(MAX_CHAIN_LIMIT, Math.max(1, Number.isFinite(n) ? n : defaultLimit));
       })
       : [];
     let busy = false;
@@ -379,14 +384,13 @@
             </div>
           </div>
           <div class="ws-config-row">
-            <span class="ws-config-label">Min worker chains</span>
+            <span class="ws-config-label">Default chain limit</span>
             <div class="ws-config-controls">
-              <div class="ws-stepper" aria-label="Minimum worker chains">
-                <button type="button" data-ws-global="min-dec" aria-label="Decrease">−</button>
-                <span class="ws-stepper-val" data-ws-min></span>
-                <button type="button" data-ws-global="min-inc" aria-label="Increase">+</button>
+              <div class="ws-stepper" aria-label="Default chain limit for new workspaces">
+                <button type="button" data-ws-global="default-dec" aria-label="Decrease">−</button>
+                <span class="ws-stepper-val" data-ws-default-limit></span>
+                <button type="button" data-ws-global="default-inc" aria-label="Increase">+</button>
               </div>
-              <button class="ws-sync-btn" type="button" data-ws-global="sync">Sync</button>
             </div>
           </div>
           <div class="ws-config-list" data-ws-list></div>
@@ -405,27 +409,23 @@
         const wsValEl = bodyEl.querySelector('[data-ws-target]');
         const wsDecEl = bodyEl.querySelector('[data-ws-global="ws-dec"]');
         const wsIncEl = bodyEl.querySelector('[data-ws-global="ws-inc"]');
-        const minValEl = bodyEl.querySelector('[data-ws-min]');
-        const minDecEl = bodyEl.querySelector('[data-ws-global="min-dec"]');
-        const minIncEl = bodyEl.querySelector('[data-ws-global="min-inc"]');
-        const syncBtn = bodyEl.querySelector('[data-ws-global="sync"]');
+        const defaultValEl = bodyEl.querySelector('[data-ws-default-limit]');
+        const defaultDecEl = bodyEl.querySelector('[data-ws-global="default-dec"]');
+        const defaultIncEl = bodyEl.querySelector('[data-ws-global="default-inc"]');
         const listEl = bodyEl.querySelector('[data-ws-list]');
         const statusEl = footEl.querySelector('[data-ws-delta]');
         const cancelBtn = footEl.querySelector('#ws-config-cancel');
         const applyBtn = footEl.querySelector('#ws-config-apply');
 
         function summary() {
-          const currentChains = existing.reduce((sum, w) => sum + w.current, 0);
-          const targetChains = existing.reduce((sum, w) => sum + w.target, 0)
-            + newTargets.reduce((sum, value) => sum + value, 0);
           const addedWs = wsTarget - existing.length;
-          const addedChains = targetChains - currentChains;
-          return { addedWs, addedChains, hasChanges: addedWs > 0 || addedChains > 0 };
+          const limitChanges = existing.filter(w => w.limit !== w.originalLimit).length;
+          return { addedWs, limitChanges, hasChanges: addedWs > 0 || limitChanges > 0 };
         }
 
-        function stepperHtml(kind, index, value, min) {
-          const dec = busy || value <= min ? ' disabled' : '';
-          const inc = busy || value >= MAX_CHAINS ? ' disabled' : '';
+        function stepperHtml(kind, index, value) {
+          const dec = busy || value <= 1 ? ' disabled' : '';
+          const inc = busy || value >= MAX_CHAIN_LIMIT ? ' disabled' : '';
           return `<div class="ws-stepper">` +
             `<button type="button" data-ws-kind="${kind}" data-ws-index="${index}" data-ws-step="-1"${dec} aria-label="Decrease">−</button>` +
             `<span class="ws-stepper-val">${value}</span>` +
@@ -434,38 +434,34 @@
         }
 
         function render() {
-          while (newTargets.length < wsTarget - existing.length) newTargets.push(1);
-          while (newTargets.length > wsTarget - existing.length) newTargets.pop();
+          while (newLimits.length < wsTarget - existing.length) newLimits.push(defaultLimit);
+          while (newLimits.length > wsTarget - existing.length) newLimits.pop();
           fromEl.textContent = String(existing.length);
           wsValEl.textContent = String(wsTarget);
           wsDecEl.disabled = busy || wsTarget <= existing.length;
           wsIncEl.disabled = busy || wsTarget >= existing.length + MAX_NEW_WORKSPACES;
-          minValEl.textContent = String(minChains);
-          minDecEl.disabled = busy || minChains <= 0;
-          minIncEl.disabled = busy || minChains >= MAX_CHAINS;
+          defaultValEl.textContent = String(defaultLimit);
+          defaultDecEl.disabled = busy || defaultLimit <= 1;
+          defaultIncEl.disabled = busy || defaultLimit >= MAX_CHAIN_LIMIT;
 
           let html = '';
           existing.forEach((w, i) => {
             html += `<div class="ws-config-item">` +
               `<span class="ws-config-name" title="${esc(w.name)}">${esc(w.name)}</span>` +
               `<div class="ws-config-controls">` +
-                `<span class="ws-config-muted">${w.current}</span>` +
-                `<span class="ws-config-arrow" aria-hidden="true">→</span>` +
-                stepperHtml('existing', i, w.target, w.current) +
+                `<span class="ws-config-muted" title="Active worker chains">${w.active} active</span>` +
+                stepperHtml('existing', i, w.limit) +
               `</div></div>`;
           });
-          for (let i = 0; i < newTargets.length; i += 1) {
+          for (let i = 0; i < newLimits.length; i += 1) {
             html += `<div class="ws-config-item is-new">` +
               `<span class="ws-config-name">New workspace ${i + 1}</span>` +
-              `<div class="ws-config-controls">${stepperHtml('new', i, newTargets[i], 0)}</div>` +
+              `<div class="ws-config-controls">${stepperHtml('new', i, newLimits[i])}</div>` +
               `</div>`;
           }
           listEl.innerHTML = html;
 
-          const needSync = existing.some(w => w.target < minChains) || newTargets.some(value => value < minChains);
-          syncBtn.disabled = busy || !needSync;
-
-          const { addedWs, addedChains, hasChanges } = summary();
+          const { addedWs, limitChanges, hasChanges } = summary();
           if (errorText) {
             statusEl.textContent = errorText;
             statusEl.className = 'ws-config-delta is-error';
@@ -475,7 +471,7 @@
           } else {
             const parts = [];
             if (addedWs) parts.push(`+${addedWs} ws`);
-            if (addedChains) parts.push(`+${addedChains} worker ${addedChains === 1 ? 'chain' : 'chains'}`);
+            if (limitChanges) parts.push(`${limitChanges} limit ${limitChanges === 1 ? 'change' : 'changes'}`);
             statusEl.textContent = parts.join(' · ');
             statusEl.className = 'ws-config-delta is-change';
           }
@@ -492,24 +488,19 @@
             if (wsTarget > existing.length) wsTarget -= 1;
           } else if (action === 'ws-inc') {
             if (wsTarget < existing.length + MAX_NEW_WORKSPACES) wsTarget += 1;
-          } else if (action === 'min-dec') {
-            if (minChains > 0) minChains -= 1;
-          } else if (action === 'min-inc') {
-            if (minChains < MAX_CHAINS) minChains += 1;
-          } else if (action === 'sync') {
-            existing.forEach(w => {
-              w.target = Math.min(MAX_CHAINS, Math.max(w.target, w.current, minChains));
-            });
-            newTargets = newTargets.map(value => Math.min(MAX_CHAINS, Math.max(value, minChains)));
+          } else if (action === 'default-dec') {
+            if (defaultLimit > 1) defaultLimit -= 1;
+          } else if (action === 'default-inc') {
+            if (defaultLimit < MAX_CHAIN_LIMIT) defaultLimit += 1;
           } else {
             const kind = btn.dataset.wsKind;
             const idx = Number(btn.dataset.wsIndex);
             const step = Number(btn.dataset.wsStep);
             if (!kind || !Number.isInteger(idx) || !step) return;
             if (kind === 'existing' && existing[idx]) {
-              existing[idx].target = Math.min(MAX_CHAINS, Math.max(existing[idx].current, existing[idx].target + step));
-            } else if (kind === 'new' && idx >= 0 && idx < newTargets.length) {
-              newTargets[idx] = Math.min(MAX_CHAINS, Math.max(0, newTargets[idx] + step));
+              existing[idx].limit = Math.min(MAX_CHAIN_LIMIT, Math.max(1, existing[idx].limit + step));
+            } else if (kind === 'new' && idx >= 0 && idx < newLimits.length) {
+              newLimits[idx] = Math.min(MAX_CHAIN_LIMIT, Math.max(1, newLimits[idx] + step));
             } else {
               return;
             }
@@ -523,16 +514,16 @@
         applyBtn.addEventListener('click', async () => {
           if (busy || !summary().hasChanges) return;
           const payload = {
-            existing: existing.map(w => ({ conversationId: w.id, chains: w.target })),
-            newWorkspaces: newTargets.map(chains => ({ chains })),
+            existing: existing.map(w => ({ conversationId: w.id, chainLimit: w.limit })),
+            newWorkspaces: newLimits.map(chainLimit => ({ chainLimit })),
           };
           const snapshot = {
-            existingTargets: existing.map(w => w.target),
+            existingLimits: existing.map(w => w.limit),
             wsTarget,
-            minChains,
-            newTargets: newTargets.slice(),
+            defaultLimit,
+            newLimits: newLimits.slice(),
           };
-          const creatingWorkspaces = newTargets.length > 0;
+          const creatingWorkspaces = newLimits.length > 0;
           const runConfigure = () => (
             typeof callbacks.onWorkspacesConfigure === 'function'
               ? callbacks.onWorkspacesConfigure(projectId, payload)
@@ -542,8 +533,8 @@
           errorText = '';
           render();
           if (!creatingWorkspaces) {
-            // Chain-only changes add no new sidebar row, so keep the dialog open
-            // with its busy indicator until the server answers.
+            // Chain-limit-only changes add no new sidebar row, so keep the dialog
+            // open with its busy indicator until the server answers.
             try {
               await runConfigure();
               if (token === wsConfigToken && overlay.classList.contains('open') && box.classList.contains('ws-config-modal')) close();
@@ -554,9 +545,6 @@
             }
             return;
           }
-          // Close immediately: the matching workspace skeleton rows appear in
-          // the sidebar right away and are replaced by real rows (with loaded
-          // chain counts) once the configure response lands.
           close();
           try {
             await runConfigure();

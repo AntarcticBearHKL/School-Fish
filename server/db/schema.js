@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 64;
+const SCHEMA_VERSION = 65;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   requirement_input TEXT NOT NULL DEFAULT '',
   rhsi_scope TEXT NOT NULL DEFAULT '',
   rhsi_meta TEXT NOT NULL DEFAULT '{}',
+  chain_limit INTEGER NOT NULL DEFAULT 3,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -343,7 +344,10 @@ CREATE TABLE IF NOT EXISTS requirement_merges (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   requirement_id TEXT NOT NULL UNIQUE,
   status TEXT NOT NULL DEFAULT 'pending',
+  stage TEXT NOT NULL DEFAULT 'queued',
   error TEXT NOT NULL DEFAULT '',
+  main_request_id TEXT NOT NULL DEFAULT '',
+  started_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   completed_at INTEGER
@@ -358,12 +362,18 @@ CREATE TABLE IF NOT EXISTS requirement_merge_workspaces (
   workspace_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   status TEXT NOT NULL DEFAULT 'pending',
   branches TEXT NOT NULL DEFAULT '[]',
+  chain_ids TEXT NOT NULL DEFAULT '[]',
   request_id TEXT NOT NULL DEFAULT '',
   task_block_id TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
+  sync_request_id TEXT NOT NULL DEFAULT '',
+  sync_task_block_id TEXT NOT NULL DEFAULT '',
+  sync_status TEXT NOT NULL DEFAULT '',
+  sync_error TEXT NOT NULL DEFAULT '',
   claimed_at INTEGER,
   started_at INTEGER,
   completed_at INTEGER,
+  synced_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE(merge_id, workspace_id)
@@ -2446,6 +2456,76 @@ function ensureSchema() {
             return { ...ref, version: row.latest_version };
           });
           if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
+        }
+      }
+      if (version > 0 && version < 65) {
+        // v65: workspace chain limit + pull-request style requirement merge
+        // pipeline (workspace chain merges, exclusive main merge, main sync).
+        const addCol = (table, col, ddl) => {
+          const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(item => item.name);
+          if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+        };
+        addCol('conversations', 'chain_limit', 'chain_limit INTEGER NOT NULL DEFAULT 3');
+        addCol('requirement_merges', 'stage', "stage TEXT NOT NULL DEFAULT 'queued'");
+        addCol('requirement_merges', 'main_request_id', "main_request_id TEXT NOT NULL DEFAULT ''");
+        addCol('requirement_merges', 'started_at', 'started_at INTEGER');
+        addCol('requirement_merge_workspaces', 'chain_ids', "chain_ids TEXT NOT NULL DEFAULT '[]'");
+        addCol('requirement_merge_workspaces', 'sync_request_id', "sync_request_id TEXT NOT NULL DEFAULT ''");
+        addCol('requirement_merge_workspaces', 'sync_task_block_id', "sync_task_block_id TEXT NOT NULL DEFAULT ''");
+        addCol('requirement_merge_workspaces', 'sync_status', "sync_status TEXT NOT NULL DEFAULT ''");
+        addCol('requirement_merge_workspaces', 'sync_error', "sync_error TEXT NOT NULL DEFAULT ''");
+        addCol('requirement_merge_workspaces', 'synced_at', 'synced_at INTEGER');
+        db.exec(`UPDATE requirement_merges SET stage = CASE
+          WHEN status = 'done' THEN 'done'
+          WHEN status = 'error' THEN 'error'
+          WHEN status = 'in_progress' THEN 'main_merge'
+          ELSE 'queued' END
+          WHERE stage = '' OR stage = 'queued' AND status != 'pending'`);
+        // Refresh the Orchestrator Shared Goal Board prompt section for the
+        // dispatcher + Pull Request merge workflow.
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.orch' OR id LIKE 'agent.%.orch'`).all();
+        const changedVersions = new Map();
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const next = [];
+          let skipping = false;
+          for (const line of current) {
+            const text = String(line);
+            if (text.trim() === '## 共享目标看板') { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text.trim())) skipping = false;
+            if (!skipping) next.push(line);
+          }
+          next.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          if (latest && JSON.stringify(current) === JSON.stringify(next)) continue;
+          const version = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, version, latest?.name || 'Orchestrator 提示词', latest?.description || '',
+            serializeSkillItems(next), hashSkillItems(next), ts, 'goal dispatcher + pull request merge workflow'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(version, ts, row.id);
+          changedVersions.set(row.id, version);
+        }
+        if (changedVersions.size) {
+          const agentBlocks = db.prepare("SELECT id, skills FROM blocks WHERE kind = 'agent' AND skills IS NOT NULL AND skills != '[]' AND skills != ''").all();
+          for (const block of agentBlocks) {
+            let refs = [];
+            try { refs = JSON.parse(block.skills || '[]'); } catch (_) { refs = []; }
+            if (!Array.isArray(refs) || !refs.length) continue;
+            let changed = false;
+            const nextRefs = refs.map(ref => {
+              if (!ref || typeof ref !== 'object') return ref;
+              const version = changedVersions.get(ref.id);
+              if (!version || Number(ref.version) === Number(version)) return ref;
+              changed = true;
+              return { ...ref, version };
+            });
+            if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
+          }
         }
       }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

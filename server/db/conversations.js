@@ -22,6 +22,7 @@ function conversationFromRow(row) {
     requirementInput: row.requirement_input || '',
     rhsiScope: row.rhsi_scope || '',
     rhsiMeta: parseObject(row.rhsi_meta, {}),
+    chainLimit: Math.max(1, Number(row.chain_limit) || 3),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -123,8 +124,10 @@ function createConversation(projectId, title = '', options = {}) {
   const requirementInput = String(options?.requirementInput ?? '');
   const rhsiScope = clip(options?.rhsiScope, 80);
   const rhsiMeta = options?.rhsiMeta && typeof options.rhsiMeta === 'object' ? JSON.stringify(options.rhsiMeta) : '{}';
-  db.prepare('INSERT INTO conversations (id, project_id, title, name, status, requirement_input, rhsi_scope, rhsi_meta, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-    cid, projectId, clip(finalTitle, 200), name, status, requirementInput, rhsiScope, rhsiMeta, ts, ts
+  const rawLimit = Math.floor(Number(options?.chainLimit));
+  const chainLimit = Number.isFinite(rawLimit) ? Math.min(20, Math.max(1, rawLimit)) : 3;
+  db.prepare('INSERT INTO conversations (id, project_id, title, name, status, requirement_input, rhsi_scope, rhsi_meta, chain_limit, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    cid, projectId, clip(finalTitle, 200), name, status, requirementInput, rhsiScope, rhsiMeta, chainLimit, ts, ts
   );
   return conversationFromRow(getConversationRow(cid));
 }
@@ -147,6 +150,13 @@ function updateConversationStatus(id, status) {
 
 function updateConversationRequirement(id, input) {
   getDb().prepare('UPDATE conversations SET requirement_input = ?, updated_at = ? WHERE id = ?').run(String(input ?? ''), now(), id);
+  return conversationFromRow(getConversationRow(id));
+}
+
+function updateConversationChainLimit(id, chainLimit) {
+  const raw = Math.floor(Number(chainLimit));
+  const limit = Number.isFinite(raw) ? Math.min(20, Math.max(1, raw)) : 3;
+  getDb().prepare('UPDATE conversations SET chain_limit = ?, updated_at = ? WHERE id = ?').run(limit, now(), id);
   return conversationFromRow(getConversationRow(id));
 }
 
@@ -175,6 +185,6 @@ function deleteConversation(id) {
 module.exports = {
   STATUSES, cleanStatus,
   getConversationRow, getConversation, createConversation, updateConversationTitle, nextWorkspaceTitle,
-  updateConversationStatus, updateConversationRequirement,
+  updateConversationStatus, updateConversationRequirement, updateConversationChainLimit,
   listConversationRows, listConversations, deleteConversation,
 };

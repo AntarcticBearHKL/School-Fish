@@ -404,7 +404,7 @@ function projectPublishBusy(projectId, exceptWorkspaceId = '') {
     if (conv.id === exceptWorkspaceId) continue;
     const task = activeMainTask(conv.id);
     const job = String(task?.inputMeta?.mainChainJob || '');
-    if (job === 'workspace_publish' || job === 'requirement_merge') return true;
+    if (job === 'workspace_publish' || job === 'requirement_merge' || job === 'requirement_main_merge') return true;
   }
   return false;
 }
@@ -592,6 +592,36 @@ function dispatchRequest(request) {
     input = featurePrompts.renderFeaturePrompt('workspace_publish', vars);
     meta.title = `Publish workspace to ${vars.targetBranch}`;
     meta.workspaceDirs = [vars.projectWorkspace].filter(Boolean);
+  } else if (request.requestType === 'requirement_workspace_merge') {
+    const chains = Array.isArray(payload.chains) ? payload.chains : [];
+    vars.workspaceBranch = payload.workspaceBranch || request.targetBranch || vars.workspaceBranch;
+    vars.requirementId = String(payload.requirementId || request.sourceId || '').trim();
+    const raw = vars.requirementId ? store.getRawRequirement(vars.requirementId) : null;
+    vars.requirementName = String(payload.requirementName || raw?.name || vars.requirementId).trim();
+    vars.requirementTitle = String(raw?.input || payload.requirementTitle || vars.requirementId || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+    vars.chains = chains.map(item => `- ${item.branch} @ ${item.worktreePath || vars.workspacePath} (chain ${item.chainId || ''})`).join('\n') || '(none)';
+    input = featurePrompts.renderFeaturePrompt('requirement_workspace_merge', vars);
+    meta.title = `Merge requirement ${vars.requirementName || vars.requirementId} into workspace`;
+    meta.workspaceDirs = [vars.workspacePath].filter(Boolean);
+  } else if (request.requestType === 'requirement_main_merge') {
+    const branches = Array.isArray(payload.branches) ? payload.branches : [];
+    vars.targetBranch = payload.targetBranch || request.targetBranch || ctx.mainBranch;
+    vars.requirementId = String(payload.requirementId || '').trim();
+    const raw = vars.requirementId ? store.getRawRequirement(vars.requirementId) : null;
+    vars.requirementName = String(payload.requirementName || raw?.name || vars.requirementId).trim();
+    vars.requirementTitle = String(raw?.input || payload.requirementTitle || vars.requirementId || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+    vars.sourceBranches = branches.map(item => (
+      `- ${item.branch} @ ${item.workspacePath || ''}${item.head ? ` (${String(item.head).slice(0, 12)})` : ''}`
+    )).join('\n') || '(none)';
+    input = featurePrompts.renderFeaturePrompt('requirement_main_merge', vars);
+    meta.title = `Merge requirement ${vars.requirementName || vars.requirementId} into ${vars.targetBranch}`;
+    meta.workspaceDirs = [vars.projectWorkspace].filter(Boolean);
+  } else if (request.requestType === 'workspace_main_sync') {
+    vars.targetBranch = payload.targetBranch || request.targetBranch || ctx.mainBranch;
+    vars.targetHead = String(payload.targetHead || request.sourceHead || '').trim();
+    input = featurePrompts.renderFeaturePrompt('workspace_main_sync', vars);
+    meta.title = `Sync ${vars.targetBranch} into workspace`;
+    meta.workspaceDirs = [vars.workspacePath].filter(Boolean);
   } else if (request.requestType === 'requirement_merge') {
     const branches = Array.isArray(payload.branches) ? payload.branches : [];
     vars.targetBranch = payload.targetBranch || request.targetBranch || ctx.mainBranch;
@@ -621,13 +651,22 @@ function dispatchRequest(request) {
     startedAt: Date.now(),
     error: '',
   });
-  if (request.requestType === 'requirement_merge' && payload.contributionId) {
+  if (request.requestType === 'requirement_workspace_merge' && payload.contributionId) {
     try {
       store.updateRequirementMergeWorkspace(payload.contributionId, {
         status: 'running',
         requestId: request.id,
         taskBlockId: block.id,
         startedAt: Date.now(),
+      });
+    } catch (_) {}
+  }
+  if (request.requestType === 'workspace_main_sync' && payload.contributionId) {
+    try {
+      store.updateRequirementMergeWorkspace(payload.contributionId, {
+        syncStatus: 'running',
+        syncRequestId: request.id,
+        syncTaskBlockId: block.id,
       });
     } catch (_) {}
   }
@@ -708,7 +747,80 @@ function finalizeMainChainTask(block) {
         rootMeta.lastPublishedAt = Date.now();
       }
     }
-    if (jobType === 'requirement_merge') {
+    if (jobType === 'requirement_workspace_merge') {
+      const payload = block.inputMeta?.mainChainJobPayload || {};
+      const chains = Array.isArray(payload.chains) ? payload.chains : [];
+      const row = cid ? store.getConversationRow(cid) : null;
+      const project = row ? store.getProject(row.project_id) : null;
+      const projects = store.listProjects();
+      const conversation = row ? { id: row.id, title: row.title || '', name: row.name || '', projectId: row.project_id } : null;
+      const info = row && project ? worktrees.ensureWorkspaceReady(project, conversation, projects) : null;
+      const wsBranch = String(payload.workspaceBranch || info?.branch || '').trim();
+      const wsHead = info?.path
+        ? (gitOps.revParse(info.path, wsBranch ? `refs/heads/${wsBranch}` : 'HEAD') || gitOps.revParse(info.path, 'HEAD') || '')
+        : '';
+      const missing = [];
+      for (const item of chains) {
+        const branch = String(item?.branch || '').trim();
+        if (!branch) continue;
+        const tip = info?.path ? gitOps.revParse(info.path, `refs/heads/${branch}`) : '';
+        if (!tip || !wsHead || !gitOps.isAncestor(info.path, tip, wsHead)) missing.push(branch);
+      }
+      if (!info?.path || !wsHead || missing.length) {
+        result.status = 'error';
+        result.error = `Chain branches were not merged into ${wsBranch || 'workspace branch'}: ${missing.join(', ') || '(workspace branch unavailable)'}`;
+      } else {
+        for (const item of chains) {
+          const chainId = String(item?.chainId || '').trim();
+          if (!chainId) continue;
+          const chain = store.getBlock(chainId, { compact: true });
+          if (!chain) continue;
+          const meta = { ...(chain.inputMeta || {}) };
+          const worktreeId = String(meta.worktreeId || item.worktreeId || '').trim();
+          const branch = String(item.branch || meta.worktreeBranch || '').trim();
+          if (worktreeId && project) {
+            try { worktrees.removeWorktreeById(project, projects, worktreeId, branch, cid); } catch (_) {}
+          }
+          const updated = store.updateBlock(chain.id, {
+            inputMeta: {
+              ...meta,
+              chainStatus: 'merged',
+              mergedAt: Date.now(),
+              mergedIntoWorkspace: { branch: wsBranch, head: wsHead, at: Date.now(), blockId: block.id },
+              worktreeCleaned: true,
+            },
+          });
+          if (updated) { try { events.publish({ type: 'block', block: updated }); } catch (_) {} }
+        }
+        rootMeta.lastPublishedBranch = wsBranch;
+        rootMeta.lastPublishedAt = Date.now();
+      }
+    }
+    if (jobType === 'workspace_main_sync') {
+      const payload = block.inputMeta?.mainChainJobPayload || {};
+      const row = cid ? store.getConversationRow(cid) : null;
+      const project = row ? store.getProject(row.project_id) : null;
+      const projects = store.listProjects();
+      const conversation = row ? { id: row.id, title: row.title || '', name: row.name || '', projectId: row.project_id } : null;
+      const info = row && project ? worktrees.ensureWorkspaceReady(project, conversation, projects) : null;
+      const wsBranch = String(info?.branch || projectLayout.conversationWorkspaceBranch(conversation || {}) || '').trim();
+      const wsHead = info?.path
+        ? (gitOps.revParse(info.path, wsBranch ? `refs/heads/${wsBranch}` : 'HEAD') || gitOps.revParse(info.path, 'HEAD') || '')
+        : '';
+      const targetBranch = String(payload.targetBranch || request?.targetBranch || '').trim();
+      const mainPath = project ? projectLayout.workspaceDirFor(project) : '';
+      const targetHead = String(payload.targetHead || '').trim()
+        || (mainPath && targetBranch ? gitOps.revParse(mainPath, `refs/heads/${targetBranch}`) : '');
+      const synced = !!(info?.path && wsHead && targetHead && gitOps.isAncestor(info.path, targetHead, wsHead));
+      if (!synced) {
+        result.status = 'error';
+        result.error = `Workspace branch ${wsBranch || ''} is not synced with ${targetBranch || 'main'}: missing ${targetHead || '(unknown)'}`;
+      } else {
+        rootMeta.lastSyncedBranch = targetBranch;
+        rootMeta.lastSyncedAt = Date.now();
+      }
+    }
+    if (jobType === 'requirement_merge' || jobType === 'requirement_main_merge') {
       const payload = block.inputMeta?.mainChainJobPayload || {};
       const branches = Array.isArray(payload.branches) ? payload.branches : [];
       const targetBranch = String(payload.targetBranch || request?.targetBranch || '').trim();
@@ -730,18 +842,34 @@ function finalizeMainChainTask(block) {
       }
     }
   }
-  const requirementContributionId = jobType === 'requirement_merge'
-    ? String(block.inputMeta?.mainChainJobPayload?.contributionId || '').trim()
-    : '';
-  if (requirementContributionId) {
-    const done = block.status === 'done' && result.status === 'done';
-    try {
-      store.completeRequirementMergeWorkspace(requirementContributionId, {
-        status: done ? 'done' : 'error',
-        error: done ? '' : String(result.error || block.error || 'Requirement merge failed'),
-      });
-    } catch (error) {
-      console.error(`requirement merge contribution finalize failed:`, error?.message || error);
+  const jobPayload = block.inputMeta?.mainChainJobPayload || {};
+  if (jobType === 'requirement_workspace_merge') {
+    const contributionId = String(jobPayload.contributionId || '').trim();
+    if (contributionId) {
+      const done = block.status === 'done' && result.status === 'done';
+      try {
+        store.completeRequirementMergeWorkspace(contributionId, {
+          status: done ? 'done' : 'error',
+          error: done ? '' : String(result.error || block.error || 'Workspace chain merge failed'),
+        });
+      } catch (error) {
+        console.error('requirement workspace contribution finalize failed:', error?.message || error);
+      }
+    }
+  }
+  if (jobType === 'workspace_main_sync') {
+    const contributionId = String(jobPayload.contributionId || '').trim();
+    if (contributionId) {
+      const done = block.status === 'done' && result.status === 'done';
+      try {
+        store.updateRequirementMergeWorkspace(contributionId, {
+          syncStatus: done ? 'done' : 'error',
+          syncError: done ? '' : String(result.error || block.error || 'Workspace sync failed'),
+          syncedAt: done ? Date.now() : null,
+        });
+      } catch (error) {
+        console.error('requirement workspace sync finalize failed:', error?.message || error);
+      }
     }
   }
   if (root) {
@@ -805,7 +933,7 @@ function pump(conversationId) {
       break;
     }
     if (!next) return;
-    if ((next.requestType === 'workspace_publish' || next.requestType === 'requirement_merge')
+    if ((next.requestType === 'workspace_publish' || next.requestType === 'requirement_merge' || next.requestType === 'requirement_main_merge')
       && projectPublishBusy(next.projectId, cid)) return;
     try {
       dispatchRequest(next);
@@ -825,16 +953,15 @@ function heartbeatTick() {
   if (heartbeatRunning) return;
   heartbeatRunning = true;
   try {
-    if (!heartbeatBackfilled) {
-      heartbeatBackfilled = true;
-      backfillIdleChainRequests();
+    heartbeatBackfilled = true;
+    // Advance the exclusive Pull Request pipeline: queue one requirement merge
+    // at a time, notify all contributing workspaces at once for chain merges,
+    // then run the exclusive main merge and finally sync main to every
+    // workspace.
+    try { require('./requirement-merge-controller').tick(); } catch (error) {
+      console.error('requirement merge controller failed:', error?.message || error);
     }
     for (const { conversation } of allNormalWorkspaces()) {
-      try {
-        claimRequirementContributionForWorkspace(conversation.id);
-      } catch (error) {
-        console.error(`requirement merge claim failed for ${conversation.id}:`, error?.message || error);
-      }
       pump(conversation.id);
     }
   } catch (error) {
@@ -876,14 +1003,12 @@ function onTaskTerminal(block) {
     scheduleHeartbeat(180);
     return;
   }
-  // A normal work-chain task finished: when the chain becomes idle the system
-  // checks its branch directly and queues a merge request only if there are
-  // unmerged commits in the workspace clone.
-  try {
-    checkAndQueueMerges(block.conversationId);
-  } catch (error) {
-    console.error('integration request failed:', error?.message || error);
+  // Work chains finish and leave their worktrees in place; they are merged
+  // back into the workspace only when the whole requirement Pull Request runs.
+  try { require('./chain-dispatcher').finishChainForTask(block); } catch (error) {
+    console.error('chain finish marking failed:', error?.message || error);
   }
+  scheduleHeartbeat(200);
 }
 
 function ensureAll() {
@@ -910,7 +1035,6 @@ module.exports = {
   mainChainBlock,
   isMainChainBlock,
   checkAndQueueMerges,
-  claimRequirementContributionForWorkspace,
   missingChainsForWorkspace,
   triggerWorkspaceInit,
   triggerChainMerge,
@@ -918,6 +1042,7 @@ module.exports = {
   onTaskTerminal,
   pump,
   heartbeatTick,
+  scheduleHeartbeat,
   startHeartbeat,
   stopHeartbeat,
 };

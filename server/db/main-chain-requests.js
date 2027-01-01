@@ -91,6 +91,18 @@ function latestRequestForSource(workspaceId, requestType, sourceId) {
   return requestFromRow(row);
 }
 
+function listRequestsBySource(projectId, requestType, sourceId) {
+  const pid = String(projectId || '').trim();
+  const type = String(requestType || '').trim();
+  const sid = String(sourceId || '').trim();
+  if (!type || !sid) return [];
+  const where = ['request_type = ?', 'source_id = ?'];
+  const params = [type, sid];
+  if (pid) { where.unshift('project_id = ?'); params.unshift(pid); }
+  return getDb().prepare(`SELECT * FROM main_chain_requests WHERE ${where.join(' AND ')} ORDER BY created_at ASC, rowid ASC`)
+    .all(...params).map(requestFromRow);
+}
+
 function listOpenRequests(workspaceId, requestType = '') {
   const cid = String(workspaceId || '').trim();
   if (!cid) return [];
@@ -152,6 +164,7 @@ module.exports = {
   getRequest,
   listRequests,
   listProjectRequests,
+  listRequestsBySource,
   latestRequestForSource,
   listOpenRequests,
   hasOpenRequest,

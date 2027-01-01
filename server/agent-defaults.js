@@ -90,14 +90,15 @@ const KNOWLEDGE_MEMORY_PROMPT_LINES = [
 
 const GOAL_LOOP_PROMPT_LINES = [
   '## 共享目标看板',
-  '- 每轮都调用 `goal_board` 查看共享目标看板；只认领一个最适合你的开放目标，完成它之后再结束本轮或认领下一个。',
+  '- 项目任务分配器会在有空闲 chain 名额的 workspace 中新建一条 chain，并直接把一个开放目标分配给这条新 chain（从所属 workspace 分支拉出 `tmf/<需求名>/<任务名>` 分支）。收到分配后你只负责执行分配给你的目标，不要认领其他目标。',
   '- 每个项目只有一个共享目标看板，所有工作区的所有工作链都能看到。使用 `goal_board` 查看：rawRequirements 是原始需求，goals 是全部目标，包含状态、进度、认领链、父需求和 testBundle。',
-  '- 每条工作链会被心跳定期唤醒以查看看板。由你决定是否认领：调用 `goal_board` 的 `claim_goal` 动作认领一个开放目标。如果不想工作、无法完成或没有合适目标，直接结束本轮且不认领即可。',
-  '- 认领后该目标归你负责：实现工作使用 `dispatch_tasks`（通过 goalIds 关联已认领的目标）；完成后调用 `goal_board` 的 `complete_goal` 动作并附上结果说明；如果无法继续，调用 `release_goal` 让其他工作链接手。',
-  '- 如果你认领了 "Analyze Requirement" 目标：阅读原始需求。如果需求涉及 UI 或前端设计，先用 `design_create` 创建 HTML 设计并调用 `design_review`（阻塞）；通过 `design_update` + `design_review` 迭代，直到用户关闭窗口返回 action "closed"，然后用 `goal_board` 的 `add_goals` 动作把需求拆分为最小可独立测试的功能目标，并调用 `complete_goal` 完成分析目标。不要创建设计目标（绝不传 `design: true`），也不要在设计评审窗口关闭前添加实现目标；这属于纯规划，不需要 `dispatch_tasks`。',
+  '- 如果当前没有分配给你的目标而被心跳唤醒，请先调用 `goal_board` 查看状态；除非明确需要接替被释放的目标，否则直接结束本轮，不要抢占其他目标。',
+  '- 分配给的目标归你负责：实现工作使用 `dispatch_tasks`（通过 goalIds 关联目标）；完成后调用 `goal_board` 的 `complete_goal` 动作并附上结果说明；如果无法继续，调用 `release_goal` 释放目标。',
+  '- 完成目标后本 chain 会变为 finished 并保留聊天记录供审计；不要自行把 chain 分支合并回 workspace 或 main。',
+  '- 当需求下的所有目标都完成后，系统会自动创建 Pull Request，通知所有相关 workspace 的 Main Chain 先把 chain 分支合并回各自的 workspace 分支，再由独占的合并任务把所有 workspace 分支合并到 main 并同步回各 workspace。chain 不需要自己执行这些合并，也不要修改其他工作链正在处理的目标。',
+  '- 如果你负责 "Analyze Requirement" 目标：阅读原始需求。如果需求涉及 UI 或前端设计，先用 `design_create` 创建 HTML 设计并调用 `design_review`（阻塞）；通过 `design_update` + `design_review` 迭代，直到用户关闭窗口返回 action "closed"，然后用 `goal_board` 的 `add_goals` 动作把需求拆分为最小可独立测试的功能目标，并调用 `complete_goal` 完成分析目标。不要创建设计目标（绝不传 `design: true`），也不要在设计评审窗口关闭前添加实现目标；这属于纯规划，不需要 `dispatch_tasks`。',
   '- 应用最小功能切片原则并明确标记测试包：每个实现目标都必须设置 `testBundle`。必须一起构建、合并和测试的目标（同一用户可见功能、共享行为或契约，或无法单独验证的改动）必须使用完全相同的 `testBundle` 值；可以独立验证的目标使用不同的 `testBundle` 值。绝不把无关目标打包在一起。',
-  '- 一个测试包在一个工作区内验证：当测试包中任一目标首次被认领时，同一需求下具有相同 testBundle 的整个测试包都会锁定到该链所在的工作区。心跳只会把这些目标路由给该工作区内的工作链，`claim_goal` 也会拒绝其他工作区的认领，从而让工作区 Main Chain 可以一起合并和测试该测试包。',
-  '- 不要修改其他工作链正在处理的目标。需求下的所有目标都完成后，系统会自动把需求标记为完成，无需手动调用 update_requirement。',
+  '- 同一需求下相同 testBundle 的目标会锁定到同一个 workspace 一起验证；系统自动分配合适的 workspace，并在需求完成时统一处理合并与验证。',
 ];
 
 const DESIGN_PROMPT_LINES = [

@@ -400,13 +400,9 @@ function allocateIdentity(project, projects, workspace, branchPrefix = branchNam
     const branch = fixedBranch || `${prefix}${id}`;
     const dir = path.join(folder, id);
     if (fs.existsSync(dir)) continue;
-    if (branchExists(workspace, branch)) {
-      if (fixedBranch) break;
-      continue;
-    }
+    if (branchExists(workspace, branch) && !fixedBranch) continue;
     return { id, branch, dir, folder };
   }
-  if (fixedBranch) throw new Error(`branch already exists: ${fixedBranch}`);
   throw new Error('could not allocate a unique 6-character worktree id');
 }
 
@@ -420,7 +416,11 @@ function registerWorktree(project, projects, workspace, options = {}) {
   const explicitBranch = String(options.branch || '').trim();
   const ident = allocateIdentity(project, projects, workspace, branchPrefix, explicitBranch);
   fs.mkdirSync(ident.folder, { recursive: true });
-  gitArgs(workspace, ['worktree', 'add', '-b', ident.branch, ident.dir, baseRef]);
+  if (explicitBranch && branchExists(workspace, explicitBranch)) {
+    gitArgs(workspace, ['worktree', 'add', ident.dir, ident.branch]);
+  } else {
+    gitArgs(workspace, ['worktree', 'add', '-b', ident.branch, ident.dir, baseRef]);
+  }
   return { worktreeId: ident.id, worktreeBranch: ident.branch, worktreePath: ident.dir };
 }
 
@@ -574,11 +574,19 @@ function createAgentWorktree(project, projects = [], options = {}) {
       if (info?.branch && branchExists(repoDir, info.branch)) baseRef = info.branch;
     }
   }
-  const branch = branchNames.chainBranch(chainName);
+  const requirementName = String(options.requirementName || '').trim();
+  const taskName = String(options.taskName || '').trim();
+  const explicitBranch = String(options.branch || '').trim();
+  const branch = explicitBranch
+    || (requirementName && taskName
+      ? branchNames.requirementTaskBranch(requirementName, taskName)
+      : branchNames.chainBranch(chainName));
   const entry = registerWorktree(project, projects, repoDir, { baseRef, branch });
   return {
     ...metaFrom(entry),
     chainName,
+    ...(requirementName ? { requirementName } : {}),
+    ...(taskName ? { taskName } : {}),
     ...(workspaceId ? { workspaceId, chainRootId: entry.worktreeId } : {}),
   };
 }
@@ -606,25 +614,23 @@ function activateChainGoal(project, chainRoot, goal) {
   const info = ensureWorkspaceReady(project, conversation, projects);
   if (!info?.path) throw new Error('workspace clone is unavailable for goal branch setup');
   const repoDir = info.path;
-  const mainBranch = ensureProjectMainBranch(project) || project.mainBranch || 'main';
-  try { gitArgs(repoDir, ['fetch', 'origin', mainBranch], { allowFail: true }); } catch (_) {}
-  const baseMain = gitOps.revParse(repoDir, `refs/remotes/origin/${mainBranch}`)
-    || gitOps.revParse(repoDir, `refs/heads/${mainBranch}`)
-    || gitOps.revParse(repoDir, 'HEAD')
-    || 'HEAD';
+  const workspaceBranch = info.branch || projectLayout.conversationWorkspaceBranch(conversation) || 'HEAD';
   const requirementId = String(goal.rawRequirementId || 'none').trim() || 'none';
   const rawRequirement = requirementId && requirementId !== 'none' ? store.getRawRequirement(requirementId) : null;
   const requirementName = String(rawRequirement?.name || '').trim() || requirementId;
   const goalName = String(goal.name || '').trim() || String(goal.id || 'goal');
-  const bundleBranch = branchNames.requirementBranch(requirementName);
-  const goalBranch = branchNames.goalBranch(goalName);
-  ensureBranchAt(repoDir, bundleBranch, baseMain);
-  ensureBranchAt(repoDir, goalBranch, bundleBranch);
+  const goalBranch = branchNames.requirementTaskBranch(requirementName, goalName);
   let worktreeId = String(meta.worktreeId || '').trim();
   if (!worktreeId) {
     const chainName = String(meta.chainName || '').trim() || names.uniqueChainName(project.id);
     meta.chainName = chainName;
-    const created = createAgentWorktree(project, projects, { conversationId, chainName });
+    const created = createAgentWorktree(project, projects, {
+      conversationId,
+      chainName,
+      requirementName,
+      taskName: goalName,
+      branch: goalBranch,
+    });
     worktreeId = created.worktreeId;
     meta.worktreeId = created.worktreeId;
     meta.chainRootId = created.chainRootId || created.worktreeId;
@@ -634,25 +640,32 @@ function activateChainGoal(project, chainRoot, goal) {
   if (!wtDir || !fs.existsSync(wtDir)) {
     wtDir = ensureWorktreeExists(project, projects, {
       worktreeId,
-      worktreeBranch: meta.worktreeBranch || goalBranch,
+      worktreeBranch: goalBranch,
       workspaceId: conversationId,
     }) || '';
   }
   if (!wtDir) throw new Error('chain worktree is unavailable for goal branch setup');
   const current = gitOps.currentBranch(wtDir);
   if (current !== goalBranch) {
-    let res = gitArgs(wtDir, ['checkout', goalBranch], { allowFail: true });
-    if (!res || res.status !== 0) {
-      res = gitArgs(wtDir, ['checkout', '-f', goalBranch], { allowFail: true });
+    let res = null;
+    if (gitOps.branchExists(repoDir, goalBranch)) {
+      res = gitArgs(wtDir, ['checkout', goalBranch], { allowFail: true });
+    } else {
+      // New chains branch from the workspace's current branch directly,
+      // never from a shared requirement branch.
+      res = gitArgs(wtDir, ['checkout', '-b', goalBranch, workspaceBranch], { allowFail: true });
     }
     if (!res || res.status !== 0) throw new Error(`failed to switch chain worktree to ${goalBranch}`);
   }
   meta.worktreeBranch = goalBranch;
   meta.activeGoalId = String(goal.id || '');
   meta.activeRequirementId = requirementId;
+  meta.activeRequirementName = requirementName;
+  meta.activeTaskName = goalName;
   meta.activeTestBundle = String(goal.testBundle || '');
-  meta.activeBundleBranch = bundleBranch;
-  meta.activeRequirementBranch = bundleBranch;
+  meta.activeBundleBranch = workspaceBranch;
+  meta.activeRequirementBranch = workspaceBranch;
+  meta.chainStatus = String(meta.chainStatus || 'active');
   meta.workspaceId = conversationId;
   const updated = store.updateBlock(block.id, { inputMeta: meta });
   if (updated) {
@@ -661,7 +674,7 @@ function activateChainGoal(project, chainRoot, goal) {
   return {
     worktreeId,
     worktreeBranch: goalBranch,
-    bundleBranch,
+    bundleBranch: workspaceBranch,
     requirementId,
     requirementName,
     goalName,

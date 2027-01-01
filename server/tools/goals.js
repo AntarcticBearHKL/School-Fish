@@ -174,6 +174,7 @@ function goalBoardTool() {
           throw new Error(`Goal is claimed by another chain (${goal.claimedByChainId}) and cannot be released`);
         }
         const released = store.releaseGoal(goal.id, { chainId });
+        try { require('../chain-dispatcher').abandonChain(chainId); } catch (_) {}
         publish();
         scheduleSoon();
         return { ok: true, goal: released, board: board() };
@@ -206,6 +207,7 @@ function goalBoardTool() {
           blockId: sourceBlockId,
           note,
         });
+        try { require('../main-chain').scheduleHeartbeat?.(120); } catch (_) {}
         publish();
         scheduleSoon();
         const raw = done?.rawRequirementId ? store.getRawRequirement(done.rawRequirementId) : null;
@@ -293,6 +295,7 @@ function goalBoardTool() {
           if (goal) updated.push(goal);
         }
         if (!updated.length) throw new Error(`${action} requires at least one valid goal update`);
+        try { require('../main-chain').scheduleHeartbeat?.(120); } catch (_) {}
         publish();
         scheduleSoon();
         return { ok: true, updated, board: board() };

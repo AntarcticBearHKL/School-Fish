@@ -101,6 +101,8 @@ function closeGoalAfterVerificationPass(task) {
       blockId: task.id,
       note: 'Verification passed after repair',
     });
+    try { require('./chain-dispatcher').markGoalChainFinished(done?.id || goal.id, done?.claimedByChainId || root?.id || ''); } catch (_) {}
+    try { require('./main-chain').scheduleHeartbeat?.(120); } catch (_) {}
     publishGoalUpdate(done || goal);
     return done;
   } catch (error) {
