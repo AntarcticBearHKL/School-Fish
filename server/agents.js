@@ -28,6 +28,7 @@ const {
   WORKER_REQUIRED_SKILLS,
   ORCH_REQUIRED_SKILLS,
   SUMMARY_CONTENT,
+  summarySkillFor,
   isSummarySkillId,
 } = require('./agent-defaults');
 
@@ -264,9 +265,10 @@ function copySystemTools(role, projectAgentKeyValue) {
 
 function fallbackTemplateSkill(role, slot) {
   if (slot === 'summary') {
+    const summary = summarySkillFor(role);
     return {
-      name: 'Work Summary',
-      description: 'Asynchronously reviews each finished Block and stores an English work summary, factual items and keywords for chain context and Block search',
+      name: summary.name,
+      description: summary.description,
       content: SUMMARY_CONTENT,
     };
   }

@@ -585,6 +585,51 @@ function decorateGoal(goal, extra = {}) {
   return { ...goal, tasks: listGoalTasks(goal.id), ...extra };
 }
 
+// Board UI decoration: batch-load lightweight task rows for the whole project
+// in one query. The Goal Board only needs each task's status/title, never the
+// potentially huge block summary or error text.
+function lightweightGoalTasksForProject(projectId) {
+  const pid = String(projectId || '').trim();
+  const byGoal = new Map();
+  if (!pid) return byGoal;
+  const rows = getDb().prepare(`
+    SELECT gt.goal_id, gt.id, gt.block_id, gt.title, gt.order_index, gt.created_at, gt.updated_at,
+           b.status AS block_status
+    FROM goal_tasks gt
+    LEFT JOIN blocks b ON b.id = gt.block_id
+    WHERE gt.project_id = ?
+    ORDER BY gt.order_index ASC, gt.id ASC
+  `).all(pid);
+  for (const row of rows) {
+    const goalId = String(row.goal_id || '');
+    if (!goalId) continue;
+    let list = byGoal.get(goalId);
+    if (!list) {
+      list = [];
+      byGoal.set(goalId, list);
+    }
+    list.push({
+      id: row.id,
+      goalId,
+      blockId: row.block_id || '',
+      title: row.title || '',
+      orderIndex: Number(row.order_index) || 0,
+      blockStatus: row.block_status || 'deleted',
+      createdAt: Number(row.created_at) || 0,
+      updatedAt: Number(row.updated_at) || 0,
+    });
+  }
+  return byGoal;
+}
+
+function decorateBoardGoals(projectId, goals) {
+  const tasksByGoal = lightweightGoalTasksForProject(projectId);
+  return (Array.isArray(goals) ? goals : []).map(goal => ({
+    ...goal,
+    tasks: tasksByGoal.get(goal.id) || [],
+  }));
+}
+
 /* ---------------- requirement reports ---------------- */
 
 function reportFromRow(row) {
@@ -786,7 +831,7 @@ function goalViewBoardForProject(projectId, options = {}) {
   const allRaws = sortRequirementsNewestFirst(listRawRequirements({ projectId: pid, limit: 5000 }));
   const total = allRaws.length;
   const slice = allRaws.slice(offset, offset + limit);
-  const allGoals = listGoals({ projectId: pid, limit: 2000 }).map(goal => decorateGoal(goal));
+  const allGoals = decorateBoardGoals(pid, listGoals({ projectId: pid, limit: 2000 }));
   const reports = listRequirementReports({ projectId: pid, limit: 1000 });
   const requirements = slice.map(raw => attachLinkedGoals(raw, allGoals, reports));
   const loadedIds = new Set(requirements.map(raw => raw.id));
@@ -830,9 +875,8 @@ function goalRequirementsForProject(projectId, options = {}) {
   const total = allRaws.length;
   const slice = allRaws.slice(offset, offset + limit);
   const sliceIds = new Set(slice.map(raw => raw.id));
-  const pageGoals = listGoals({ projectId: pid, limit: 2000 })
-    .filter(goal => sliceIds.has(goal.rawRequirementId))
-    .map(goal => decorateGoal(goal));
+  const pageGoals = decorateBoardGoals(pid, listGoals({ projectId: pid, limit: 2000 })
+    .filter(goal => sliceIds.has(goal.rawRequirementId)));
   const reports = listRequirementReports({ projectId: pid, limit: 1000 })
     .filter(report => sliceIds.has(report.requirementId));
   const requirements = slice.map(raw => attachLinkedGoals(raw, pageGoals, reports));
@@ -856,7 +900,7 @@ function archivedRequirementsForProject(projectId, options = {}) {
   const { archived } = splitRawRequirements(allRaws);
   const total = archived.length;
   const slice = archived.slice(offset, offset + limit);
-  const allGoals = listGoals({ projectId: pid, limit: 2000 }).map(goal => decorateGoal(goal));
+  const allGoals = listGoals({ projectId: pid, limit: 2000 });
   const reports = listRequirementReports({ projectId: pid, limit: 1000 });
   const archivedRequirements = slice.map(raw => decorateRawRequirement(raw, allGoals, reports));
   const conversations = conversationsForBoard([], archivedRequirements, [], reports);

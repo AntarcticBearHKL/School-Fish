@@ -542,7 +542,10 @@ async function handleApi({ req, res, method, pathname, url, body }) {
     const options = {};
     if (url.searchParams.has('limit')) options.requirementsLimit = Number(url.searchParams.get('limit'));
     if (url.searchParams.has('offset')) options.requirementsOffset = Number(url.searchParams.get('offset'));
-    return json(res, 200, store.goalViewBoardForProject(project.id, options));
+    return json(res, 200, {
+      ...store.goalViewBoardForProject(project.id, options),
+      projectName: project.name || '',
+    });
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'goals' && segments[4] === 'requirements' && !segments[5] && method === 'GET') {
     const project = store.getProject(segments[2]);

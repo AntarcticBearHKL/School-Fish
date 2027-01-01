@@ -2641,6 +2641,7 @@
         board.requirementsHasMore = res?.requirementsHasMore === true;
         board.conversations = { ...(board.conversations || {}), ...(res?.conversations || {}) };
         notice = '';
+        TMF.goalBoardCache?.set(projectId, applyBoardPayload(board), { projectName: projEl?.textContent || '' });
       } catch (error) {
         if (my === seq) notice = `Failed to load older requirements: ${error?.message || error}`;
       } finally {
@@ -2661,6 +2662,11 @@
         loaded = true;
         renderedHtml = null;
         notice = '';
+        TMF.goalBoardCache?.set(projectId, board, { projectName: res?.projectName || projEl?.textContent || '' });
+        if (res?.projectName && projEl) {
+          projEl.textContent = res.projectName;
+          projEl.hidden = false;
+        }
       } catch (error) {
         if (my !== seq) return;
         if (!loaded) {
@@ -2718,13 +2724,29 @@
         scheduleRefresh();
       }
     });
-    api.listProjects().then(res => {
-      const project = (res?.projects || []).find(item => item.id === projectId);
-      if (project?.name && projEl) {
-        projEl.textContent = project.name;
+    const cachedEntry = TMF.goalBoardCache?.get(projectId);
+    if (cachedEntry?.board) {
+      // Paint the last known board synchronously so the window appears with
+      // real content immediately; the network refresh runs silently after.
+      board = applyBoardPayload(cachedEntry.board);
+      loaded = true;
+      renderedHtml = null;
+      if (cachedEntry.projectName && projEl) {
+        projEl.textContent = cachedEntry.projectName;
         projEl.hidden = false;
       }
-    }).catch(() => {});
+      paint();
+      markReady();
+    }
+    if (!cachedEntry?.projectName) {
+      api.listProjects().then(res => {
+        const project = (res?.projects || []).find(item => item.id === projectId);
+        if (project?.name && projEl) {
+          projEl.textContent = project.name;
+          projEl.hidden = false;
+        }
+      }).catch(() => {});
+    }
     load();
   }
 

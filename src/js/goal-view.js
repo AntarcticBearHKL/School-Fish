@@ -5,9 +5,14 @@
 // horizontal tabs so each section gets the full panel height. Requirements
 // (active and completed together) are sorted newest first, shown as compact
 // two-line rows that start collapsed, and older ones load via Load more.
+//
+// Opening the Goal Board is always instant: the last known board is hydrated
+// from the shared cache synchronously, painted before the network refresh even
+// starts, and refreshed in the background without clearing the visible board.
 (function () {
   const TMF = (window.TMF = window.TMF || {});
   const api = TMF.api;
+  const cache = TMF.goalBoardCache;
 
   const viewEl = document.getElementById('goal-view');
   const projEl = document.getElementById('gv-proj');
@@ -18,6 +23,8 @@
   const statGoalEl = document.getElementById('gv-stat-goal');
 
   const PAGE_SIZE = 12;
+  const PREFETCH_FRESH_MS = 1000;
+  const REFRESH_DEBOUNCE_MS = 160;
 
   const TAB_KEY = 'tmf.goalView.tab';
   const TAB_KEYS = ['merges', 'requirements', 'goals'];
@@ -80,33 +87,60 @@
   let loaded = false;
   let loading = false;
   let loadingMore = false;
+  let loadingPid = '';
   let seq = 0;
   let refreshTimer = 0;
   let notice = '';
   let renderedHtml = null;
+  const prefetching = new Map();
 
   function currentProjectId() {
     const state = TMF.state?.state || {};
     return String(state.activeProjectId || state.conversation?.projectId || state.projects?.find(p => p.kind !== 'rhsi')?.id || state.projects?.[0]?.id || '');
   }
-  function applyBoardPayload(res, keepLoaded = false) {
+  function projectNameOf(pid) {
+    const project = (TMF.state?.state?.projects || []).find(item => item.id === pid);
+    return project?.name || '';
+  }
+  function normalizeBoard(res) {
     const requirements = Array.isArray(res?.requirements) ? res.requirements : [];
-    const base = keepLoaded ? board : emptyBoard();
     return {
-      ...base,
+      ...emptyBoard(),
       requirements,
       requirementsTotal: Number(res?.requirementsTotal) || requirements.length,
       requirementsOffset: Number(res?.requirementsOffset) || 0,
       requirementsLimit: Number(res?.requirementsLimit) || PAGE_SIZE,
       requirementsHasMore: res?.requirementsHasMore === true,
-      requirementRefs: Array.isArray(res?.requirementRefs) ? res.requirementRefs : (base.requirementRefs || []),
-      activeGoals: Array.isArray(res?.activeGoals) ? res.activeGoals : (base.activeGoals || []),
-      goals: Array.isArray(res?.goals) ? res.goals : (base.goals || []),
-      reports: Array.isArray(res?.reports) ? res.reports : (base.reports || []),
-      conversations: { ...(base.conversations || {}), ...(res?.conversations || {}) },
-      mergeRequests: Array.isArray(res?.mergeRequests) ? res.mergeRequests : (base.mergeRequests || []),
-      requirementMerges: Array.isArray(res?.requirementMerges) ? res.requirementMerges : (base.requirementMerges || []),
+      requirementRefs: Array.isArray(res?.requirementRefs) ? res.requirementRefs : [],
+      activeGoals: Array.isArray(res?.activeGoals) ? res.activeGoals : [],
+      goals: Array.isArray(res?.goals) ? res.goals : [],
+      reports: Array.isArray(res?.reports) ? res.reports : [],
+      conversations: res?.conversations && typeof res.conversations === 'object' ? { ...res.conversations } : {},
+      mergeRequests: Array.isArray(res?.mergeRequests) ? res.mergeRequests : [],
+      requirementMerges: Array.isArray(res?.requirementMerges) ? res.requirementMerges : [],
     };
+  }
+  function syncProjectName(pid, fallback = '') {
+    if (!projEl) return;
+    const name = fallback || projectNameOf(pid) || cache?.get(pid)?.projectName || '';
+    projEl.textContent = name;
+    projEl.hidden = !name;
+  }
+  function storeBoard(pid, res, meta = {}) {
+    if (!pid || !res) return;
+    const normalized = normalizeBoard(res);
+    cache?.set(pid, normalized, { projectName: meta.projectName || projectNameOf(pid) });
+    return normalized;
+  }
+  function hydrateFromCache(pid) {
+    const entry = cache?.get(pid);
+    if (!entry?.board) return false;
+    board = normalizeBoard(entry.board);
+    loaded = true;
+    loadingMore = false;
+    notice = '';
+    syncProjectName(pid, entry.projectName);
+    return true;
   }
   function updateStats() {
     const total = Number(board.requirementsTotal) || (Array.isArray(board.requirements) ? board.requirements.length : 0);
@@ -142,7 +176,7 @@
         scrollEl.scrollTop = previousScroll;
       } else if (!loading && renderedHtml !== '') {
         renderedHtml = '';
-        scrollEl.innerHTML = '<div class="empty">—</div>';
+        scrollEl.innerHTML = '<div class="empty"></div>';
       }
     }
   }
@@ -162,6 +196,7 @@
       board.requirementsHasMore = res?.requirementsHasMore === true;
       board.conversations = { ...(board.conversations || {}), ...(res?.conversations || {}) };
       notice = '';
+      cache?.set(pid, normalizeBoard(board), { projectName: projectNameOf(pid) });
     } catch (error) {
       if (pid === projectId) notice = `Failed to load older requirements: ${error?.message || error}`;
     } finally {
@@ -169,53 +204,104 @@
       paint();
     }
   }
+
+  function prefetch(pid = currentProjectId(), force = false) {
+    const id = String(pid || '').trim();
+    if (!id) return Promise.resolve();
+    if (!force) {
+      const entry = cache?.get(id);
+      if (entry && Date.now() - (Number(entry.savedAt) || 0) < PREFETCH_FRESH_MS) return Promise.resolve(entry);
+    }
+    if (visible && projectId === id && loading && loadingPid === id) return Promise.resolve();
+    if (prefetching.has(id)) return prefetching.get(id);
+    const task = api.getGoals(id, { limit: PAGE_SIZE, offset: 0 })
+      .then(res => {
+        if (!res) return;
+        storeBoard(id, res, { projectName: res?.projectName });
+        // Only swap data into the visible panel when the user is not loading
+        // more pages or already awaiting a full refresh.
+        if (visible && projectId === id && loaded && !loading && (board.requirements || []).length <= PAGE_SIZE) {
+          board = normalizeBoard(res);
+          renderedHtml = null;
+          notice = '';
+          syncProjectName(id, res?.projectName);
+          paint();
+        }
+      })
+      .catch(() => {})
+      .finally(() => { prefetching.delete(id); });
+    prefetching.set(id, task);
+    return task;
+  }
+
+  function prefetchAll() {
+    const projects = (TMF.state?.state?.projects || []).filter(project => project && project.kind !== 'rhsi' && project.id);
+    projects.forEach((project, index) => {
+      window.setTimeout(() => { prefetch(project.id); }, index * 40);
+    });
+  }
+
   async function load(force = false) {
-    const pid = currentProjectId();
     if (!visible) return;
+    const pid = currentProjectId();
     if (!pid) {
       projectId = '';
       loaded = false;
       loading = false;
+      loadingMore = false;
+      loadingPid = '';
       board = emptyBoard();
+      renderedHtml = null;
+      notice = '';
       if (projEl) projEl.hidden = true;
       paint();
       return;
     }
-    const keepLoaded = pid === projectId ? (board.requirements || []).length : 0;
-    if (!force && pid === projectId && loaded) { paint(); return; }
-    if (pid !== projectId) {
+    const switched = pid !== projectId;
+    if (switched) {
       projectId = pid;
       loaded = false;
+      loading = false;
       loadingMore = false;
+      loadingPid = '';
       renderedHtml = null;
       board = emptyBoard();
-      if (scrollEl) { scrollEl.scrollTop = 0; scrollEl.innerHTML = '<div class="empty">Loading…</div>'; }
+      notice = '';
+      if (scrollEl) {
+        scrollEl.scrollTop = 0;
+        scrollEl.innerHTML = '<div class="empty">Loading…</div>';
+      }
+      if (hydrateFromCache(pid)) paint();
+      else syncProjectName(pid);
+    } else if (!loaded && hydrateFromCache(pid)) {
+      paint();
     }
+    if (loading && loadingPid === pid && !force) return;
     const my = ++seq;
     loading = true;
+    loadingPid = pid;
     try {
+      const keepLoaded = (board.requirements || []).length;
       const limit = Math.max(PAGE_SIZE, Math.min(100, keepLoaded || PAGE_SIZE));
       const res = await api.getGoals(pid, { limit, offset: 0 });
-      if (my !== seq || !visible) return;
-      board = applyBoardPayload(res, false);
+      storeBoard(pid, res, { projectName: res?.projectName || projectNameOf(pid) });
+      if (my !== seq || !visible || pid !== projectId) return;
+      board = normalizeBoard(res);
       loaded = true;
       loadingMore = false;
       renderedHtml = null;
       notice = '';
-      const project = (TMF.state?.state?.projects || []).find(item => item.id === pid);
-      if (projEl) {
-        projEl.textContent = project?.name || '';
-        projEl.hidden = !project?.name;
-      }
+      syncProjectName(pid, res?.projectName);
     } catch (error) {
       if (my !== seq) return;
       if (!loaded) {
         notice = `Failed to load goal board: ${error?.message || error}`;
-        if (scrollEl) scrollEl.innerHTML = '<div class="empty">—</div>';
+        if (scrollEl) scrollEl.innerHTML = '<div class="empty"></div>';
       }
     } finally {
       if (my === seq) {
         loading = false;
+        loadingPid = '';
         paint();
       }
     }
@@ -224,8 +310,11 @@
     if (refreshTimer) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = 0;
+      const pid = currentProjectId();
+      if (!pid) return;
       if (visible) load(true);
-    }, 180);
+      else prefetch(pid, true);
+    }, REFRESH_DEBOUNCE_MS);
   }
   function render(force = false) {
     if (!visible) return;
@@ -233,14 +322,23 @@
   }
   function refresh() { return load(true); }
   function setVisible(next) {
-    visible = !!next;
+    const on = !!next;
+    const changed = visible !== on;
+    visible = on;
     if (viewEl) viewEl.hidden = !visible;
-    if (visible) load(false);
+    if (visible && (changed || !loaded)) load(false);
   }
   function sync() {
-    if (!visible) return;
     const pid = currentProjectId();
-    if (pid !== projectId) load(false);
+    if (!pid) {
+      if (visible) load(false);
+      return;
+    }
+    if (visible) {
+      if (pid !== projectId || !loaded) load(false);
+    } else {
+      prefetch(pid);
+    }
   }
   refreshBtn?.addEventListener('click', () => {
     refreshBtn.classList.add('spin');
@@ -277,11 +375,13 @@
     refresh,
     setVisible,
     sync,
+    prefetch,
+    prefetchAll,
     isVisible: () => visible,
     onEvent(event) {
-      if (!visible) return;
       const pid = currentProjectId();
       if (event?.projectId && pid && event.projectId !== pid) return;
+      if (!pid) return;
       scheduleRefresh();
     },
   };

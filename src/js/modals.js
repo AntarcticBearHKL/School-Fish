@@ -332,7 +332,9 @@
     const MAX_NEW_WORKSPACES = 100;
     const preset = initial && typeof initial === 'object' ? initial : {};
     const existing = (project.roots || []).map(root => {
-      const current = 1 + Math.max(0, Number(root.chainCount) || 0);
+      // Worker chains only: the automatic Main Chain always exists and does
+      // no work, so it is never counted in the sidebar or in this dialog.
+      const current = Math.max(0, Number(root.chainCount) || 0);
       return { id: root.id, name: root.title || root.name || 'Untitled', current, target: current };
     });
     if (Array.isArray(preset.existingTargets)) {
@@ -347,12 +349,13 @@
       ? Math.min(existing.length + MAX_NEW_WORKSPACES, Math.max(existing.length, preset.wsTarget))
       : existing.length;
     let minChains = Number.isInteger(preset.minChains)
-      ? Math.min(MAX_CHAINS, Math.max(1, preset.minChains))
-      : 1;
+      ? Math.min(MAX_CHAINS, Math.max(0, preset.minChains))
+      : 0;
     let newTargets = Array.isArray(preset.newTargets)
-      ? preset.newTargets.slice(0, Math.max(0, wsTarget - existing.length)).map(value => (
-        Math.min(MAX_CHAINS, Math.max(1, Math.floor(Number(value)) || 1))
-      ))
+      ? preset.newTargets.slice(0, Math.max(0, wsTarget - existing.length)).map(value => {
+        const n = Math.floor(Number(value));
+        return Math.min(MAX_CHAINS, Math.max(0, Number.isFinite(n) ? n : 1));
+      })
       : [];
     let busy = false;
     let errorText = typeof preset.errorText === 'string' ? preset.errorText : '';
@@ -376,9 +379,9 @@
             </div>
           </div>
           <div class="ws-config-row">
-            <span class="ws-config-label">Min chains</span>
+            <span class="ws-config-label">Min worker chains</span>
             <div class="ws-config-controls">
-              <div class="ws-stepper" aria-label="Minimum chains">
+              <div class="ws-stepper" aria-label="Minimum worker chains">
                 <button type="button" data-ws-global="min-dec" aria-label="Decrease">−</button>
                 <span class="ws-stepper-val" data-ws-min></span>
                 <button type="button" data-ws-global="min-inc" aria-label="Increase">+</button>
@@ -438,7 +441,7 @@
           wsDecEl.disabled = busy || wsTarget <= existing.length;
           wsIncEl.disabled = busy || wsTarget >= existing.length + MAX_NEW_WORKSPACES;
           minValEl.textContent = String(minChains);
-          minDecEl.disabled = busy || minChains <= 1;
+          minDecEl.disabled = busy || minChains <= 0;
           minIncEl.disabled = busy || minChains >= MAX_CHAINS;
 
           let html = '';
@@ -454,7 +457,7 @@
           for (let i = 0; i < newTargets.length; i += 1) {
             html += `<div class="ws-config-item is-new">` +
               `<span class="ws-config-name">New workspace ${i + 1}</span>` +
-              `<div class="ws-config-controls">${stepperHtml('new', i, newTargets[i], 1)}</div>` +
+              `<div class="ws-config-controls">${stepperHtml('new', i, newTargets[i], 0)}</div>` +
               `</div>`;
           }
           listEl.innerHTML = html;
@@ -472,7 +475,7 @@
           } else {
             const parts = [];
             if (addedWs) parts.push(`+${addedWs} ws`);
-            if (addedChains) parts.push(`+${addedChains} ${addedChains === 1 ? 'chain' : 'chains'}`);
+            if (addedChains) parts.push(`+${addedChains} worker ${addedChains === 1 ? 'chain' : 'chains'}`);
             statusEl.textContent = parts.join(' · ');
             statusEl.className = 'ws-config-delta is-change';
           }
@@ -490,7 +493,7 @@
           } else if (action === 'ws-inc') {
             if (wsTarget < existing.length + MAX_NEW_WORKSPACES) wsTarget += 1;
           } else if (action === 'min-dec') {
-            if (minChains > 1) minChains -= 1;
+            if (minChains > 0) minChains -= 1;
           } else if (action === 'min-inc') {
             if (minChains < MAX_CHAINS) minChains += 1;
           } else if (action === 'sync') {
@@ -506,7 +509,7 @@
             if (kind === 'existing' && existing[idx]) {
               existing[idx].target = Math.min(MAX_CHAINS, Math.max(existing[idx].current, existing[idx].target + step));
             } else if (kind === 'new' && idx >= 0 && idx < newTargets.length) {
-              newTargets[idx] = Math.min(MAX_CHAINS, Math.max(1, newTargets[idx] + step));
+              newTargets[idx] = Math.min(MAX_CHAINS, Math.max(0, newTargets[idx] + step));
             } else {
               return;
             }

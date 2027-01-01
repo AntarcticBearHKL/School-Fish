@@ -359,9 +359,7 @@
       <span class="gv-tab-hint">${esc(activeDef.hint)}</span>
     </div>`;
 
-    const heartbeatHtml = TMF.dom.goalActivityHtml(board);
-    return `${heartbeatHtml}
-      ${tabsHtml}
+    return `${tabsHtml}
       <section class="gv-tab-panel" id="gv-panel-${activeTab}" role="tabpanel" aria-labelledby="gv-tab-${activeTab}" data-gv-panel="${activeTab}">${activeDef.body}</section>`;
   }
 

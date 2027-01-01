@@ -1372,6 +1372,9 @@
       TMF.perf?.mark?.('boot-done');
       TMF.perf?.paint?.('first-paint');
       TMF.perf?.report?.({ bootMs: Math.round(performance.now() - bootStart), ...extra });
+      // Warm the Goal Board cache for every project after boot so opening the
+      // board later never waits for a network request.
+      setTimeout(() => { try { TMF.goalView?.prefetchAll?.(); } catch (_) {} }, 40);
     };
     TMF.perf?.mark?.('boot-start');
     bindWindowControls();
