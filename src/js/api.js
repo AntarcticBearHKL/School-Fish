@@ -120,6 +120,17 @@
     updateBoardItem: (itemId, payload) => request('PATCH', `/api/board/items/${encodeURIComponent(itemId)}`, payload),
     deleteBoardItem: (itemId) => request('DELETE', `/api/board/items/${encodeURIComponent(itemId)}`),
     sendBoardNote: (itemId) => request('POST', `/api/board/items/${encodeURIComponent(itemId)}/send`, {}),
+    getProjectDesigns: (projectId, options = {}) => {
+      const params = new URLSearchParams();
+      if (options.requirementId) params.set('requirementId', options.requirementId);
+      if (options.status) params.set('status', options.status);
+      const query = params.toString();
+      return request('GET', `/api/projects/${encodeURIComponent(projectId)}/designs${query ? `?${query}` : ''}`);
+    },
+    getDesign: (designId) => request('GET', `/api/designs/${encodeURIComponent(designId)}`),
+    approveDesign: (designId, payload = {}) => request('POST', `/api/designs/${encodeURIComponent(designId)}/approve`, payload),
+    requestDesignChanges: (designId, payload = {}) => request('POST', `/api/designs/${encodeURIComponent(designId)}/request-changes`, payload),
+    addDesignComment: (designId, payload = {}) => request('POST', `/api/designs/${encodeURIComponent(designId)}/comments`, payload),
     forkBlock: (blockId, input) => request('POST', `/api/blocks/${encodeURIComponent(blockId)}/fork`, { input }),
     listSkills: (options = {}) => request('GET', `/api/skills${skillQuery(options)}`),
     createSkill: (payload, options = {}) => request('POST', `/api/skills${skillQuery(options)}`, payload),

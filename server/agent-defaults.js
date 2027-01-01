@@ -11,6 +11,7 @@ const GLOBAL_TOOLS = [
   'shell', 'read', 'edit', 'write', 'webfetch', 'web_search', 'websearch', 'question', 'chrome', 'mouse',
   'background_start', 'background_list', 'background_stop', 'background_adopt',
   'work_search', 'work_get',
+  'design_create', 'design_update', 'design_get', 'design_list',
   'dispatch_tasks',
   'tool_register', 'tool_list', 'tool_delete',
 ];
@@ -88,9 +89,18 @@ const GOAL_LOOP_PROMPT_LINES = [
   '- Each chain is woken periodically by a heartbeat to inspect the board. You decide whether to claim: call `goal_board` action `claim_goal` to claim an open goal. If you do not want to work, cannot do it, or no goal fits, simply end the round without claiming.',
   '- Once claimed, you own the goal: use `dispatch_tasks` for implementation work (link the claimed goal via goalIds); when done call `goal_board` action `complete_goal` with a result note; if you cannot continue, call `release_goal` so another chain can take it.',
   '- If you claim the "Analyze Requirement" goal: read the original requirement, split it into the smallest independently testable functional goals with `goal_board` action `add_goals` under the same requirement, then call `complete_goal` for the analysis goal; this is pure planning and does not need `dispatch_tasks`.',
+  '- If a requirement needs UI or frontend design, create a design goal FIRST with `add_goals` using `design: true` (title such as "Design UI: ..."). Do not create implementation goals for that UI until the design goal exists. Then add implementation goals with `dependsOn: [designGoalId]` so they cannot be claimed until the design is approved.',
   '- Apply the minimal functional slicing principle and mark test bundles clearly: every implementation goal must set `testBundle`. Goals that must be built, merged and tested together (same user-visible feature, shared behavior or contract, or changes that cannot be verified separately) must use the exact same `testBundle` value. Goals that can be verified independently must use distinct `testBundle` values. Never bundle unrelated goals together.',
   '- A test bundle is verified in one workspace: when any goal in a bundle is first claimed, the whole bundle (all goals under the same requirement with the same testBundle) locks to that chain\'s workspace. Heartbeat only routes those goals to chains in that workspace, and `claim_goal` rejects claims from other workspaces, so the workspace Main Chain can merge and test the bundle together.',
   '- Do not modify a goal another chain is handling. Once all goals under a requirement are done, the system marks the requirement done automatically; no manual update_requirement is needed.',
+];
+
+const DESIGN_PROMPT_LINES = [
+  '## Frontend Design',
+  '- Design goals (`design: true`) produce an HTML prototype with `design_create` (v1) or `design_update` (new version), not product code. Write self-contained HTML with inline CSS/JS so it previews naturally on the canvas.',
+  '- Do not call `complete_goal` for a design goal: creating or updating the design marks it waiting for user review. The system completes the design goal automatically when the user clicks Approve design in the UI.',
+  '- On revision tasks, call `design_get` first, inspect the current HTML/spec/comments and all participating design node IDs (read those nodes with `work_get` if needed), then call `design_update` with `baseVersion` and the improved HTML. If design_get reports htmlComplete=false, fetch the remaining chunks with htmlOffset=htmlNextOffset before editing. Do not ask the user to repeat earlier design context.',
+  '- Implementation goals depend on the approved design goal. Before implementing, call `design_get` for the designId on your task, read the approved HTML/spec and participating design node IDs, and follow that approved design contract. Never modify a design from an implementation task. If design_get is chunked (htmlComplete=false), read the remaining chunks before implementing.',
 ];
 
 const WORKER_AGENT_PROMPT_APPEND = [
@@ -99,6 +109,7 @@ const WORKER_AGENT_PROMPT_APPEND = [
   '- Complete and commit your work only on the assigned branch; do not merge other branches yourself. Merging is handled by the following Orchestrator.',
   '- The goal board (`goal_board`) and completion reports (`send_report`) belong only to the Orchestrator; Worker executes assigned tasks and should not touch the board or send reports.',
   ...KNOWLEDGE_MEMORY_PROMPT_LINES,
+  ...DESIGN_PROMPT_LINES,
   ...PARALLEL_TOOL_PROMPT,
   ...FILE_TOOL_PROMPT,
   '## Output Format',
@@ -115,6 +126,7 @@ const ORCH_AGENT_PROMPT_APPEND = [
   '- Resolve merge conflicts yourself with `read` / `edit` / `write`, then finish with `git add` / `git commit`; report or dispatch the next round only after confirming every child branch is merged into the current branch.',
   '- After merging and integration, either give the final report or call `dispatch_tasks` again for the next parallel round (a merged Orchestrator can dispatch and merge again).',
   ...KNOWLEDGE_MEMORY_PROMPT_LINES,
+  ...DESIGN_PROMPT_LINES,
   ...GOAL_LOOP_PROMPT_LINES,
   ...PARALLEL_TOOL_PROMPT,
   ...FILE_TOOL_PROMPT,
@@ -214,6 +226,7 @@ module.exports = {
   ORCH_REQUIRED_SKILLS,
   ORCH_REQUIRED_SKILL_IDS,
   KNOWLEDGE_MEMORY_PROMPT_LINES,
+  DESIGN_PROMPT_LINES,
   GOAL_LOOP_PROMPT_LINES,
   WORKER_AGENT_PROMPT_APPEND,
   ORCH_AGENT_PROMPT_APPEND,

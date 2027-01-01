@@ -65,6 +65,7 @@ function goalFromRow(row) {
     sourceBlockId: row.source_block_id || '',
     testBundle: row.test_bundle_id || '',
     testBundleWorkspaceId: row.test_bundle_workspace_id || '',
+    design: !!row.design,
     claimedByChainId: row.claimed_by_chain_id || '',
     claimedByConversationId: row.claimed_by_conversation_id || '',
     claimedByBlockId: row.claimed_by_block_id || '',
@@ -98,7 +99,7 @@ function createRawRequirement(input = {}) {
     conversationId,
     rawRequirementId: id,
     title: 'Analyze Requirement',
-    description: 'Read this raw requirement, split it into the smallest independently testable functional goals, mark which goals must be tested together with testBundle, and add them with add_goals; then complete this goal with complete_goal.',
+    description: 'Read this raw requirement, split it into the smallest independently testable functional goals, mark which goals must be tested together with testBundle, and add them with add_goals. If the UI or frontend needs design, first create a design goal with design: true and make its implementation goals depend on it; then complete this goal with complete_goal.',
     sourceBlockId: String(input.sourceBlockId || ''),
   });
   return getRawRequirement(id);
@@ -221,15 +222,16 @@ function createGoal(input = {}) {
   const status = GOAL_STATUSES.includes(String(input.status || '')) ? String(input.status) : 'open';
   const progress = status === 'done' ? 100 : Math.max(0, Math.min(100, Number(input.progress) || 0));
   const progressNote = clip(String(input.progressNote || '').trim(), 2000);
-  const testBundle = normalizeTestBundle(input.testBundle !== undefined ? input.testBundle : input.testBundleId);
+  const design = input.design === true || input.design === 1 || String(input.design) === 'true';
+  const testBundle = design ? '' : normalizeTestBundle(input.testBundle !== undefined ? input.testBundle : input.testBundleId);
   const id = newId('goal');
   const ts = now();
   getDb().prepare(`INSERT INTO goals
-      (id, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, progress, progress_note, depends_on, source_block_id, test_bundle_id, test_bundle_workspace_id, created_at, updated_at, completed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      (id, project_id, conversation_id, raw_requirement_id, parent_goal_id, title, description, status, priority, progress, progress_note, depends_on, source_block_id, test_bundle_id, test_bundle_workspace_id, design, created_at, updated_at, completed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     id, projectId, conversationId, raw ? raw.id : '', String(input.parentGoalId || ''), title, description,
     status, Number(input.priority) || 0, progress, progressNote, JSON.stringify(dependsOn), String(input.sourceBlockId || ''),
-    testBundle, '', ts, ts, status === 'done' ? ts : null
+    testBundle, '', design ? 1 : 0, ts, ts, status === 'done' ? ts : null
   );
   if (rawRequirementId) {
     // Adding a goal to a requirement invalidates any prior main merge target;
@@ -252,6 +254,9 @@ function updateGoal(id, patch = {}) {
   let progress = patch.progress !== undefined ? Math.max(0, Math.min(100, Number(patch.progress) || 0)) : current.progress;
   if (status === 'done') progress = 100;
   else if (patch.progress !== undefined && progress >= 100 && !patch.status) status = 'done';
+  if (current.design && status !== current.status) {
+    throw Object.assign(new Error('Design goal status is managed automatically: it completes only when the user approves the design'), { status: 409 });
+  }
   const progressNote = patch.progressNote !== undefined ? clip(String(patch.progressNote || '').trim(), 2000) : current.progressNote;
   const title = patch.title !== undefined ? (clip(String(patch.title || '').replace(/\s+/g, ' ').trim(), 200) || current.title) : current.title;
   const description = patch.description !== undefined ? clip(String(patch.description || '').trim(), 4000) : current.description;
@@ -265,9 +270,9 @@ function updateGoal(id, patch = {}) {
   const nextRawRequirementId = patch.rawRequirementId !== undefined
     ? String(patch.rawRequirementId || '')
     : current.rawRequirementId;
-  const nextTestBundle = patch.testBundle !== undefined
-    ? normalizeTestBundle(patch.testBundle)
-    : current.testBundle;
+  const nextTestBundle = current.design
+    ? ''
+    : (patch.testBundle !== undefined ? normalizeTestBundle(patch.testBundle) : current.testBundle);
   let nextBundleWorkspaceId = current.testBundleWorkspaceId;
   const bundleChanged = nextTestBundle !== current.testBundle || nextRawRequirementId !== current.rawRequirementId;
   if (bundleChanged) {
@@ -312,6 +317,38 @@ function updateGoal(id, patch = {}) {
 
 const DEFAULT_CLAIM_LEASE_MS = 30 * 60 * 1000;
 
+function unresolvedDependencies(goal) {
+  const deps = Array.isArray(goal?.dependsOn) ? goal.dependsOn.filter(Boolean) : [];
+  if (!deps.length) return [];
+  const rows = getDb().prepare(`SELECT id, title, status FROM goals WHERE id IN (${deps.map(() => '?').join(',')})`).all(...deps);
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const missing = [];
+  for (const id of deps) {
+    const dep = byId.get(id);
+    if (!dep || dep.status !== 'done') {
+      missing.push({ id, title: dep?.title || 'Unknown goal', status: dep?.status || 'missing' });
+    }
+  }
+  return missing;
+}
+
+function goalDependenciesReady(goalOrId) {
+  const goal = typeof goalOrId === 'string' ? getGoal(goalOrId) : goalOrId;
+  if (!goal) return false;
+  if (goal.status === 'done') return true;
+  return unresolvedDependencies(goal).length === 0;
+}
+
+function isDesignGoalAwaitingReview(goalId) {
+  const row = getDb().prepare(`SELECT 1 AS x FROM designs
+    WHERE goal_id = ? AND status IN ('in_review', 'changes_requested') LIMIT 1`).get(String(goalId || ''));
+  return !!row;
+}
+
+function designForGoal(goalId) {
+  return getDb().prepare('SELECT * FROM designs WHERE goal_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(String(goalId || '')) || null;
+}
+
 function claimGoal(goalId, input = {}) {
   const current = getGoal(goalId);
   if (!current) throw Object.assign(new Error('goal not found'), { status: 404 });
@@ -322,6 +359,18 @@ function claimGoal(goalId, input = {}) {
   if (current.status === 'done') throw new Error('Goal is already done and cannot be claimed');
   if (current.status === 'cancelled' || current.status === 'blocked') {
     throw new Error(`Goal is in status ${current.status} and cannot be claimed`);
+  }
+  const waitingReview = getDb().prepare(`SELECT g.id, g.title FROM goals g
+    JOIN designs d ON d.goal_id = g.id
+    WHERE g.claimed_by_chain_id = ? AND g.status = 'doing' AND g.id != ?
+      AND d.status IN ('in_review', 'changes_requested') LIMIT 1`).get(chainId, current.id);
+  if (waitingReview) {
+    throw new Error(`Chain is waiting for user review of design goal "${waitingReview.title}" (${waitingReview.id}); finish the review first`);
+  }
+  const missingDeps = unresolvedDependencies(current);
+  if (missingDeps.length) {
+    const detail = missingDeps.map(dep => `${dep.title} (${dep.id}, ${dep.status})`).join(', ');
+    throw new Error(`Goal is blocked by unfinished dependencies: ${detail}`);
   }
   if (current.status === 'doing' && current.claimedByChainId && current.claimedByChainId !== chainId) {
     throw new Error(`Goal is already claimed by another chain (${current.claimedByChainId})`);
@@ -368,6 +417,12 @@ function releaseGoal(goalId, input = {}) {
   const current = getGoal(goalId);
   if (!current) throw Object.assign(new Error('goal not found'), { status: 404 });
   if (current.status === 'done') throw new Error('Goal is already done and cannot be released');
+  if (current.design) {
+    const design = designForGoal(current.id);
+    if (design && design.status !== 'approved') {
+      throw new Error('Design goal is waiting for user review and cannot be released');
+    }
+  }
   const chainId = String(input.chainId || '').trim();
   if (current.status === 'doing' && current.claimedByChainId && chainId && current.claimedByChainId !== chainId) {
     throw new Error(`Goal does not belong to the current chain (claimed by chain: ${current.claimedByChainId})`);
@@ -414,7 +469,10 @@ function completeGoal(goalId, input = {}) {
 
 function releaseExpiredGoalClaims(nowTs = now()) {
   const db = getDb();
-  const rows = db.prepare("SELECT * FROM goals WHERE status = 'doing' AND lease_expires_at IS NOT NULL AND lease_expires_at > 0 AND lease_expires_at < ?").all(Number(nowTs) || now());
+  const rows = db.prepare(`SELECT * FROM goals g WHERE status = 'doing'
+    AND lease_expires_at IS NOT NULL AND lease_expires_at > 0 AND lease_expires_at < ?
+    AND NOT EXISTS (SELECT 1 FROM designs d WHERE d.goal_id = g.id AND d.status IN ('in_review', 'changes_requested'))`)
+    .all(Number(nowTs) || now());
   if (!rows.length) return [];
   const ts = now();
   const released = [];
@@ -613,6 +671,7 @@ function decorateRawRequirement(raw, goals, reports) {
     goals: linkedGoals.map(goal => ({
       id: goal.id, title: goal.title, status: goal.status, progress: goal.progress, progressNote: goal.progressNote,
       testBundle: goal.testBundle, testBundleWorkspaceId: goal.testBundleWorkspaceId,
+      design: !!goal.design, dependsOn: goal.dependsOn,
     })),
     reports: reports.filter(report => report.requirementId === raw.id),
   };
@@ -858,6 +917,10 @@ module.exports = {
   updateRawRequirement,
   markRawRequirementPlanned,
   syncRequirementStatus,
+  unresolvedDependencies,
+  goalDependenciesReady,
+  isDesignGoalAwaitingReview,
+  designForGoal,
   createGoal,
   getGoal,
   updateGoal,

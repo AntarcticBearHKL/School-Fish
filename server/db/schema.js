@@ -2,7 +2,7 @@
 
 const { getDb, now, newId } = require('./connection');
 
-const SCHEMA_VERSION = 57;
+const SCHEMA_VERSION = 58;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -285,6 +285,7 @@ CREATE TABLE IF NOT EXISTS goals (
   source_block_id TEXT NOT NULL DEFAULT '',
   test_bundle_id TEXT NOT NULL DEFAULT '',
   test_bundle_workspace_id TEXT NOT NULL DEFAULT '',
+  design INTEGER NOT NULL DEFAULT 0,
   claimed_by_chain_id TEXT NOT NULL DEFAULT '',
   claimed_by_conversation_id TEXT NOT NULL DEFAULT '',
   claimed_by_block_id TEXT NOT NULL DEFAULT '',
@@ -391,6 +392,62 @@ CREATE TABLE IF NOT EXISTS board_items (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_board_items_project ON board_items(project_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS designs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL DEFAULT '',
+  raw_requirement_id TEXT NOT NULL DEFAULT '',
+  goal_id TEXT NOT NULL DEFAULT '',
+  chain_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  spec TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'in_review',
+  latest_version INTEGER NOT NULL DEFAULT 0,
+  approved_version INTEGER,
+  created_by_block_id TEXT NOT NULL DEFAULT '',
+  approved_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_designs_project ON designs(project_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_designs_goal ON designs(goal_id);
+CREATE INDEX IF NOT EXISTS idx_designs_requirement ON designs(raw_requirement_id);
+
+CREATE TABLE IF NOT EXISTS design_versions (
+  id TEXT PRIMARY KEY,
+  design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  html TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  node_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE(design_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_design_versions_design ON design_versions(design_id, version DESC);
+
+CREATE TABLE IF NOT EXISTS design_comments (
+  id TEXT PRIMARY KEY,
+  design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL DEFAULT 0,
+  node_id TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT 'user',
+  kind TEXT NOT NULL DEFAULT 'comment',
+  body TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_design_comments_design ON design_comments(design_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS design_nodes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE(design_id, node_id, role, version)
+);
+CREATE INDEX IF NOT EXISTS idx_design_nodes_design ON design_nodes(design_id, created_at ASC);
 
 CREATE TABLE IF NOT EXISTS automations (
   id TEXT PRIMARY KEY,
@@ -1990,6 +2047,69 @@ function ensureSchema() {
           db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
             row.id, nextVersion, latest?.name || 'Agent', latest?.description || '',
             serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'knowledge uses node summaries and agent memory only'
+          );
+          db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, row.id);
+          changedSkillVersions.set(row.id, nextVersion);
+        }
+        if (changedSkillVersions.size) {
+          const agentBlocks = db.prepare("SELECT id, skills FROM blocks WHERE kind = 'agent' AND skills IS NOT NULL AND skills != '[]' AND skills != ''").all();
+          for (const block of agentBlocks) {
+            let refs = [];
+            try { refs = JSON.parse(block.skills || '[]'); } catch (_) { refs = []; }
+            if (!Array.isArray(refs) || !refs.length) continue;
+            let changed = false;
+            const nextRefs = refs.map(ref => {
+              if (!ref || typeof ref !== 'object') return ref;
+              const nextVersion = changedSkillVersions.get(ref.id);
+              if (!nextVersion || Number(ref.version) === Number(nextVersion)) return ref;
+              changed = true;
+              return { ...ref, version: nextVersion };
+            });
+            if (changed) db.prepare('UPDATE blocks SET skills = ? WHERE id = ?').run(JSON.stringify(nextRefs), block.id);
+          }
+        }
+      }
+      if (version > 0 && version < 58) {
+        // v58: frontend design workflow. Goals may be marked as design goals
+        // (blocked until the user approves the HTML design on the canvas), and
+        // designs keep versioned HTML artifacts, review comments and the IDs
+        // of every participating design node.
+        const goalCols = db.prepare('PRAGMA table_info(goals)').all().map(col => col.name);
+        if (!goalCols.includes('design')) db.exec('ALTER TABLE goals ADD COLUMN design INTEGER NOT NULL DEFAULT 0');
+        db.prepare("UPDATE goals SET description = ? WHERE title = 'Analyze Requirement' AND status NOT IN ('done','cancelled')").run(
+          'Read this raw requirement, split it into the smallest independently testable functional goals, mark which goals must be tested together with testBundle, and add them with add_goals. If the UI or frontend needs design, first create a design goal with design: true and make its implementation goals depend on it; then complete this goal with complete_goal.'
+        );
+        const { serializeSkillItems, hashSkillItems, parseSkillContent } = require('./skills');
+        const defaults = require('../agent-defaults');
+        const promptRows = db.prepare(`SELECT id, latest_version FROM skills
+          WHERE id = 'agent.worker' OR id = 'agent.orch'
+             OR id LIKE 'agent.%.worker' OR id LIKE 'agent.%.orch'`).all();
+        const changedSkillVersions = new Map();
+        const stripSection = (items, title) => {
+          const next = [];
+          let skipping = false;
+          for (const line of items) {
+            const text = String(line);
+            if (text.trim() === title) { skipping = true; continue; }
+            if (skipping && /^##\s+/.test(text.trim())) skipping = false;
+            if (!skipping) next.push(line);
+          }
+          return next;
+        };
+        for (const row of promptRows) {
+          const latest = db.prepare('SELECT * FROM skill_versions WHERE skill_id = ? AND version = ?').get(row.id, row.latest_version);
+          const current = latest ? parseSkillContent(latest.content) : [];
+          const isOrch = row.id === 'agent.orch' || /\.orch$/.test(row.id);
+          let nextItems = stripSection(current, '## Frontend Design');
+          nextItems = stripSection(nextItems, '## Shared Goal Board');
+          nextItems.push(...defaults.DESIGN_PROMPT_LINES);
+          if (isOrch) nextItems.push(...defaults.GOAL_LOOP_PROMPT_LINES);
+          if (latest && JSON.stringify(current) === JSON.stringify(nextItems)) continue;
+          const nextVersion = Number(row.latest_version) + 1;
+          const ts = now();
+          db.prepare('INSERT INTO skill_versions (skill_id, version, name, description, content, content_hash, created_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+            row.id, nextVersion, latest?.name || (isOrch ? 'Orchestrator' : 'Worker'), latest?.description || '',
+            serializeSkillItems(nextItems), hashSkillItems(nextItems), ts, 'frontend design workflow: design first, user approval gate'
           );
           db.prepare('UPDATE skills SET latest_version = ?, updated_at = ? WHERE id = ?').run(nextVersion, ts, row.id);
           changedSkillVersions.set(row.id, nextVersion);

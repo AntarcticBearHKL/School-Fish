@@ -699,11 +699,24 @@
     return meta.title || cleanInline(block?.input || '').slice(0, 120) || firstLine(block?.input, 64) || (isOrch ? 'Orchestrator' : 'Worker');
   }
 
+  function designBadgeHtml(block) {
+    const { esc } = YAH.dom;
+    const meta = block?.inputMeta || {};
+    if (!meta.designId) return '';
+    const status = String(meta.designStatus || 'in_review');
+    const label = status === 'approved' ? 'Approved'
+      : status === 'changes_requested' ? 'Changes'
+      : 'Review';
+    const version = Number(meta.designVersion) || 0;
+    const tip = `Design${meta.designTitle ? `: ${meta.designTitle}` : ''} · ${label}${version ? ` · v${version}` : ''}`;
+    return `<span class="chain-design-badge ${esc(status)}" title="${esc(tip)}">DESIGN${version ? ` v${version}` : ''} · ${esc(label)}</span>`;
+  }
+
   function chainTitleHtml(block, options = {}) {
     const { esc } = YAH.dom;
     const text = chainTitleText(block, options);
     const qmark = options?.question && (block?.kind || 'task') === 'task' ? '<span class="chain-qmark" aria-hidden="true">Q</span>' : '';
-    return `<div class="node-title chain-node-title" title="${esc(text)}">${qmark}<span class="chain-node-title-text">${esc(text)}</span></div>`;
+    return `<div class="node-title chain-node-title" title="${esc(text)}">${qmark}<span class="chain-node-title-text">${esc(text)}</span>${designBadgeHtml(block)}</div>`;
   }
 
   function chainParts(block, role, allBlocks, options = {}) {

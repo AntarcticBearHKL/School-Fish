@@ -230,6 +230,14 @@ function notifyTerminal(block) {
   wakeDependents(block);
   wakeThreadDependents(block);
   if (block.status === 'done') wakeQueuedRequirements(block.conversationId);
+  if (block.inputMeta?.designId && block.inputMeta?.designRevision) {
+    try {
+      const design = store.getDesign(block.inputMeta.designId);
+      if (design) require('../designs').publishDesign(design);
+    } catch (error) {
+      console.error('design revision terminal refresh failed:', error?.message || error);
+    }
+  }
   try { require('../goal-loop').onBlockTerminal(block); } catch (error) {
     console.error('goal loop terminal hook failed:', error?.message || error);
   }

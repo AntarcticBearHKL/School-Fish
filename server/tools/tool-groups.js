@@ -38,6 +38,11 @@
       pattern: /^work_/i,
     },
     {
+      id: 'design',
+      label: 'Design',
+      pattern: /^design_/i,
+    },
+    {
       id: 'canvas',
       label: 'Agent',
       pattern: /^worknode_/i,
@@ -71,6 +76,10 @@
     ['work_get', 'memory'],
     ['goal_board', 'memory'],
     ['send_report', 'memory'],
+    ['design_create', 'design'],
+    ['design_update', 'design'],
+    ['design_get', 'design'],
+    ['design_list', 'design'],
     ['dispatch_tasks', 'subagent'],
     ['question', 'view'],
     ['tool_register', 'custom'],

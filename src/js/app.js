@@ -983,6 +983,10 @@
         YAH.board?.onBoardEvent?.(event.projectId || '');
         return;
       }
+      if (event.type === 'design') {
+        if (!event.projectId || event.projectId === currentProjectId()) YAH.board?.onDesignEvent?.(event.designId || '');
+        return;
+      }
       if (event.type === 'goals') {
         YAH.goalView?.onEvent?.(event);
         return;

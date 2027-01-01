@@ -14,6 +14,7 @@ const workIndex = require('./work-index');
 const workAsk = require('./work-ask');
 const publish = require('./publish');
 const board = require('./board');
+const designs = require('./designs');
 const summaryJobs = require('./engine/summary');
 const agentMemory = require('./agent-memory');
 const projectLayout = require('./project-layout');
@@ -476,6 +477,45 @@ async function handleApi({ req, res, method, pathname, url, body }) {
       }
     }
     return json(res, 200, trace);
+  }
+  if (segments[1] === 'projects' && segments[2] && segments[3] === 'designs' && !segments[4] && method === 'GET') {
+    const project = store.getProject(segments[2]);
+    if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+    const items = designs.listForProject(project.id, {
+      requirementId: url.searchParams.get('requirementId') || '',
+      status: url.searchParams.get('status') || '',
+    });
+    return json(res, 200, { projectId: project.id, designs: items });
+  }
+  if (segments[1] === 'designs' && segments[2]) {
+    const designId = segments[2];
+    if (!segments[3] && method === 'GET') {
+      return json(res, 200, { design: designs.getSummary(designId) });
+    }
+    if (segments[3] === 'preview' && !segments[4] && method === 'GET') {
+      const preview = designs.preview(designId, url.searchParams.get('version'));
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      });
+      res.end(preview.html);
+      return;
+    }
+    if (segments[3] === 'approve' && !segments[4] && method === 'POST') {
+      const result = designs.approve(designId, body || {});
+      return json(res, 200, result);
+    }
+    if (segments[3] === 'request-changes' && !segments[4] && method === 'POST') {
+      const result = designs.requestRevision(designId, body || {});
+      return json(res, 200, result);
+    }
+    if (segments[3] === 'comments' && !segments[4] && method === 'POST') {
+      const result = body?.requestRevision === true
+        ? designs.requestRevision(designId, body || {})
+        : designs.addComment(designId, body || {});
+      return json(res, 200, result);
+    }
   }
   if (segments[1] === 'projects' && segments[2] && segments[3] === 'goals' && !segments[4] && method === 'GET') {
     const project = store.getProject(segments[2]);

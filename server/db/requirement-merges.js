@@ -96,6 +96,8 @@ function branchesForGoal(goal) {
 function deriveWorkspaceBranches(requirementId, goals) {
   const map = new Map();
   for (const goal of goals) {
+    // Design goals store their artifact in YAH's data storage, not in git.
+    if (goal.design) continue;
     const ws = String(goal.testBundleWorkspaceId || goal.claimedByConversationId || goal.conversationId || '').trim();
     if (!ws) continue;
     if (!map.has(ws)) map.set(ws, new Set());
@@ -113,6 +115,7 @@ function goalFromRowMinimal(row) {
     claimedByConversationId: row.claimed_by_conversation_id || '',
     conversationId: row.conversation_id || '',
     status: row.status || 'open',
+    design: !!row.design,
   };
 }
 
@@ -144,7 +147,8 @@ function ensureRequirementMerge(requirementId) {
   if (!goalRows.every(row => String(row.status || '') === 'done')) return null;
   const goals = goalRows.map(goalFromRowMinimal);
   const workspaceBranches = deriveWorkspaceBranches(rid, goals);
-  if (!workspaceBranches.size && raw.conversation_id) {
+  const allDesignOnly = goals.length > 0 && goals.every(goal => goal.design);
+  if (!allDesignOnly && !workspaceBranches.size && raw.conversation_id) {
     workspaceBranches.set(String(raw.conversation_id), new Set([branchNames.bundleBranch(rid, 'general')]));
   }
   const ts = now();

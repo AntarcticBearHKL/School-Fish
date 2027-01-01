@@ -12,6 +12,7 @@ const knowledge = require('./db/knowledge');
 const memories = require('./db/memories');
 const goals = require('./db/goals');
 const requirementMerges = require('./db/requirement-merges');
+const designs = require('./db/designs');
 const calls = require('./db/calls');
 const notifications = require('./db/notifications');
 const skills = require('./db/skills');
@@ -45,6 +46,7 @@ const api = {
   ...memories,
   ...goals,
   ...requirementMerges,
+  ...designs,
   ...calls,
   ...notifications,
   ...skills,

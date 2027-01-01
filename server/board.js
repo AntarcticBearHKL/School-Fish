@@ -8,7 +8,7 @@ const { getDb, now, newId } = require('./db/connection');
 const store = require('./store');
 const events = require('./engine/events');
 
-const ITEM_KINDS = new Set(['report', 'note', 'stroke']);
+const ITEM_KINDS = new Set(['report', 'note', 'stroke', 'design']);
 
 function publishBoard(projectId) {
   if (projectId) events.publish({ type: 'board', projectId });
@@ -76,6 +76,12 @@ function enrichRow(row) {
       data.taskTitle = convRow?.title || data.taskTitle || '';
     }
   }
+  if (row.kind === 'design') {
+    const designId = String(data.designId || row.block_id || '').trim();
+    const design = designId ? store.getDesignSummary(designId) : null;
+    if (design) data.design = design;
+    data.designId = designId;
+  }
   if (row.conversation_id) {
     const convRow = store.getConversationRow(row.conversation_id);
     if (convRow) data.taskTitle = convRow.title || data.taskTitle || '';
@@ -102,6 +108,7 @@ function createItem(projectId, payload = {}) {
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
   const kind = String(payload.kind || 'note');
   if (!ITEM_KINDS.has(kind)) throw Object.assign(new Error('unsupported board item kind'), { status: 400 });
+  if (kind === 'design') throw Object.assign(new Error('design cards are created automatically from design nodes'), { status: 400 });
   let conversationId = String(payload.conversationId || '').trim();
   let blockId = String(payload.blockId || '').trim();
   const data = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? { ...payload.data } : {};
@@ -133,6 +140,7 @@ function updateItem(itemId, payload = {}) {
   const current = parseData(row.data);
   const patch = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? payload.data : {};
   const data = { ...current, ...patch };
+  if (row.kind === 'design') data.designId = current.designId || row.block_id || data.designId || '';
   getDb().prepare('UPDATE board_items SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(data), now(), row.id);
   publishBoard(row.project_id);
   return enrichRow(getRow(row.id));
@@ -141,9 +149,45 @@ function updateItem(itemId, payload = {}) {
 function deleteItem(itemId) {
   const row = getRow(itemId);
   if (!row) return false;
+  if (row.kind === 'design') throw Object.assign(new Error('design cards stay on the canvas while the design exists'), { status: 400 });
   getDb().prepare('DELETE FROM board_items WHERE id = ?').run(row.id);
   publishBoard(row.project_id);
   return true;
+}
+
+// Automatically publish one live design card per design on the canvas.
+// Reuses the existing card (keeping its canvas position) when the design gets
+// a new version, review comment or approval.
+function syncDesignCard(designId, options = {}) {
+  const design = store.getDesignSummary(String(designId || '').trim());
+  if (!design) return null;
+  const db = getDb();
+  const existing = db.prepare("SELECT * FROM board_items WHERE project_id = ? AND kind = 'design' AND block_id = ? LIMIT 1")
+    .get(design.projectId, design.id);
+  const ts = now();
+  let rowId = '';
+  if (existing) {
+    const data = parseData(existing.data);
+    data.designId = design.id;
+    if (!Number.isFinite(Number(data.width))) data.width = 560;
+    db.prepare("UPDATE board_items SET conversation_id = ?, data = ?, updated_at = ? WHERE id = ?")
+      .run(design.conversationId || existing.conversation_id || '', JSON.stringify(data), ts, existing.id);
+    rowId = existing.id;
+  } else {
+    const count = Number(db.prepare('SELECT COUNT(*) AS n FROM board_items WHERE project_id = ?').get(design.projectId).n) || 0;
+    const offset = (count % 6) * 28;
+    const data = {
+      designId: design.id,
+      x: 48 + offset,
+      y: 48 + offset,
+      width: 560,
+    };
+    rowId = newId('brd');
+    db.prepare("INSERT INTO board_items (id, project_id, conversation_id, block_id, kind, data, created_at, updated_at) VALUES (?, ?, ?, ?, 'design', ?, ?, ?)")
+      .run(rowId, design.projectId, design.conversationId || '', design.id, JSON.stringify(data), ts, ts);
+  }
+  if (options.publish !== false) publishBoard(design.projectId);
+  return enrichRow(getRow(rowId));
 }
 
 function clearProject(projectId) {
@@ -156,7 +200,7 @@ function clearProject(projectId) {
 function clearItems(projectId, kinds) {
   const project = store.getProject(String(projectId || ''));
   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
-  const requested = (Array.isArray(kinds) ? kinds : []).map(kind => String(kind || '')).filter(kind => ITEM_KINDS.has(kind));
+  const requested = (Array.isArray(kinds) ? kinds : []).map(kind => String(kind || '')).filter(kind => ['report', 'note', 'stroke'].includes(kind));
   if (!requested.length) return 0;
   const marks = requested.map(() => '?').join(',');
   const result = getDb().prepare(`DELETE FROM board_items WHERE project_id = ? AND kind IN (${marks})`).run(project.id, ...requested);
@@ -239,6 +283,7 @@ module.exports = {
   clearItems,
   clearConversation,
   clearBlocks,
+  syncDesignCard,
   snapshotForBlock,
   blockTitleOf,
 };

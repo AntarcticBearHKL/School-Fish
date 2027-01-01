@@ -65,7 +65,8 @@
     else if (goal.status === 'doing') meta = ws ? `In progress · claimed by ${ws}` : 'In progress';
     else if (goal.status === 'open') meta = 'Open';
     else meta = goalStatusLabel(goal.status);
-    return withTestBundle(board, goal, meta);
+    const prefix = goal.design ? 'Design · ' : '';
+    return withTestBundle(board, goal, `${prefix}${meta}`);
   }
   function goalFlatMeta(board, goal) {
     const ws = claimedWorkspace(board, goal);
@@ -76,7 +77,8 @@
     else if (goal.status === 'doing') meta = `${ws ? `Claimed by ${ws}` : 'In progress'}${taskPart}`;
     else if (goal.status === 'open') meta = `Open${taskPart}`;
     else meta = `${goalStatusLabel(goal.status)}${taskPart}`;
-    return withTestBundle(board, goal, meta);
+    const prefix = goal.design ? 'Design · ' : '';
+    return withTestBundle(board, goal, `${prefix}${meta}`);
   }
   function reportHtml(report) {
     return `<details class="req-report">
@@ -89,7 +91,7 @@
     const title = String(goal.description || goal.progressNote || goal.title || '');
     return `<div class="grow ${esc(status)}" data-goal-id="${esc(goal.id || '')}" title="${esc(title)}">
       ${goalMarkHtml(status)}
-      <span class="gname">${esc(goal.title || '')}</span>
+      <span class="gname">${goal.design ? '<span class="goal-design-tag">DESIGN</span>' : ''}${esc(goal.title || '')}</span>
       <span class="gmeta">${esc(goalNestedMeta(board, goal))}</span>
     </div>`;
   }
@@ -105,7 +107,7 @@
     return `<div class="goal-row ${esc(status)}" data-goal-id="${esc(goal.id || '')}" title="${esc(title)}">
       ${goalMarkHtml(status)}
       <div class="goal-txt">
-        <div class="goal-name">${esc(goal.title || '')}</div>
+        <div class="goal-name">${goal.design ? '<span class="goal-design-tag">DESIGN</span>' : ''}${esc(goal.title || '')}</div>
         <div class="goal-rel">${rel}</div>
       </div>
       <div class="goal-right">

@@ -44,6 +44,9 @@
   let clearing = false;
   let noteSaveTimers = new Map();
   let noteSavePromises = new Map();
+  const designVersionByItem = new Map();
+  const designLatestSeen = new Map();
+  const designBusy = new Set();
 
   function configure(next) {
     callbacks = { ...callbacks, ...(next || {}) };
@@ -65,6 +68,15 @@
 
   function isEditingNote() {
     return !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.board-note-text'));
+  }
+
+  function isEditingDesign() {
+    const active = document.activeElement;
+    return !!(active && active.matches && active.matches('.design-review-input'));
+  }
+
+  function designStatusLabel(status) {
+    return ({ in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved' })[status] || status || 'In review';
   }
 
   function snapTitle(block) {
@@ -287,6 +299,83 @@
     </div>`;
   }
 
+  function renderDesignCard(item) {
+    const data = item.data || {};
+    const design = data.design || {};
+    const designId = String(design.id || data.designId || '').trim();
+    if (!designId) return '';
+    const x = Number.isFinite(Number(data.x)) ? Number(data.x) : 42;
+    const y = Number.isFinite(Number(data.y)) ? Number(data.y) : 42;
+    const width = Number(data.width) || 560;
+    const status = String(design.status || 'in_review');
+    const latestVersion = Number(design.latestVersion) || 1;
+    const approvedVersion = design.approvedVersion ? Number(design.approvedVersion) : 0;
+    const versions = Array.isArray(design.versions) && design.versions.length
+      ? design.versions
+      : [{ version: latestVersion }];
+    const seenLatest = designLatestSeen.get(item.id);
+    if (seenLatest !== latestVersion) {
+      designLatestSeen.set(item.id, latestVersion);
+      designVersionByItem.set(item.id, latestVersion);
+    }
+    let selectedVersion = Number(designVersionByItem.get(item.id)) || latestVersion;
+    if (!versions.some(v => Number(v.version) === selectedVersion)) selectedVersion = latestVersion;
+    const versionOptions = versions.map(v => {
+      const n = Number(v.version) || 0;
+      const tags = [];
+      if (n === latestVersion) tags.push('Latest');
+      if (n === approvedVersion) tags.push('Approved');
+      return `<option value="${n}"${n === selectedVersion ? ' selected' : ''}>v${n}${tags.length ? ` · ${tags.join(' · ')}` : ''}</option>`;
+    }).join('');
+    const previewSrc = `/api/designs/${encodeURIComponent(designId)}/preview?version=${selectedVersion}`;
+    const approved = status === 'approved';
+    const pending = design.pendingRevision || null;
+    const comments = (Array.isArray(design.comments) ? design.comments : []).filter(comment => comment && comment.kind !== 'approval');
+    const shownComments = comments.slice(-3);
+    const commentsHtml = shownComments.length
+      ? `<div class="design-comments">${shownComments.map(comment => {
+          const kindLabel = comment.kind === 'change_request' ? 'Change request' : 'Comment';
+          return `<div class="design-comment ${esc(comment.kind || 'comment')}"><span class="design-comment-kind">${esc(kindLabel)}</span><span class="design-comment-body">${esc(comment.body || '')}</span></div>`;
+        }).join('')}</div>`
+      : '';
+    const busy = designBusy.has(item.id);
+    const reviewHtml = approved
+      ? `<div class="design-approved-note">Approved contract · v${approvedVersion}. Implementation goals now follow this design.</div>`
+      : pending
+        ? `<div class="design-pending-note"><span class="design-spinner" aria-hidden="true"></span><span>Revision in progress${pending.title ? ` · ${esc(pending.title.replace(/^Revise design:\s*/i, ''))}` : ''}</span></div>`
+        : `<div class="design-review">
+            <textarea class="design-review-input" data-design-comment="${esc(item.id)}" rows="2" placeholder="Request changes to v${latestVersion}..." spellcheck="false"></textarea>
+            <div class="design-review-actions">
+              <button class="design-btn primary" type="button" data-design-approve="${esc(item.id)}" data-design-id="${esc(designId)}"${busy ? ' disabled' : ''}>Approve design</button>
+              <button class="design-btn" type="button" data-design-request="${esc(item.id)}" data-design-id="${esc(designId)}"${busy ? ' disabled' : ''}>Request changes</button>
+            </div>
+            <div class="design-review-error" data-design-error="${esc(item.id)}" hidden></div>
+          </div>`;
+    const selected = selectedItemIds.has(item.id) ? ' selected' : '';
+    return `<div class="board-card design ${esc(status)}${selected}" data-item-id="${esc(item.id)}" data-kind="design" data-design-id="${esc(designId)}" data-conversation-id="${esc(design.conversationId || data.conversationId || '')}" style="left:${x}px;top:${y}px;width:${width}px">
+      <div class="board-card-head design-head">
+        <span class="board-card-kind design-kind">DESIGN</span>
+        <span class="design-status ${esc(status)}">${esc(designStatusLabel(status))}</span>
+        <button class="board-card-task" type="button" data-board-task="${esc(design.conversationId || data.conversationId || '')}" data-board-block="${esc(design.createdByBlockId || '')}" title="Switch to this workspace and locate the design node">${esc(data.taskTitle || 'Workspace')}</button>
+      </div>
+      <div class="design-title-row">
+        <div class="board-card-title design-title">${esc(design.title || 'Design')}</div>
+        <select class="design-version-select" data-design-version="${esc(item.id)}" title="Preview another version" aria-label="Preview version">${versionOptions}</select>
+      </div>
+      <div class="design-preview">
+        <iframe class="design-frame" src="${previewSrc}" sandbox="allow-scripts allow-forms allow-modals allow-popups" title="${esc((design.title || 'Design') + ' preview')}" loading="lazy"></iframe>
+      </div>
+      <div class="design-meta">
+        <span>Latest v${latestVersion}</span>
+        ${approvedVersion ? `<span>Approved v${approvedVersion}</span>` : ''}
+        <span>${comments.length} comment${comments.length === 1 ? '' : 's'}</span>
+        <span title="${esc((design.nodeIds || []).join(', '))}">${(design.nodeIds || []).length} design node${(design.nodeIds || []).length === 1 ? '' : 's'}</span>
+      </div>
+      ${commentsHtml}
+      ${reviewHtml}
+    </div>`;
+  }
+
   function renderNote(item) {
     const data = item.data || {};
     const x = Number.isFinite(Number(data.x)) ? Number(data.x) : 42;
@@ -308,7 +397,7 @@
 
   function renderItems() {
     if (!itemsEl) return;
-    if (isEditingNote() || dragState || marquee) {
+    if (isEditingNote() || isEditingDesign() || dragState || marquee) {
       pendingRerender = true;
       renderStrokes();
       return;
@@ -317,14 +406,15 @@
     for (const id of [...selectedItemIds]) {
       if (!items.some(item => item.id === id)) selectedItemIds.delete(id);
     }
-    const visible = items.filter(item => item.kind === 'report' || item.kind === 'note');
+    const visible = items.filter(item => item.kind === 'report' || item.kind === 'note' || item.kind === 'design');
     const seen = new Set();
     for (const item of visible) {
       seen.add(item.id);
       const sig = JSON.stringify([item.id, item.updatedAt, item.data]);
       const existing = itemEls.get(item.id);
       if (existing && existing.isConnected && itemSigs.get(item.id) === sig) continue;
-      const html = item.kind === 'report' ? renderReportCard(item) : renderNote(item);
+      const html = item.kind === 'report' ? renderReportCard(item) : item.kind === 'design' ? renderDesignCard(item) : renderNote(item);
+      if (!html) continue;
       const template = document.createElement('template');
       template.innerHTML = html.trim();
       const next = template.content.firstElementChild;
@@ -401,13 +491,18 @@
   function scheduleRefresh() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
-      if (dragState || drawing || marquee || isEditingNote()) { pendingRerender = true; return; }
+      if (dragState || drawing || marquee || isEditingNote() || isEditingDesign()) { pendingRerender = true; return; }
       load(true);
     }, 160);
   }
 
   function onBoardEvent(pid) {
     if (!pid || pid !== projectId || pid !== currentProjectId()) return;
+    scheduleRefresh();
+  }
+
+  function onDesignEvent() {
+    if (!projectId || projectId !== currentProjectId()) return;
     scheduleRefresh();
   }
 
@@ -512,6 +607,7 @@
     }
     if (ev.button !== 0) return;
     if (ev.target.closest('.board-tools') || ev.target.closest('button')) return;
+    if (ev.target.closest('.design-review, .design-version-select, iframe')) return;
     if (activeTool === 'draw') {
       const p = worldPoint(ev);
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -576,8 +672,94 @@
       targets,
     };
   });
+  function setDesignError(itemId, message) {
+    const el = itemsEl?.querySelector(`[data-design-error="${CSS.escape(itemId)}"]`);
+    if (!el) return;
+    el.textContent = String(message || '');
+    el.hidden = !message;
+  }
+
+  function setDesignBusy(itemId, busy) {
+    const card = itemsEl?.querySelector(`[data-item-id="${CSS.escape(itemId)}"]`);
+    if (!card) return;
+    card.querySelectorAll('[data-design-approve],[data-design-request],[data-design-version]').forEach(btn => { btn.disabled = !!busy; });
+    card.classList.toggle('busy', !!busy);
+  }
+
+  async function approveDesignItem(itemId, designId) {
+    const item = items.find(it => it.id === itemId && it.kind === 'design');
+    if (!item || !designId || designBusy.has(itemId)) return;
+    designBusy.add(itemId);
+    setDesignBusy(itemId, true);
+    setDesignError(itemId, '');
+    try {
+      const res = await api.approveDesign(designId, {});
+      if (res?.design && item.data) {
+        item.data = { ...item.data, design: res.design };
+        item.updatedAt = Date.now();
+      }
+      designBusy.delete(itemId);
+      renderItems();
+      toast('Design approved', 'success');
+    } catch (error) {
+      designBusy.delete(itemId);
+      setDesignBusy(itemId, false);
+      setDesignError(itemId, error.message || 'Approve failed');
+      toast(error.message || 'Approve failed');
+    }
+  }
+
+  async function requestDesignChange(itemId, designId) {
+    const item = items.find(it => it.id === itemId && it.kind === 'design');
+    if (!item || !designId || designBusy.has(itemId)) return;
+    const input = itemsEl?.querySelector(`.design-review-input[data-design-comment="${CSS.escape(itemId)}"]`);
+    const body = String(input?.value || '').trim();
+    if (!body) {
+      setDesignError(itemId, 'Describe the changes you want before requesting a revision.');
+      input?.focus();
+      return;
+    }
+    designBusy.add(itemId);
+    setDesignBusy(itemId, true);
+    setDesignError(itemId, '');
+    try {
+      const res = await api.requestDesignChanges(designId, {
+        body,
+        version: Number(item.data?.design?.latestVersion) || undefined,
+      });
+      if (res?.design && item.data) {
+        item.data = { ...item.data, design: res.design };
+        item.updatedAt = Date.now();
+      }
+      designBusy.delete(itemId);
+      renderItems();
+      toast('Revision requested', 'success');
+    } catch (error) {
+      designBusy.delete(itemId);
+      setDesignBusy(itemId, false);
+      setDesignError(itemId, error.message || 'Request changes failed');
+      toast(error.message || 'Request changes failed');
+    }
+  }
+
   /* block-task chip and delete/send actions */
   surface.addEventListener('click', ev => {
+    const approveBtn = ev.target.closest('[data-design-approve]');
+    if (approveBtn) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      const card = approveBtn.closest('[data-item-id]');
+      approveDesignItem(card?.dataset.itemId || '', approveBtn.dataset.designId || card?.dataset.designId || '');
+      return;
+    }
+    const requestBtn = ev.target.closest('[data-design-request]');
+    if (requestBtn) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      const card = requestBtn.closest('[data-item-id]');
+      requestDesignChange(card?.dataset.itemId || '', requestBtn.dataset.designId || card?.dataset.designId || '');
+      return;
+    }
     const delBtn = ev.target.closest('[data-board-delete]');
     if (delBtn) {
       ev.stopPropagation();
@@ -843,6 +1025,20 @@
     clearTimeout(noteSaveTimers.get(itemId));
     noteSaveTimers.set(itemId, setTimeout(() => saveNoteText(itemId, textEl.textContent || ''), 700));
   });
+  itemsEl.addEventListener('change', ev => {
+    const select = ev.target.closest?.('.design-version-select');
+    if (!select) return;
+    const itemId = select.dataset.designVersion || select.closest('[data-item-id]')?.dataset.itemId || '';
+    if (!itemId) return;
+    designVersionByItem.set(itemId, Number(select.value) || 1);
+    renderItems();
+  });
+  itemsEl.addEventListener('focusout', ev => {
+    if (!ev.target.closest?.('.design-review-input')) return;
+    setTimeout(() => {
+      if (pendingRerender && !isEditingDesign() && !dragState && !marquee) load(true);
+    }, 30);
+  });
 
   async function sendNote(itemId, btn) {
     const item = items.find(it => it.id === itemId);
@@ -918,5 +1114,5 @@
     }
   });
 
-  YAH.board = { configure, render, refresh, onBoardEvent, onBlockUpdate, toast, setTool, fitView, resetView };
+  YAH.board = { configure, render, refresh, onBoardEvent, onDesignEvent, onBlockUpdate, toast, setTool, fitView, resetView };
 })();
