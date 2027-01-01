@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
-  const { esc } = SFH.dom;
+  const TMF = (window.TMF = window.TMF || {});
+  const { esc } = TMF.dom;
   const menu = document.getElementById('context-menu');
 
   let open = false;
@@ -77,7 +77,7 @@
   window.addEventListener('resize', close);
   window.addEventListener('scroll', close, true);
   // Also close when the user drags/moves the native window from a drag region.
-  window.sfh?.onWindowActivity?.(() => close());
+  window.tmf?.onWindowActivity?.(() => close());
 
-  SFH.contextmenu = { open: openMenu, close };
+  TMF.contextmenu = { open: openMenu, close };
 })();

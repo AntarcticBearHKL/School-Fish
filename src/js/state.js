@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
+  const TMF = (window.TMF = window.TMF || {});
 
   const state = {
     projects: [],
@@ -103,5 +103,5 @@
     return { id: ref.id, version: ref.version, name: skill?.name || ref.id, content: [] };
   }
 
-  SFH.state = { state, projectOfConversation, currentRoot, blockById, replaceProjectList, setConversation, upsertBlock, resolveSkill, clearSelection, setSelection, setGoalSelection };
+  TMF.state = { state, projectOfConversation, currentRoot, blockById, replaceProjectList, setConversation, upsertBlock, resolveSkill, clearSelection, setSelection, setGoalSelection };
 })();

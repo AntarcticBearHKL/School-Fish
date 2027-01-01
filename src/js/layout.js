@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
+  const TMF = (window.TMF = window.TMF || {});
 
   const NODE_W = 252;
   // Goal frame: 252px card + 14px padding on both sides + 1px border.
@@ -331,5 +331,5 @@
     return unit.blockIds[unit.blockIds.length - 1] || '';
   }
 
-  SFH.layout = { compute, buildUnits, placeUnits, unitWidth, goalTailForBlock, goalTailForUnit, NODE_W, GOAL_WIDTH, ROW_GAP, EDGE_GAP, Y0 };
+  TMF.layout = { compute, buildUnits, placeUnits, unitWidth, goalTailForBlock, goalTailForUnit, NODE_W, GOAL_WIDTH, ROW_GAP, EDGE_GAP, Y0 };
 })();

@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
-  const { esc } = SFH.dom;
+  const TMF = (window.TMF = window.TMF || {});
+  const { esc } = TMF.dom;
 
   const canvasWrap = document.getElementById('canvas-wrap');
   const drawer = document.getElementById('question-drawer');
@@ -45,7 +45,7 @@
   // The canvas drawer handles both pending types with the same bottom-sheet
   // design: `question` (tool asks the user) and `approval` (tool needs review).
   function waitingPendings() {
-    const conv = SFH.state.state.conversation;
+    const conv = TMF.state.state.conversation;
     if (!conv) return [];
     const list = [];
     for (const block of conv.blocks || []) {
@@ -361,5 +361,5 @@
     }
   });
 
-  SFH.questionDrawer = { configure, render, close };
+  TMF.questionDrawer = { configure, render, close };
 })();

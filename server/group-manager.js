@@ -324,7 +324,7 @@ function dispatchTasks(parentBlockId, args = {}) {
 
   // Freeze everything the parent has done so far into one snapshot commit so
   // every forked subtask starts from exactly the same code state.
-  const snapshot = gitOps.commitAll(ctx.path, `SFH: snapshot before dispatch (${parent.id})`);
+  const snapshot = gitOps.commitAll(ctx.path, `TMF: snapshot before dispatch (${parent.id})`);
   if (snapshot.error) throw Object.assign(new Error(`snapshot commit failed: ${snapshot.error}`), { status: 500 });
   const baseCommit = gitOps.revParse(ctx.path, 'HEAD') || snapshot.hash || '';
 

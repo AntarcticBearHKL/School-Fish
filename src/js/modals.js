@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
-  const { esc } = SFH.dom;
+  const TMF = (window.TMF = window.TMF || {});
+  const { esc } = TMF.dom;
   const overlay = document.getElementById('modal-overlay');
   const box = document.getElementById('modal-box');
   const titleEl = document.getElementById('modal-title');
@@ -76,9 +76,9 @@
         const errorEl = bodyEl.querySelector('[data-modal-error]');
         nameInput.focus();
         pickBtn.addEventListener('click', async () => {
-          if (!window.sfh?.pickDirectories) return;
+          if (!window.tmf?.pickDirectories) return;
           try {
-            const dirs = await window.sfh.pickDirectories();
+            const dirs = await window.tmf.pickDirectories();
             if (dirs && dirs.length) dirInput.value = dirs.join('; ');
           } catch (_) {}
         });
@@ -89,7 +89,7 @@
           const btn = document.getElementById('modal-project-save');
           btn.disabled = true; errorEl.textContent = '';
           try {
-            const res = await SFH.api.createProject({ name, directories });
+            const res = await TMF.api.createProject({ name, directories });
             await callbacks.onProjectCreated?.(res.project);
             close();
           } catch (error) {
@@ -104,7 +104,7 @@
 
   /* ---------- conversation rename / delete ---------- */
   function findConversationInfo(conversationId) {
-    const projects = SFH.state?.state?.projects || [];
+    const projects = TMF.state?.state?.projects || [];
     for (const project of projects) {
       const root = (project.roots || []).find(item => item.id === conversationId);
       if (root) return { projectId: project.id, title: root.title || 'Untitled Workspace', branch: root.branch || '' };
@@ -133,11 +133,11 @@
           errorEl.textContent = 'Project not found';
           return;
         }
-        SFH.api.getProjectBranches(info.projectId).then(res => {
+        TMF.api.getProjectBranches(info.projectId).then(res => {
           const branches = Array.isArray(res.branches) ? res.branches : [];
           if (!branches.length) {
             select.innerHTML = '<option value="">No target branches available</option>';
-            errorEl.textContent = 'No branches are available in the project repository (internal sfh/* branches are not shown here).';
+            errorEl.textContent = 'No branches are available in the project repository (internal tmf/* branches are not shown here).';
             return;
           }
           select.innerHTML = branches.map(branch => `<option value="${esc(branch)}">${esc(branch)}</option>`).join('');
@@ -157,7 +157,7 @@
           select.disabled = true;
           errorEl.textContent = '';
           try {
-            const res = await SFH.api.publishConversation(conversationId, targetBranch);
+            const res = await TMF.api.publishConversation(conversationId, targetBranch);
             await callbacks.onConversationPublished?.(res);
             close();
           } catch (error) {
@@ -172,7 +172,7 @@
   }
 
   function findConversationTitle(conversationId) {
-    const state = SFH.state.state;
+    const state = TMF.state.state;
     if (state.conversation && state.conversation.id === conversationId && state.conversation.title) return state.conversation.title;
     for (const project of state.projects || []) {
       const root = (project.roots || []).find(item => item.id === conversationId);
@@ -202,7 +202,7 @@
           saveBtn.disabled = true;
           errorEl.textContent = '';
           try {
-            const res = await SFH.api.renameConversation(conversationId, title);
+            const res = await TMF.api.renameConversation(conversationId, title);
             await callbacks.onConversationRenamed?.(res.conversation);
             close();
           } catch (error) {
@@ -236,7 +236,7 @@
           deleteBtn.textContent = 'Deleting...';
           errorEl.textContent = '';
           try {
-            await SFH.api.deleteConversation(conversationId);
+            await TMF.api.deleteConversation(conversationId);
             await callbacks.onConversationDeleted?.(conversationId);
             close();
           } catch (error) {
@@ -252,7 +252,7 @@
 
   /* ---------- project rename / delete ---------- */
   function findProjectName(projectId) {
-    const project = (SFH.state.state.projects || []).find(item => item.id === projectId);
+    const project = (TMF.state.state.projects || []).find(item => item.id === projectId);
     return project?.name || 'Untitled Project';
   }
 
@@ -277,7 +277,7 @@
           saveBtn.disabled = true;
           errorEl.textContent = '';
           try {
-            const res = await SFH.api.updateProject(projectId, { name });
+            const res = await TMF.api.updateProject(projectId, { name });
             await callbacks.onProjectRenamed?.(res.project);
             close();
           } catch (error) {
@@ -309,7 +309,7 @@
           deleteBtn.disabled = true;
           errorEl.textContent = '';
           try {
-            await SFH.api.deleteProject(projectId);
+            await TMF.api.deleteProject(projectId);
             await callbacks.onProjectDeleted?.(projectId);
             close();
           } catch (error) {
@@ -322,5 +322,5 @@
     overlay.querySelector('[data-modal-cancel]')?.addEventListener('click', close);
   }
 
-  SFH.modals = { configure, open, close, openNewProject, openRenameConversation, openDeleteConversation, openPublishConversation, openRenameProject, openDeleteProject };
+  TMF.modals = { configure, open, close, openNewProject, openRenameConversation, openDeleteConversation, openPublishConversation, openRenameProject, openDeleteProject };
 })();

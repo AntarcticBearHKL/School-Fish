@@ -1,7 +1,7 @@
 'use strict';
 
 // Chain execution sandbox: every shell command, custom Python tool and
-// background service runs through server/bin/sfh-sandbox.exe.
+// background service runs through server/bin/tmf-sandbox.exe.
 //   - reads use the user's normal token (everything the user can read);
 //   - writes use a Windows WRITE_RESTRICTED token: the home directory is
 //     writable through the existing user SID, while each other allowed
@@ -19,7 +19,7 @@ const store = require('./store');
 const worktrees = require('./worktrees');
 
 const IS_WIN = process.platform === 'win32';
-const HELPER = path.join(__dirname, 'bin', IS_WIN ? 'sfh-sandbox.exe' : 'sfh-sandbox');
+const HELPER = path.join(__dirname, 'bin', IS_WIN ? 'tmf-sandbox.exe' : 'tmf-sandbox');
 const GB = 1024 * 1024 * 1024;
 const PREPARE_TIMEOUT_MS = 6 * 60 * 1000;
 
@@ -103,7 +103,7 @@ function agentToolsRoot() {
 
 // Sandbox-readable scratch directory for host-generated shell scripts. Host
 // TEMP is intentionally not granted to AppContainer processes, so scripts live
-// under SFH data instead and are readable through the shared tools capability.
+// under TMF data instead and are readable through the shared tools capability.
 function scratchRoot() {
   const dir = normPath(store.dataPath('sandbox-tmp'));
   try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
@@ -250,7 +250,7 @@ function policyForContext(ctx) {
 
 function profileNameFor(chainId) {
   const hash = crypto.createHash('sha256').update(String(chainId || '')).digest('hex').slice(0, 24);
-  return `sfh.sandbox.${hash}`;
+  return `tmf.sandbox.${hash}`;
 }
 
 function limitsInfo() {
@@ -280,7 +280,7 @@ function chainTempDirPath(ctx) {
   const keyId = String(ctx?.projectId || ctx?.chainId || '').trim();
   if (!keyId) return '';
   const key = crypto.createHash('sha256').update(keyId).digest('hex').slice(0, 16);
-  return normPath(path.join(os.tmpdir(), 'sfh-sandbox', key));
+  return normPath(path.join(os.tmpdir(), 'tmf-sandbox', key));
 }
 
 function chainTempDir(ctx, opts = {}) {
@@ -408,7 +408,7 @@ function helperAvailable() {
 }
 
 function specPath(spec) {
-  const file = path.join(os.tmpdir(), `sfh-sandbox-${process.pid}-${crypto.randomUUID().slice(0, 12)}.json`);
+  const file = path.join(os.tmpdir(), `tmf-sandbox-${process.pid}-${crypto.randomUUID().slice(0, 12)}.json`);
   fs.writeFileSync(file, JSON.stringify(spec), { encoding: 'utf8', mode: 0o600 });
   return file;
 }
@@ -463,7 +463,7 @@ function runHelperJson(args, spec) {
           if (value && typeof value === 'object') { parsed = value; break; }
         } catch (_) {}
       }
-      const errorText = String(stderr || '').replace(/\[sfh-sandbox\]\s*/g, '').trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] || '';
+      const errorText = String(stderr || '').replace(/\[tmf-sandbox\]\s*/g, '').trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] || '';
       if (parsed) {
         if (code !== 0) {
           parsed.ok = false;
@@ -621,7 +621,7 @@ async function spawnSandboxed(command, args = [], options = {}) {
     runEnv.TEMP = tempDir;
     runEnv.TMP = tempDir;
     runEnv.TMPDIR = tempDir;
-    runEnv.SFH_SANDBOX_TEMP = tempDir;
+    runEnv.TMF_SANDBOX_TEMP = tempDir;
   }
   const runSpec = {
     ...base,
@@ -893,7 +893,7 @@ function collectKnownWritableDirs(options = {}) {
 // then drop its grants cache entries. Directories that are still active keep
 // their ACE; future chains re-add an ACE on demand if it was removed.
 function pruneOrphanTempDirs() {
-  const root = normPath(path.join(os.tmpdir(), 'sfh-sandbox'));
+  const root = normPath(path.join(os.tmpdir(), 'tmf-sandbox'));
   if (!root || !existsDir(root)) return 0;
   let projects = [];
   try { projects = store.listProjects() || []; } catch (_) { projects = []; }
@@ -917,7 +917,7 @@ async function pruneOrphanAcls(options = {}) {
   const keepDirs = collectKnownWritableDirs(options);
   const result = await enqueueHelper(['cleanup'], {
     chainId: 'maintenance',
-    profile: 'sfh.sandbox.maintenance',
+    profile: 'tmf.sandbox.maintenance',
     prune: true,
     keepDirs,
   });

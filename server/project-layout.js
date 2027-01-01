@@ -4,7 +4,7 @@
 //   agent/_system/<role>/         System Agent template (default prompts/tools for new projects)
 //   agent/<project>/<role>/       per-project Agent memory + custom tools (orch / worker)
 // Project code itself lives in the project's own directories. When a project
-// is created without .git, SFH runs `git init` and creates an initial commit
+// is created without .git, TMF runs `git init` and creates an initial commit
 // (needed as the baseline for per-Agent git worktrees). Existing repositories
 // are left untouched. Worktree folders live under <repoRoot>/<project>/<id>.
 const fs = require('node:fs');
@@ -14,15 +14,15 @@ const branchNames = require('./branch-names');
 
 const AGENT_DIR = 'agent';
 const SYSTEM_AGENT_DIR = '_system';
-const WORKSPACE_BRANCH_PREFIX = 'sfh/';
-const LEGACY_WORKSPACE_BRANCH_PREFIX = 'sfh-ws/';
+const WORKSPACE_BRANCH_PREFIX = 'tmf/';
+const LEGACY_WORKSPACE_BRANCH_PREFIX = 'tmf-ws/';
 
 function dataDir() {
   return path.resolve(connection.dataPath(''));
 }
 
 function repoRoot() {
-  return process.env.SFH_REPO_DIR ? path.resolve(process.env.SFH_REPO_DIR) : path.join(path.resolve(__dirname, '..'), 'repo');
+  return process.env.TMF_REPO_DIR ? path.resolve(process.env.TMF_REPO_DIR) : path.join(path.resolve(__dirname, '..'), 'repo');
 }
 
 function basePaths() {
@@ -114,7 +114,7 @@ function conversationWorkspaceBranch(conversation) {
 
 function isInternalBranch(branch) {
   const name = String(branch || '');
-  return name.startsWith('sfh/') || name.startsWith(LEGACY_WORKSPACE_BRANCH_PREFIX);
+  return name.startsWith('tmf/') || name.startsWith(LEGACY_WORKSPACE_BRANCH_PREFIX);
 }
 
 function gitDirFor(project) {

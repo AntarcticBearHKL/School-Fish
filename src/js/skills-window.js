@@ -1,11 +1,11 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
-  const { esc } = SFH.dom;
+  const TMF = (window.TMF = window.TMF || {});
+  const { esc } = TMF.dom;
 
   function mount(container, options = {}) {
-    const api = SFH.api;
+    const api = TMF.api;
     // Skills exist only per agent: every Skill window is opened for an agentId.
     const agentId = String(options.agentId || '').trim();
     if (!agentId) { container.innerHTML = '<div class="cat-empty">—</div>'; return; }
@@ -468,5 +468,5 @@
     })();
   }
 
-  SFH.skillsWindow = { mount };
+  TMF.skillsWindow = { mount };
 })();

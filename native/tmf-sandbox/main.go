@@ -16,14 +16,14 @@ func printJSON(v any) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: sfh-sandbox <run|prepare|cleanup|version> [--spec file]")
+		fmt.Fprintln(os.Stderr, "usage: tmf-sandbox <run|prepare|cleanup|version> [--spec file]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
 	args := os.Args[2:]
 	switch cmd {
 	case "version":
-		printJSON(map[string]any{"ok": true, "helper": "sfh-sandbox", "version": helperVersion})
+		printJSON(map[string]any{"ok": true, "helper": "tmf-sandbox", "version": helperVersion})
 	case "prepare":
 		fs := flag.NewFlagSet("prepare", flag.ContinueOnError)
 		specPath := fs.String("spec", "", "sandbox spec file")
@@ -34,13 +34,13 @@ func main() {
 		spec, err := readSpecFile(*specPath)
 		if err != nil {
 			printJSON(preparedInfo{OK: false, Error: err.Error()})
-			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+err.Error())
+			fmt.Fprintln(os.Stderr, "[tmf-sandbox] "+err.Error())
 			os.Exit(1)
 		}
 		info := helperPrepare(spec)
 		printJSON(info)
 		if !info.OK {
-			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+info.Error)
+			fmt.Fprintln(os.Stderr, "[tmf-sandbox] "+info.Error)
 			os.Exit(1)
 		}
 	case "cleanup":
@@ -58,7 +58,7 @@ func main() {
 		removed, err := helperCleanup(spec)
 		if err != nil {
 			printJSON(preparedInfo{OK: false, Error: err.Error()})
-			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+err.Error())
+			fmt.Fprintln(os.Stderr, "[tmf-sandbox] "+err.Error())
 			os.Exit(1)
 		}
 		printJSON(preparedInfo{OK: true, Profile: spec.Profile, Removed: removed})
@@ -76,7 +76,7 @@ func main() {
 		}
 		if err := helperRevoke(spec); err != nil {
 			printJSON(preparedInfo{OK: false, Error: err.Error()})
-			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+err.Error())
+			fmt.Fprintln(os.Stderr, "[tmf-sandbox] "+err.Error())
 			os.Exit(1)
 		}
 		printJSON(preparedInfo{OK: true, Profile: spec.Profile})
@@ -88,24 +88,24 @@ func main() {
 			os.Exit(2)
 		}
 		if err := runGrantElevated(*specPath); err != nil {
-			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+err.Error())
+			fmt.Fprintln(os.Stderr, "[tmf-sandbox] "+err.Error())
 			os.Exit(1)
 		}
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ContinueOnError)
 		specPath := fs.String("spec", "", "sandbox spec file")
 		if err := fs.Parse(args); err != nil || *specPath == "" {
-			fmt.Fprintln(os.Stderr, "[sfh-sandbox] run requires --spec <file>")
+			fmt.Fprintln(os.Stderr, "[tmf-sandbox] run requires --spec <file>")
 			os.Exit(2)
 		}
 		spec, err := readSpecFile(*specPath)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+err.Error())
+			fmt.Fprintln(os.Stderr, "[tmf-sandbox] "+err.Error())
 			os.Exit(125)
 		}
 		code, err := launchInSandbox(spec)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "[sfh-sandbox] "+err.Error())
+			fmt.Fprintln(os.Stderr, "[tmf-sandbox] "+err.Error())
 			if code == 0 {
 				code = 125
 			}

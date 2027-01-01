@@ -28,14 +28,14 @@ function parseArgs(argv) {
 }
 
 function help() {
-  console.log(`sfh-llm-gateway ${VERSION}
+  console.log(`tmf-llm-gateway ${VERSION}
 
 Usage:
-  sfh-llm-gateway serve [--port 8790] [--host 127.0.0.1] [--config config.json]
-  sfh-llm-gateway providers [--json] [query]
-  sfh-llm-gateway models [--json]
-  sfh-llm-gateway chat --model <alias> --message <text> [options]
-  sfh-llm-gateway chat --task <task> --message <text> [options]
+  tmf-llm-gateway serve [--port 8790] [--host 127.0.0.1] [--config config.json]
+  tmf-llm-gateway providers [--json] [query]
+  tmf-llm-gateway models [--json]
+  tmf-llm-gateway chat --model <alias> --message <text> [options]
+  tmf-llm-gateway chat --task <task> --message <text> [options]
 
 Options:
   --system <text>        System prompt for chat
@@ -54,16 +54,16 @@ Options:
 }
 
 async function serve(args) {
-  const port = Number(args.port || process.env.SFH_LLM_GATEWAY_PORT || 8790);
-  const host = String(args.host || process.env.SFH_LLM_GATEWAY_HOST || '127.0.0.1');
+  const port = Number(args.port || process.env.TMF_LLM_GATEWAY_PORT || 8790);
+  const host = String(args.host || process.env.TMF_LLM_GATEWAY_HOST || '127.0.0.1');
   const server = createServer({
     configFile: args.config ? String(args.config) : undefined,
     defaultProvider: String(
-      args['default-provider'] || process.env.SFH_LLM_GATEWAY_PROVIDER || ''
+      args['default-provider'] || process.env.TMF_LLM_GATEWAY_PROVIDER || ''
     ) || undefined,
   });
   server.listen(port, host, () => {
-    console.log(`sfh-llm-gateway listening on http://${host}:${port}`);
+    console.log(`tmf-llm-gateway listening on http://${host}:${port}`);
     console.log(`providers: ${listProviders().length}`);
   });
 }

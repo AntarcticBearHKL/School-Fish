@@ -1,18 +1,18 @@
 'use strict';
 
-// Flat name-only branches. Every entity branch is a single leaf under sfh/
+// Flat name-only branches. Every entity branch is a single leaf under tmf/
 // using only the entity's own random name (noun + 6 digits):
-//   workspace:   sfh/<workspaceName>
-//   chain:       sfh/<chainName>
-//   requirement: sfh/<requirementName>
-//   goal:        sfh/<goalName>
-//   task:        sfh/<worktreeId>
+//   workspace:   tmf/<workspaceName>
+//   chain:       tmf/<chainName>
+//   requirement: tmf/<requirementName>
+//   goal:        tmf/<goalName>
+//   task:        tmf/<worktreeId>
 // Entity kinds and their ws -> chain -> requirement -> goal relationships are
 // stored in the database; names are unique per project, so a branch name maps
 // back to exactly one entity. Keeping every branch a leaf also avoids Git
 // parent/child ref (D/F) conflicts.
 
-const PREFIX = 'sfh/';
+const PREFIX = 'tmf/';
 
 function branchSegment(value, fallback = 'item') {
   let text = String(value ?? '').trim().toLowerCase();
@@ -66,9 +66,9 @@ function bundleBranch(requirementName) {
 
 function parseBranch(branch) {
   const value = String(branch || '').trim();
-  let match = /^sfh\/([a-z]+[0-9]{6})$/.exec(value);
+  let match = /^tmf\/([a-z]+[0-9]{6})$/.exec(value);
   if (match) return { kind: 'entity', name: match[1] };
-  match = /^sfh\/([a-z0-9]{6})$/.exec(value);
+  match = /^tmf\/([a-z0-9]{6})$/.exec(value);
   if (match) return { kind: 'task', id: match[1], name: match[1] };
   return null;
 }

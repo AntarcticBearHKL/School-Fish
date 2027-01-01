@@ -12,22 +12,22 @@ for (const stream of [process.stdout, process.stderr]) {
   try { stream?.on?.('error', () => {}); } catch (_) {}
 }
 
-app.setName('SchoolFish');
+app.setName('Too Many Fish');
 const INSTALL_ROOT = path.join(__dirname, '..');
-const DATA_DIR = process.env.SFH_DATA_DIR ? path.resolve(process.env.SFH_DATA_DIR) : path.join(INSTALL_ROOT, 'data');
+const DATA_DIR = process.env.TMF_DATA_DIR ? path.resolve(process.env.TMF_DATA_DIR) : path.join(INSTALL_ROOT, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
-// Chromium keeps its own caches/session state here; SFH data (db, configs,
+// Chromium keeps its own caches/session state here; TMF data (db, configs,
 // repo/, memory/, agent/) stays in DATA_DIR itself.
 const userData = path.join(DATA_DIR, 'electron');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
-app.setAppUserModelId('com.sfh.harness');
+app.setAppUserModelId('com.tmf.harness');
 nativeTheme.themeSource = 'light';
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 
-const LOCAL_PORT = Number(process.env.SFH_LOCAL_PORT) || 3789;
+const LOCAL_PORT = Number(process.env.TMF_LOCAL_PORT) || 3789;
 const LOCAL_URL = `http://127.0.0.1:${LOCAL_PORT}`;
 const WINDOW_STATE_FILE = path.join(DATA_DIR, 'window.json');
 const CHILD_SHADOW_PAD = 28;
@@ -129,8 +129,8 @@ async function ensureBackend() {
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
-      SFH_DATA_DIR: DATA_DIR,
-      SFH_LOCAL_PORT: String(LOCAL_PORT),
+      TMF_DATA_DIR: DATA_DIR,
+      TMF_LOCAL_PORT: String(LOCAL_PORT),
     },
     stdio: 'ignore',
     windowsHide: true,
@@ -153,8 +153,8 @@ function createWindow() {
     ...bounds,
     minWidth: 900,
     minHeight: 560,
-    title: 'SchoolFish',
-    icon: path.join(__dirname, '..', 'assets', 'sfh.ico'),
+    title: 'Too Many Fish',
+    icon: path.join(__dirname, '..', 'assets', 'tmf.ico'),
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -228,8 +228,8 @@ function openChildWindow(key, query, options = {}) {
     x, y, width, height,
     minWidth: Math.min((options.minWidth || 640) + CHILD_SHADOW_PAD * 2, width),
     minHeight: Math.min((options.minHeight || 460) + CHILD_SHADOW_PAD * 2, height),
-    title: options.title || 'SchoolFish',
-    icon: path.join(__dirname, '..', 'assets', 'sfh.ico'),
+    title: options.title || 'Too Many Fish',
+    icon: path.join(__dirname, '..', 'assets', 'tmf.ico'),
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -302,7 +302,7 @@ function openProviderWindow() {
     minWidth: Math.min(860 + CHILD_SHADOW_PAD * 2, width),
     minHeight: Math.min(620 + CHILD_SHADOW_PAD * 2, height),
     title: 'Provider',
-    icon: path.join(__dirname, '..', 'assets', 'sfh.ico'),
+    icon: path.join(__dirname, '..', 'assets', 'tmf.ico'),
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -352,7 +352,7 @@ if (gotLock) {
     try {
       await ensureBackend();
     } catch (error) {
-      dialog.showErrorBox('SchoolFish', error.message || String(error));
+      dialog.showErrorBox('Too Many Fish', error.message || String(error));
       app.quit();
       return;
     }

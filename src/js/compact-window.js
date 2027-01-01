@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
-  const api = SFH.api;
+  const TMF = (window.TMF = window.TMF || {});
+  const api = TMF.api;
   const params = new URLSearchParams(location.search);
   const blockId = params.get('blockId') || '';
 
@@ -26,10 +26,10 @@
 
   /* ---------------- window chrome ---------------- */
   function setupChrome() {
-    if (window.sfh || params.get('shell') === 'electron') document.body.classList.add('electron');
+    if (window.tmf || params.get('shell') === 'electron') document.body.classList.add('electron');
     const syncMaximized = () => {
-      if (!window.sfh?.isMaximized) return;
-      Promise.resolve(window.sfh.isMaximized()).then(maximized => {
+      if (!window.tmf?.isMaximized) return;
+      Promise.resolve(window.tmf.isMaximized()).then(maximized => {
         const next = !!maximized;
         if (document.body.classList.contains('window-maximized') === next) return;
         document.body.classList.toggle('window-maximized', next);
@@ -37,11 +37,11 @@
       }).catch(() => {});
     };
     syncMaximized();
-    window.sfh?.onWindowActivity?.(syncMaximized);
-    document.getElementById('win-min')?.addEventListener('click', () => window.sfh?.minimize?.());
-    document.getElementById('win-max')?.addEventListener('click', () => window.sfh?.maximize?.());
+    window.tmf?.onWindowActivity?.(syncMaximized);
+    document.getElementById('win-min')?.addEventListener('click', () => window.tmf?.minimize?.());
+    document.getElementById('win-max')?.addEventListener('click', () => window.tmf?.maximize?.());
     document.getElementById('win-close')?.addEventListener('click', () => {
-      if (window.sfh?.close) window.sfh.close();
+      if (window.tmf?.close) window.tmf.close();
       else window.close();
     });
     document.addEventListener('contextmenu', ev => ev.preventDefault());
@@ -49,8 +49,8 @@
   }
 
   /* ---------------- node card ---------------- */
-  function roleOf(block, allBlocks) { return SFH.nodeCard.roleOf(block, allBlocks); }
-  function nodeMarkup(block, role, allBlocks) { return SFH.nodeCard.markup(block, role, allBlocks); }
+  function roleOf(block, allBlocks) { return TMF.nodeCard.roleOf(block, allBlocks); }
+  function nodeMarkup(block, role, allBlocks) { return TMF.nodeCard.markup(block, role, allBlocks); }
 
   /* ---------------- layout / edges ---------------- */
   function nodeBox(id) {
@@ -94,11 +94,11 @@
     const order = { branch: 0, main: 1 };
     const edges = (layoutData.edges || []).slice().sort((a, b) => (order[a.type] ?? 3) - (order[b.type] ?? 3));
     const byId = new Map(blocks.map(block => [block.id, block]));
-    const colors = SFH.worktreeColors ? SFH.worktreeColors.assign(blocks) : new Map();
+    const colors = TMF.worktreeColors ? TMF.worktreeColors.assign(blocks) : new Map();
     edgesEl.innerHTML = edges.map(edge => {
       const pts = edgePoints(edge);
       if (!pts) return '';
-      const color = SFH.worktreeColors ? SFH.worktreeColors.edgeColor(edge, byId, colors) : '';
+      const color = TMF.worktreeColors ? TMF.worktreeColors.edgeColor(edge, byId, colors) : '';
       const style = color ? ` style="--edge-color:${color}"` : '';
       return `<path class="edge-path ${edge.type || 'main'}" d="${roundedPath(pts, edge.type === 'main' ? 0 : 8)}"${style} />`;
     }).join('');
@@ -209,7 +209,7 @@
       return;
     }
     emptyEl.classList.add('hidden');
-    layoutData = SFH.layout.compute(blocks);
+    layoutData = TMF.layout.compute(blocks);
     const width = Math.max(1, layoutData.width);
     const height = Math.max(1, layoutData.height);
     world.style.width = `${width}px`;
@@ -258,13 +258,13 @@
 
   function signalReady() {
     try {
-      if (SFH.perf?.contentReady) SFH.perf.contentReady();
-      else window.sfh?.contentReady?.({ page: 'compact' });
+      if (TMF.perf?.contentReady) TMF.perf.contentReady();
+      else window.tmf?.contentReady?.({ page: 'compact' });
     } catch (_) {}
   }
   setupChrome();
-  SFH.perf?.mark?.('compact-skeleton');
-  SFH.perf?.paint?.('first-paint');
+  TMF.perf?.mark?.('compact-skeleton');
+  TMF.perf?.paint?.('first-paint');
   load().finally(() => { loadingEl.remove(); signalReady(); });
   api.subscribeEvents(event => {
     if (!event) return;

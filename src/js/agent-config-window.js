@@ -7,11 +7,11 @@
 //     every newly created project starts from.
 // Left: agent list. Right: Skill / (Memory) / Tools tabs for the selected agent.
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
+  const TMF = (window.TMF = window.TMF || {});
 
   function init() {
-    const dom = SFH.dom;
-    const api = SFH.api;
+    const dom = TMF.dom;
+    const api = TMF.api;
     const esc = dom.esc;
     const params = new URLSearchParams(location.search);
     const subcontent = document.getElementById('subcontent');
@@ -95,7 +95,7 @@
       if (skillsMountedFor === activeAgentId) return;
       skillsMountedFor = activeAgentId;
       skillsHost.innerHTML = '';
-      if (SFH.skillsWindow) SFH.skillsWindow.mount(skillsHost, { agentId: activeAgentId });
+      if (TMF.skillsWindow) TMF.skillsWindow.mount(skillsHost, { agentId: activeAgentId });
     }
 
     const MEMORY_KIND_LABELS = { problem_solving: 'Problem solving', user_habit: 'User habits', tool_usage: 'Tool usage' };
@@ -276,11 +276,11 @@
 
     function signalReady() {
       try {
-        if (SFH.perf?.contentReady) SFH.perf.contentReady();
-        else window.sfh?.contentReady?.({ page: 'agent-config' });
+        if (TMF.perf?.contentReady) TMF.perf.contentReady();
+        else window.tmf?.contentReady?.({ page: 'agent-config' });
       } catch (_) {}
     }
-    SFH.perf?.mark?.('agent-config-init');
+    TMF.perf?.mark?.('agent-config-init');
     api.getAgents(isSystem ? { scope: 'system' } : { projectId }).then(res => {
       agents = Array.isArray(res?.agents) ? res.agents : [];
       projectName = String(res?.project?.name || '');
@@ -297,5 +297,5 @@
     });
   }
 
-  SFH.agentConfigWindow = { init };
+  TMF.agentConfigWindow = { init };
 })();

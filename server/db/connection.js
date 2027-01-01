@@ -5,13 +5,13 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
-const DB_FILE = 'sfh.db';
+const DB_FILE = 'tmf.db';
 const INSTALL_ROOT = path.resolve(__dirname, '..', '..');
 let dataDir = null;
 let db = null;
 
 function defaultDataDir() {
-  if (process.env.SFH_DATA_DIR) return path.resolve(process.env.SFH_DATA_DIR);
+  if (process.env.TMF_DATA_DIR) return path.resolve(process.env.TMF_DATA_DIR);
   return path.join(INSTALL_ROOT, 'data');
 }
 

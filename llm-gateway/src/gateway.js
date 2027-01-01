@@ -174,7 +174,7 @@ function createEventQueue() {
 
 function createGateway(options = {}) {
   const configFile =
-    String(options.configFile || process.env.SFH_LLM_CONFIG || '').trim() ||
+    String(options.configFile || process.env.TMF_LLM_CONFIG || '').trim() ||
     DEFAULT_CONFIG_FILE;
   const config = normalizeConfig(
     options.config || loadConfig(configFile)
@@ -272,7 +272,7 @@ function createGateway(options = {}) {
       );
     }
     const headers = {
-      'user-agent': 'sfh-llm-gateway/1.0',
+      'user-agent': 'tmf-llm-gateway/1.0',
       ...authHeaders(provider, apiKey),
       ...(request.headers || {}),
     };

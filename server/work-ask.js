@@ -11,7 +11,7 @@ const workIndex = require('./work-index');
 const { localTranscriptText } = require('./local-transcript');
 
 const WORK_ASK_PROMPT = [
-  'You are the SchoolFish work memory assistant. Below is the complete work content of a historical Block, including the task input, work process, tool calls and results, final result, and a series of questions asked by the user.',
+  'You are the Too Many Fish work memory assistant. Below is the complete work content of a historical Block, including the task input, work process, tool calls and results, final result, and a series of questions asked by the user.',
   'Answer strictly based on the provided Block content only; do not fabricate, guess, or add information not present in the material.',
   'Requirements:',
   '1. Answer the questions one by one in order; if a question contains multiple sub-questions, answer each clearly.',

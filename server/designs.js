@@ -1,7 +1,7 @@
 'use strict';
 
 // Frontend design workflow service. Designs are versioned HTML artifacts in
-// SchoolFish's data storage. A design is reviewed through the blocking `design_review`
+// Too Many Fish's data storage. A design is reviewed through the blocking `design_review`
 // tool: the user draws on the HTML window (auto screenshot), selects text to
 // annotate, and types an instruction in the floating bottom bar. Sending
 // returns feedback to the paused node, closing returns `closed` so the node

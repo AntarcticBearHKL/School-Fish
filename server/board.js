@@ -55,7 +55,7 @@ function snapshotForBlock(block, convRow) {
     title: blockTitleOf(block),
     body: blockBodyOf(block),
     status: String(block?.status || ''),
-    branch: String(meta.worktreeBranch || (meta.worktreeId ? `sfh/${meta.worktreeId}` : '')),
+    branch: String(meta.worktreeBranch || (meta.worktreeId ? `tmf/${meta.worktreeId}` : '')),
     roleLabel: block?.kind === 'group' ? 'PARALLEL' : agentId === 'orch' ? 'ORCH' : 'WORKER',
     blockKind: block?.kind || 'task',
   };
@@ -191,7 +191,7 @@ function syncDesignCard(designId, options = {}) {
 }
 
 // Closing a design window removes it from the canvas; the design artifact and
-// all its versions stay in SchoolFish's data storage and can be opened again by a new
+// all its versions stay in Too Many Fish's data storage and can be opened again by a new
 // design_review call.
 function removeDesignCard(designId, options = {}) {
   const id = String(designId || '').trim();

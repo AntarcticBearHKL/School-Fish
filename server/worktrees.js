@@ -2,15 +2,15 @@
 
 // Git worktrees for Agent nodes / parallel branches.
 //
-// Layout under SchoolFish's repo root (default <install>/repo, override SFH_REPO_DIR):
+// Layout under Too Many Fish's repo root (default <install>/repo, override TMF_REPO_DIR):
 //   repo/<project-folder>/<6-char-id>/
 //
 // Flat name-only branches (all are leaves, so Git never has D/F ref conflicts):
-//   - Workspace clone base: sfh/<workspaceName>
-//   - Work chain base:      sfh/<chainName>
-//   - Requirement:          sfh/<requirementName>
-//   - Goal work branch:     sfh/<goalName>
-//   - Parallel task branch: sfh/<worktreeId>
+//   - Workspace clone base: tmf/<workspaceName>
+//   - Work chain base:      tmf/<chainName>
+//   - Requirement:          tmf/<requirementName>
+//   - Goal work branch:     tmf/<goalName>
+//   - Parallel task branch: tmf/<worktreeId>
 // Rules:
 //   - A chain canvas keeps one worktree and switches to its goal branch when
 //     it claims a goal (see activateChainGoal).
@@ -203,7 +203,7 @@ function remoteBranchExists(repoDir, branch) {
 }
 
 // A workspace is an independent git clone with its own .git directory,
-// checked out on branch sfh/<workspaceName>. Feature prompts (delivered to
+// checked out on branch tmf/<workspaceName>. Feature prompts (delivered to
 // the workspace Main Chain) initialize the toolchain and dependency
 // environment inside this clone; no fixed resource-copy script is used.
 // Legacy worktree-based workspaces remain readable and are left in place.
@@ -218,8 +218,8 @@ function ensureWorkspaceExcludes(pathToWorkspace) {
     fs.mkdirSync(infoDir, { recursive: true });
     let current = '';
     try { current = fs.readFileSync(excludeFile, 'utf8'); } catch (_) { current = ''; }
-    if (!/^\s*\.sfh\/?\s*$/m.test(current)) {
-      const next = `${current}${current && !current.endsWith('\n') ? '\n' : ''}.sfh/\n`;
+    if (!/^\s*\.tmf\/?\s*$/m.test(current)) {
+      const next = `${current}${current && !current.endsWith('\n') ? '\n' : ''}.tmf/\n`;
       fs.writeFileSync(excludeFile, next, 'utf8');
     }
   } catch (_) {}
@@ -344,8 +344,8 @@ function gitConfigValue(workspace, key) {
 
 function identityArgs(workspace) {
   const args = [];
-  if (!gitConfigValue(workspace, 'user.name')) args.push('-c', 'user.name=SFH');
-  if (!gitConfigValue(workspace, 'user.email')) args.push('-c', 'user.email=sfh@local');
+  if (!gitConfigValue(workspace, 'user.name')) args.push('-c', 'user.name=TMF');
+  if (!gitConfigValue(workspace, 'user.email')) args.push('-c', 'user.email=tmf@local');
   return args;
 }
 
@@ -428,7 +428,7 @@ function commitWorktreeSnapshot(cwd, message) {
   if (!cwd || !fs.existsSync(cwd)) return false;
   const status = gitArgs(cwd, ['status', '--porcelain'], { allowFail: true });
   if (status.status !== 0 || !String(status.stdout || '').trim()) return false;
-  commitAll(cwd, message || 'SFH: snapshot before branch');
+  commitAll(cwd, message || 'TMF: snapshot before branch');
   return true;
 }
 
@@ -468,10 +468,10 @@ function ensureProjectMainBranch(project) {
   const workspace = projectLayout.workspaceDirFor(project);
   if (!workspace || !isValidRepo(workspace)) return '';
   const row = store.getProject(project.id) || project;
-  const envEntry = (row.env || []).find(item => String(item?.key || '').trim() === 'SFH_MAIN_BRANCH');
+  const envEntry = (row.env || []).find(item => String(item?.key || '').trim() === 'TMF_MAIN_BRANCH');
   const desired = String(envEntry?.value || '').trim();
   const stored = String(row.mainBranch || project.mainBranch || '');
-  // Project env SFH_MAIN_BRANCH (default main) takes priority when that branch
+  // Project env TMF_MAIN_BRANCH (default main) takes priority when that branch
   // exists; otherwise fall back to the remembered branch/current/main/master.
   if (desired && branchExists(workspace, desired)) {
     if (stored !== desired) {
@@ -592,7 +592,7 @@ function ensureBranchAt(repoDir, branch, baseRef) {
 
 // Called when a chain claims a goal. Ensures the requirement branch and goal
 // branch exist in the workspace clone and switches the chain worktree onto
-// the goal branch so all work for that goal happens on sfh/<goalName>.
+// the goal branch so all work for that goal happens on tmf/<goalName>.
 function activateChainGoal(project, chainRoot, goal) {
   if (!project || !chainRoot || !goal) return null;
   const block = store.getBlock(chainRoot.id) || chainRoot;
@@ -677,7 +677,7 @@ function eventsPublishBlock(block) {
 // Child chain nodes inherit the parent worktree (so Orchestrators and serial
 // tasks all work on the canvas branch). Only explicit fork requests (parallel
 // dispatch threads, subagents) fork a new flat task branch:
-// sfh/<worktreeId>.
+// tmf/<worktreeId>.
 function resolveChildWorktree(project, projects = [], options = {}) {
   const parentMeta = options.parentMeta || {};
   const parentId = parentMeta.worktreeId ? String(parentMeta.worktreeId) : '';
@@ -727,7 +727,7 @@ function resolveChildWorktree(project, projects = [], options = {}) {
   });
   if (parentDir) {
     try {
-      commitWorktreeSnapshot(parentDir, `SFH: snapshot before branch from ${parentId}`);
+      commitWorktreeSnapshot(parentDir, `TMF: snapshot before branch from ${parentId}`);
     } catch (error) {
       console.error(`worktree snapshot failed for ${parentId}:`, error?.message || error);
     }
@@ -809,7 +809,7 @@ function ensureProjectWorktrees(project, projects = []) {
       if (!block || visited.has(block.id)) return;
       const current = block.inputMeta || {};
       // Main Chain and its jobs operate directly on the workspace clone; they
-      // never own a separate sfh/<id> worktree.
+      // never own a separate tmf/<id> worktree.
       if (current.workspaceMain === true || current.mainChain === true || current.mainChainJob) {
         skipTree(block);
         return;
@@ -1007,7 +1007,7 @@ function removeWorktreeEntry(project, projects, entry) {
   return !fs.existsSync(dir);
 }
 
-// Delete one merged worktree directory and its SFH-owned branch. Used when a
+// Delete one merged worktree directory and its TMF-owned branch. Used when a
 // parallel subtask has already merged back into its parent/orchestrator branch.
 function removeWorktreeById(project, projects, worktreeId, branch = '', workspaceId = '') {
   const id = String(worktreeId || '').trim();
@@ -1020,7 +1020,7 @@ function removeWorktreeById(project, projects, worktreeId, branch = '', workspac
   });
 }
 
-// Delete every worktree directory and SFH-owned branch owned by one canvas.
+// Delete every worktree directory and TMF-owned branch owned by one canvas.
 // Called when the canvas/conversation itself is deleted so its files do not
 // remain orphaned under repo/<project>/.
 function removeConversationWorktrees(conversationId, project, projects = store.listProjects()) {
@@ -1078,8 +1078,8 @@ function removeProjectWorktrees(project, projects = []) {
         if (fs.existsSync(dir)) {
           try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
         }
-        // Remove the SFH-owned branch that belonged to this worktree once it is
-        // no longer checked out anywhere (non-SFH branches are never touched).
+        // Remove the TMF-owned branch that belonged to this worktree once it is
+        // no longer checked out anywhere (non-TMF branches are never touched).
         if (/^[a-z0-9]{6}$/.test(name) && branchExists(workspace, branchNameFor(name))) {
           spawnSync('git', ['branch', '-D', branchNameFor(name)], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
         }
@@ -1087,7 +1087,7 @@ function removeProjectWorktrees(project, projects = []) {
     }
     spawnSync('git', ['worktree', 'prune'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 30000 });
     // Drop the internal workspace branches of this project's conversations
-    // only (several SFH projects may point at the same git repository).
+    // only (several TMF projects may point at the same git repository).
     let conversations = [];
     try { conversations = store.listConversations(project.id); } catch (_) { conversations = []; }
     for (const conv of conversations) {

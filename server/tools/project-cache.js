@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SFH_DIR = '.sfh';
+const TMF_DIR = '.tmf';
 const IGNORE_TEXT = '*\n';
 
 function isDirectory(target) {
@@ -14,12 +14,12 @@ function isDirectory(target) {
   }
 }
 
-function ensureSfhDir(directory) {
+function ensureTmfDir(directory) {
   const raw = String(directory || '').trim();
   if (!raw) return null;
   const root = path.resolve(raw);
   if (!isDirectory(root)) return null;
-  const dir = path.join(root, SFH_DIR);
+  const dir = path.join(root, TMF_DIR);
   try {
     const existing = fs.lstatSync(dir);
     if (existing.isSymbolicLink() || !existing.isDirectory()) return null;
@@ -36,11 +36,11 @@ function ensureSfhDir(directory) {
   return dir;
 }
 
-function ensureSfhDirs(directories) {
+function ensureTmfDirs(directories) {
   const out = [];
   const seen = new Set();
   for (const directory of Array.isArray(directories) ? directories : []) {
-    const dir = ensureSfhDir(directory);
+    const dir = ensureTmfDir(directory);
     if (!dir || seen.has(dir)) continue;
     seen.add(dir);
     out.push(dir);
@@ -48,9 +48,9 @@ function ensureSfhDirs(directories) {
   return out;
 }
 
-function firstExistingSfh(directories) {
+function firstExistingTmf(directories) {
   for (const directory of Array.isArray(directories) ? directories : []) {
-    const dir = ensureSfhDir(directory);
+    const dir = ensureTmfDir(directory);
     if (dir) return dir;
   }
   return null;
@@ -59,10 +59,10 @@ function firstExistingSfh(directories) {
 function cacheDir(context, ...parts) {
   let base =
     context?.cacheDir ||
-    firstExistingSfh(context?.projectDirs) ||
-    firstExistingSfh(context?.allowedDirs);
+    firstExistingTmf(context?.projectDirs) ||
+    firstExistingTmf(context?.allowedDirs);
   if (!base) {
-    base = path.join(require('node:os').tmpdir(), 'sfh-cache');
+    base = path.join(require('node:os').tmpdir(), 'tmf-cache');
   }
   base = path.resolve(String(base));
   const dir = parts.length > 0 ? path.join(base, ...parts) : base;
@@ -71,7 +71,7 @@ function cacheDir(context, ...parts) {
 }
 
 module.exports = {
-  ensureSfhDir,
-  ensureSfhDirs,
+  ensureTmfDir,
+  ensureTmfDirs,
   cacheDir,
 };

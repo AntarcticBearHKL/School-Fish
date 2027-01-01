@@ -4,7 +4,7 @@
 //
 // Every workspace owns one automatic system Agent root ("Main Chain") that
 // works directly in the independent workspace clone on branch
-// sfh/<workspaceName>. It never claims goals. Whenever a work chain
+// tmf/<workspaceName>. It never claims goals. Whenever a work chain
 // finishes a segment of work, a merge request is queued for this workspace.
 // The Main Chain heartbeat checks the persisted request queue and dispatches
 // requests one by one as normal Agent task Blocks using the editable
@@ -18,7 +18,7 @@ const featurePrompts = require('./feature-prompts');
 const events = require('./engine/events');
 const branchNames = require('./branch-names');
 
-const HEARTBEAT_INTERVAL_MS = Math.max(2000, Number(process.env.SFH_MAIN_CHAIN_HEARTBEAT_MS) || 8000);
+const HEARTBEAT_INTERVAL_MS = Math.max(2000, Number(process.env.TMF_MAIN_CHAIN_HEARTBEAT_MS) || 8000);
 let heartbeatTimer = null;
 let heartbeatSoonTimer = null;
 let heartbeatRunning = false;

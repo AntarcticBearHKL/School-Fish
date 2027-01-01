@@ -17,10 +17,10 @@ const JOB_RUNNER = path.join(
   '..',
   '..',
   'bin',
-  'sfh-job-runner.exe'
+  'tmf-job-runner.exe'
 );
-const BACKGROUND_STATE = process.env.SFH_DATA_DIR
-  ? path.join(process.env.SFH_DATA_DIR, 'backgrounds.json')
+const BACKGROUND_STATE = process.env.TMF_DATA_DIR
+  ? path.join(process.env.TMF_DATA_DIR, 'backgrounds.json')
   : path.resolve(__dirname, '..', '..', '..', 'data', 'backgrounds.json');
 
 function pidAlive(pid) {
@@ -600,7 +600,7 @@ async function backgroundAdopt(args, context = null) {
     `pid: ${job.pid}`,
     `note: ${job.note}`,
     `status: running`,
-    'It is now managed by SchoolFish; use background_stop to stop it.',
+    'It is now managed by Too Many Fish; use background_stop to stop it.',
   ].join('\n');
 }
 

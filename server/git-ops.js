@@ -92,8 +92,8 @@ function configValue(cwd, key) {
 
 function identityArgs(cwd) {
   const args = [];
-  if (!configValue(cwd, 'user.name')) args.push('-c', 'user.name=SFH');
-  if (!configValue(cwd, 'user.email')) args.push('-c', 'user.email=sfh@local');
+  if (!configValue(cwd, 'user.name')) args.push('-c', 'user.name=TMF');
+  if (!configValue(cwd, 'user.email')) args.push('-c', 'user.email=tmf@local');
   return args;
 }
 
@@ -115,7 +115,7 @@ function hasStagedChanges(cwd) {
 function commitAll(cwd, message, options = {}) {
   run(cwd, ['add', '-A']);
   if (!hasStagedChanges(cwd) && !options.allowEmpty) return { committed: false, hash: revParse(cwd, 'HEAD') };
-  const args = [...identityArgs(cwd), 'commit', '-m', String(message || 'SFH: update')];
+  const args = [...identityArgs(cwd), 'commit', '-m', String(message || 'TMF: update')];
   if (options.allowEmpty && !hasStagedChanges(cwd)) args.splice(args.indexOf('commit') + 1, 0, '--allow-empty');
   const res = run(cwd, args);
   if (!res.ok) return { committed: false, error: res.text || 'git commit failed', hash: revParse(cwd, 'HEAD') };

@@ -2,7 +2,7 @@
 
 // Converts screenshot metadata stored on a tool_result item into a user message
 // with image parts for the next model request. Screenshots are stored as files
-// under the SFH data directory and only loaded when messages are rebuilt, so
+// under the TMF data directory and only loaded when messages are rebuilt, so
 // the block transcript itself stays small.
 const fs = require('node:fs');
 const connection = require('../db/connection');

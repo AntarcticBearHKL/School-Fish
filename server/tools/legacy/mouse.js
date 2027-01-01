@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-public static class SfhMouse {
+public static class TmfMouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
@@ -15,18 +15,18 @@ public static class SfhMouse {
   public struct POINT { public int X; public int Y; }
 }
 '@
-try { [void][SfhMouse]::SetProcessDpiAwarenessContext([IntPtr]-4) } catch { }
+try { [void][TmfMouse]::SetProcessDpiAwarenessContext([IntPtr]-4) } catch { }
 
 function Get-Cursor {
-  $point = New-Object SfhMouse+POINT
-  if (-not [SfhMouse]::GetCursorPos([ref]$point)) {
+  $point = New-Object TmfMouse+POINT
+  if (-not [TmfMouse]::GetCursorPos([ref]$point)) {
     throw 'GetCursorPos failed'
   }
   return $point
 }
 
 function Move-To([int]$x, [int]$y) {
-  if (-not [SfhMouse]::SetCursorPos($x, $y)) {
+  if (-not [TmfMouse]::SetCursorPos($x, $y)) {
     throw "SetCursorPos($x,$y) failed"
   }
 }
@@ -39,47 +39,47 @@ function Mouse-Flags([string]$button) {
   }
 }
 
-$action = [string]$env:SFH_MOUSE_ACTION
-$button = [string]$env:SFH_MOUSE_BUTTON
-$hasX = -not [string]::IsNullOrWhiteSpace($env:SFH_MOUSE_X)
-$hasY = -not [string]::IsNullOrWhiteSpace($env:SFH_MOUSE_Y)
-$hasToX = -not [string]::IsNullOrWhiteSpace($env:SFH_MOUSE_TO_X)
-$hasToY = -not [string]::IsNullOrWhiteSpace($env:SFH_MOUSE_TO_Y)
+$action = [string]$env:TMF_MOUSE_ACTION
+$button = [string]$env:TMF_MOUSE_BUTTON
+$hasX = -not [string]::IsNullOrWhiteSpace($env:TMF_MOUSE_X)
+$hasY = -not [string]::IsNullOrWhiteSpace($env:TMF_MOUSE_Y)
+$hasToX = -not [string]::IsNullOrWhiteSpace($env:TMF_MOUSE_TO_X)
+$hasToY = -not [string]::IsNullOrWhiteSpace($env:TMF_MOUSE_TO_Y)
 $flags = Mouse-Flags $button
 
 switch ($action) {
   'position' {
   }
   'move' {
-    Move-To ([int]$env:SFH_MOUSE_X) ([int]$env:SFH_MOUSE_Y)
+    Move-To ([int]$env:TMF_MOUSE_X) ([int]$env:TMF_MOUSE_Y)
   }
   'click' {
     if ($hasX -and $hasY) {
-      Move-To ([int]$env:SFH_MOUSE_X) ([int]$env:SFH_MOUSE_Y)
+      Move-To ([int]$env:TMF_MOUSE_X) ([int]$env:TMF_MOUSE_Y)
     }
-    $count = [int]$env:SFH_MOUSE_COUNT
+    $count = [int]$env:TMF_MOUSE_COUNT
     if ($count -lt 1) { $count = 1 }
     for ($i = 0; $i -lt $count; $i++) {
-      [SfhMouse]::mouse_event([uint32]$flags[0], 0, 0, 0, [UIntPtr]::Zero)
+      [TmfMouse]::mouse_event([uint32]$flags[0], 0, 0, 0, [UIntPtr]::Zero)
       Start-Sleep -Milliseconds 25
-      [SfhMouse]::mouse_event([uint32]$flags[1], 0, 0, 0, [UIntPtr]::Zero)
+      [TmfMouse]::mouse_event([uint32]$flags[1], 0, 0, 0, [UIntPtr]::Zero)
       if ($i -lt $count - 1) { Start-Sleep -Milliseconds 60 }
     }
   }
   'drag' {
     if ($hasX -and $hasY) {
-      Move-To ([int]$env:SFH_MOUSE_X) ([int]$env:SFH_MOUSE_Y)
+      Move-To ([int]$env:TMF_MOUSE_X) ([int]$env:TMF_MOUSE_Y)
     }
     $start = Get-Cursor
-    $endX = [int]$env:SFH_MOUSE_TO_X
-    $endY = [int]$env:SFH_MOUSE_TO_Y
-    $duration = [int]$env:SFH_MOUSE_DURATION
+    $endX = [int]$env:TMF_MOUSE_TO_X
+    $endY = [int]$env:TMF_MOUSE_TO_Y
+    $duration = [int]$env:TMF_MOUSE_DURATION
     if ($duration -lt 0) { $duration = 0 }
     $steps = [int]($duration / 15)
     if ($steps -lt 1) { $steps = 1 }
     if ($steps -gt 60) { $steps = 60 }
     $sleep = [int]($duration / $steps)
-    [SfhMouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    [TmfMouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
     try {
       for ($i = 1; $i -le $steps; $i++) {
         $x = [int]($start.X + ($endX - $start.X) * $i / $steps)
@@ -88,12 +88,12 @@ switch ($action) {
         if ($sleep -gt 0) { Start-Sleep -Milliseconds $sleep }
       }
     } finally {
-      [SfhMouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+      [TmfMouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
     }
   }
   'scroll' {
-    $delta = [int]$env:SFH_MOUSE_DELTA
-    [SfhMouse]::mouse_event(0x0800, 0, 0, $delta, [UIntPtr]::Zero)
+    $delta = [int]$env:TMF_MOUSE_DELTA
+    [TmfMouse]::mouse_event(0x0800, 0, 0, $delta, [UIntPtr]::Zero)
   }
   default {
     throw "unknown mouse action: $action"
@@ -107,7 +107,7 @@ $result = [ordered]@{
   x = $point.X
   y = $point.Y
 }
-if ($action -eq 'scroll') { $result.delta = [int]$env:SFH_MOUSE_DELTA }
+if ($action -eq 'scroll') { $result.delta = [int]$env:TMF_MOUSE_DELTA }
 [Console]::Out.Write(($result | ConvertTo-Json -Compress))
 `;
 
@@ -165,43 +165,43 @@ async function mouseTool(args = {}) {
       `"action" must be one of ${[...ACTIONS].join(', ')}`
     );
   }
-  const env = { SFH_MOUSE_ACTION: action };
+  const env = { TMF_MOUSE_ACTION: action };
   const button = String(args.button || 'left').trim().toLowerCase();
   if (!BUTTONS.has(button)) {
     throw new Error(`"button" must be one of ${[...BUTTONS].join(', ')}`);
   }
-  env.SFH_MOUSE_BUTTON = button;
+  env.TMF_MOUSE_BUTTON = button;
 
   if (action === 'move' || action === 'click' || action === 'drag') {
     const hasX = args.x !== undefined && args.x !== null && args.x !== '';
     const hasY = args.y !== undefined && args.y !== null && args.y !== '';
     if (hasX !== hasY) throw new Error('x and y must be provided together');
     if (hasX) {
-      env.SFH_MOUSE_X = String(requireInt(args.x, 'x'));
-      env.SFH_MOUSE_Y = String(requireInt(args.y, 'y'));
+      env.TMF_MOUSE_X = String(requireInt(args.x, 'x'));
+      env.TMF_MOUSE_Y = String(requireInt(args.y, 'y'));
     } else if (action === 'move') {
       throw new Error('move requires x and y');
     }
   }
 
   if (action === 'drag') {
-    env.SFH_MOUSE_TO_X = String(requireInt(args.to_x, 'to_x'));
-    env.SFH_MOUSE_TO_Y = String(requireInt(args.to_y, 'to_y'));
+    env.TMF_MOUSE_TO_X = String(requireInt(args.to_x, 'to_x'));
+    env.TMF_MOUSE_TO_Y = String(requireInt(args.to_y, 'to_y'));
     const duration = integer(args.duration_ms, 350);
-    env.SFH_MOUSE_DURATION = String(
+    env.TMF_MOUSE_DURATION = String(
       Math.max(0, Math.min(5000, duration))
     );
   }
 
   if (action === 'click') {
     const count = integer(args.count, 1);
-    env.SFH_MOUSE_COUNT = String(Math.max(1, Math.min(3, count)));
+    env.TMF_MOUSE_COUNT = String(Math.max(1, Math.min(3, count)));
   }
 
   if (action === 'scroll') {
     const delta = integer(args.delta, 120);
     if (delta === 0) throw new Error('"delta" must not be zero');
-    env.SFH_MOUSE_DELTA = String(Math.max(-1200, Math.min(1200, delta)));
+    env.TMF_MOUSE_DELTA = String(Math.max(-1200, Math.min(1200, delta)));
   }
 
   const stdout = await runPowerShell(env);

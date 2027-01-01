@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
-  const { esc } = SFH.dom;
+  const TMF = (window.TMF = window.TMF || {});
+  const { esc } = TMF.dom;
 
   const panel = document.getElementById('automation-panel');
   const chainPanel = document.getElementById('chain-panel');
@@ -37,7 +37,7 @@
   }
 
   function normalProjects() {
-    return (SFH.state.state.projects || []).filter(project => project.kind !== 'rhsi');
+    return (TMF.state.state.projects || []).filter(project => project.kind !== 'rhsi');
   }
 
   function metricById(id) {
@@ -87,7 +87,7 @@
 
   function scopeLabel(scope) {
     if (!scope || scope === 'global') return 'Global';
-    return (SFH.state.state.projects || []).find(project => project.id === scope)?.name || 'Project';
+    return (TMF.state.state.projects || []).find(project => project.id === scope)?.name || 'Project';
   }
 
   function conditionText(auto) {
@@ -118,7 +118,7 @@
     pollTimer = setInterval(async () => {
       if (!active) return;
       try {
-        const res = await SFH.api.getAutomationStats();
+        const res = await TMF.api.getAutomationStats();
         stats = res.stats || stats;
         if (active && tab === 'stats') renderStats();
       } catch (_) {}
@@ -132,7 +132,7 @@
 
   async function refreshStats(renderNow = true) {
     try {
-      const res = await SFH.api.getAutomationStats();
+      const res = await TMF.api.getAutomationStats();
       stats = res.stats || stats;
       if (renderNow && active && tab === 'stats') renderStats();
     } catch (_) {}
@@ -152,8 +152,8 @@
     loading = true;
     try {
       const [meta, statsRes] = await Promise.all([
-        SFH.api.getAutomations(),
-        SFH.api.getAutomationStats(),
+        TMF.api.getAutomations(),
+        TMF.api.getAutomationStats(),
       ]);
       automations = Array.isArray(meta.automations) ? meta.automations : [];
       runs = Array.isArray(meta.runs) ? meta.runs : [];
@@ -175,23 +175,23 @@
   }
 
   function open() {
-    const state = SFH.state.state;
+    const state = TMF.state.state;
     state.automationActive = true;
     editing = null;
     setActive(true);
-    SFH.sidebar?.render?.();
+    TMF.sidebar?.render?.();
     render();
     load(true);
   }
 
   function close() {
-    const state = SFH.state.state;
+    const state = TMF.state.state;
     const wasActive = active;
     state.automationActive = false;
     editing = null;
     setActive(false);
     if (statsTimer) { clearTimeout(statsTimer); statsTimer = 0; }
-    if (wasActive) SFH.sidebar?.render?.();
+    if (wasActive) TMF.sidebar?.render?.();
   }
 
   function readEditorForm() {
@@ -351,8 +351,8 @@
     if (saveBtn) saveBtn.disabled = true;
     try {
       const res = editing.id
-        ? await SFH.api.updateAutomation(editing.id, payload)
-        : await SFH.api.createAutomation(payload);
+        ? await TMF.api.updateAutomation(editing.id, payload)
+        : await TMF.api.createAutomation(payload);
       if (Array.isArray(res.automations)) automations = res.automations;
       else if (res.automation) {
         const idx = automations.findIndex(item => item.id === res.automation.id);
@@ -374,7 +374,7 @@
     const auto = automations.find(item => item.id === id);
     if (!auto) return;
     try {
-      const res = await SFH.api.updateAutomation(id, { enabled: !auto.enabled });
+      const res = await TMF.api.updateAutomation(id, { enabled: !auto.enabled });
       if (Array.isArray(res.automations)) automations = res.automations;
       updateSidebarCount();
       if (!editing) renderTasks();
@@ -387,13 +387,13 @@
     if (busy) return;
     busy = true;
     try {
-      const res = await SFH.api.runAutomation(id);
+      const res = await TMF.api.runAutomation(id);
       if (Array.isArray(res.automations)) automations = res.automations;
       if (Array.isArray(res.runs)) runs = res.runs;
       if (Array.isArray(res.projects)) {
-        SFH.state.state.projects = res.projects;
-        SFH.state.replaceProjectList(res.projects);
-        SFH.sidebar.render();
+        TMF.state.state.projects = res.projects;
+        TMF.state.replaceProjectList(res.projects);
+        TMF.sidebar.render();
       }
       updateSidebarCount();
       if (!editing) renderTasks();
@@ -411,7 +411,7 @@
     if (!auto) return;
     const remove = async () => {
       try {
-        const res = await SFH.api.deleteAutomation(id);
+        const res = await TMF.api.deleteAutomation(id);
         if (Array.isArray(res.automations)) automations = res.automations;
         runs = runs.filter(run => run.automationId !== id);
         updateSidebarCount();
@@ -421,15 +421,15 @@
         callbacks.onToast?.(error.message || 'Delete failed', 'error');
       }
     };
-    if (!SFH.modals?.open) { remove(); return; }
-    SFH.modals.open({
+    if (!TMF.modals?.open) { remove(); return; }
+    TMF.modals.open({
       title: 'Delete Automation',
       bodyHtml: `<div class="confirm-text">Delete automation "${esc(auto.name)}"?</div>`,
       footHtml: `<button class="flat-btn" type="button" data-modal-cancel>Cancel</button><button class="flat-btn danger-solid" type="button" id="auto-delete-confirm">Delete</button>`,
       onMount() {
-        document.querySelector('[data-modal-cancel]')?.addEventListener('click', () => SFH.modals.close());
+        document.querySelector('[data-modal-cancel]')?.addEventListener('click', () => TMF.modals.close());
         document.getElementById('auto-delete-confirm')?.addEventListener('click', () => {
-          SFH.modals.close();
+          TMF.modals.close();
           remove();
         });
       },
@@ -440,13 +440,13 @@
     if (busy) return;
     busy = true;
     try {
-      const res = await SFH.api.checkAutomations();
+      const res = await TMF.api.checkAutomations();
       if (Array.isArray(res.automations)) automations = res.automations;
       if (Array.isArray(res.runs)) runs = res.runs;
       if (Array.isArray(res.projects)) {
-        SFH.state.state.projects = res.projects;
-        SFH.state.replaceProjectList(res.projects);
-        SFH.sidebar.render();
+        TMF.state.state.projects = res.projects;
+        TMF.state.replaceProjectList(res.projects);
+        TMF.sidebar.render();
       }
       updateSidebarCount();
       await refreshStats(false);
@@ -552,7 +552,7 @@
     if (!(editing && tab === 'tasks')) render();
   }
 
-  SFH.automation = {
+  TMF.automation = {
     configure,
     open,
     close,

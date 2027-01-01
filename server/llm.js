@@ -10,7 +10,7 @@ const FLASH_MODEL_ID = 'provider-model';
 const FLASH_PROVIDER = 'provider-runtime';
 
 function configFile() {
-  const override = String(process.env.SFH_LLM_CONFIG || '').trim();
+  const override = String(process.env.TMF_LLM_CONFIG || '').trim();
   if (override) return path.resolve(override);
   return store.dataPath('llm.json');
 }
@@ -37,7 +37,7 @@ function activeSelection() {
   };
 }
 
-// Every model call goes through SchoolFish's
+// Every model call goes through Too Many Fish's
 // Provider runtime gateway. The gateway resolves the active provider and model
 // from provider.json on every request, so all LLM traffic follows the Provider
 // panel (including key/env/template resolution and protocol translation).

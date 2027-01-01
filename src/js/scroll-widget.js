@@ -7,7 +7,7 @@
  * moves the scroller on its own — content updates only refresh the thumb.
  */
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
+  const TMF = (window.TMF = window.TMF || {});
 
   function attachScrollControl(scroller, control) {
     if (!scroller || !control) return null;
@@ -146,7 +146,7 @@
     return attached;
   }
 
-  SFH.scrollWidget = { attachScrollControl, attachAll };
+  TMF.scrollWidget = { attachScrollControl, attachAll };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attachAll);
   else attachAll();
 })();

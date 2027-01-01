@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
+  const TMF = (window.TMF = window.TMF || {});
 
   async function request(method, path, body, requestOptions = null) {
     const options = { method, headers: {}, ...(requestOptions || {}) };
@@ -182,5 +182,5 @@
     },
   };
 
-  SFH.api = api;
+  TMF.api = api;
 })();

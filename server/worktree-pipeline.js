@@ -242,7 +242,7 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
       commit = { committed: false, hash: gitOps.revParse(ctx.path, 'HEAD') || '' };
     } else {
       const title = (task.input || '').split(/\r?\n/)[0].slice(0, 48).trim();
-      commit = gitOps.commitAll(ctx.path, `SFH: ${title || 'task'} (${task.id})`);
+      commit = gitOps.commitAll(ctx.path, `TMF: ${title || 'task'} (${task.id})`);
       if (commit.error) {
         const message = `Auto-commit failed: ${commit.error}`;
         return { action: 'fail', error: message };

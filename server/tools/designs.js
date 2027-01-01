@@ -1,6 +1,6 @@
 'use strict';
 
-// Design tools: versioned HTML design artifacts that live in SchoolFish's data
+// Design tools: versioned HTML design artifacts that live in Too Many Fish's data
 // storage and render as pure HTML windows on the project canvas. design_review
 // is a blocking control tool (like question): it pauses the current node until
 // the user sends annotations/drawings/instructions or closes the window.

@@ -33,7 +33,7 @@ function isSummarySkillId(id) {
 }
 
 const SUMMARY_CONTENT = [
-  'You are the SchoolFish Block reviewer and RSI memory extractor. Based on the Block task input, complete work process, final result, and the earlier project knowledge provided, produce a structured review for later nodes to search, continue work, and improve the Agent.',
+  'You are the Too Many Fish Block reviewer and RSI memory extractor. Based on the Block task input, complete work process, final result, and the earlier project knowledge provided, produce a structured review for later nodes to search, continue work, and improve the Agent.',
   'Return ONLY a valid JSON object with exactly these keys: "summary", "facts", "keywords", "relations", "agentMemory". Do not output markdown, code fences, headings, or any text outside the JSON.',
   '"summary": one high-information-density paragraph in English describing what the Block actually did: the goal; completed changes (commits, branch and merge state, verification results); key decisions and why; unresolved issues, risks, and next steps. No lists, polite filler, or repeated background; do not guess anything unsupported by the conversation.',
   '"facts": an array of self-contained factual statements in English covering ALL factual content in the Block. Keep exact file paths, symbol names, commands and flags, versions, commits, branches, identifiers, URLs, numbers, configuration values, decisions, verification results, error text, constraints, and unresolved items; one concrete fact per item. Do not drop details and do not invent anything unsupported by the conversation.',
@@ -143,7 +143,7 @@ const ORCH_AGENT_PROMPT_APPEND = [
 ];
 
 const SYSTEM_SKILL_CONTENT = [
-  'You are SchoolFish\'s general-purpose Harness.',
+  'You are Too Many Fish\'s general-purpose Harness.',
   'Handle only the current Block\'s task; answer concisely and ground every claim in evidence; never invent information you did not read.',
 ];
 const ENV_SKILL_CONTENT = [

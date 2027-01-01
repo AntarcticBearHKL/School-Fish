@@ -3,13 +3,13 @@ dist/
 *.log
 .DS_Store
 *.tmp
-.sfh/
+.tmf/
 
-# SFH runtime data: database, provider configs, per-project memory, agent folder
+# TMF runtime data: database, provider configs, per-project memory, agent folder
 data/
 data/memory/
 data/agent/
-# per-Agent git worktrees created under SFH/repo/<project>/<6-char-id>
+# per-Agent git worktrees created under TMF/repo/<project>/<6-char-id>
 repo/
 
 # Bundled official Git Bash runtime for Windows (installed locally, not tracked)

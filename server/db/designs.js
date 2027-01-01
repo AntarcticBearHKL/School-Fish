@@ -1,7 +1,7 @@
 'use strict';
 
 // Versioned frontend design artifacts and blocking review records. Designs
-// live in SchoolFish's own database (not in the product repository). Every version is
+// live in Too Many Fish's own database (not in the product repository). Every version is
 // immutable once written; there is no approval state: a design window is shown
 // to the user through the blocking design_review tool and is closed when the
 // user finishes reviewing it. The participating Block ids are recorded so any

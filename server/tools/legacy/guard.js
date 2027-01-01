@@ -36,8 +36,8 @@ async function guardPath(target, context, options = {}) {
     for (const dir of allowed) {
       const realDir = await realPath(dir);
       if (isInside(realDir, realTarget)) return;
-      const realSfh = await realPath(path.join(realDir, '.sfh'));
-      if (isInside(realSfh, realTarget)) return;
+      const realTmf = await realPath(path.join(realDir, '.tmf'));
+      if (isInside(realTmf, realTarget)) return;
     }
   }
   if (typeof context.approve !== 'function') {

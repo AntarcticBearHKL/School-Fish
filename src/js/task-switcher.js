@@ -1,8 +1,8 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
-  const { esc } = SFH.dom;
+  const TMF = (window.TMF = window.TMF || {});
+  const { esc } = TMF.dom;
   const mask = document.getElementById('task-switcher-mask');
   const input = document.getElementById('task-switcher-input');
   const listEl = document.getElementById('task-switcher-list');
@@ -15,7 +15,7 @@
   }
 
   function collect() {
-    const state = SFH.state.state;
+    const state = TMF.state.state;
     const out = [];
     for (const project of state.projects || []) {
       for (const root of project.roots || []) {
@@ -148,5 +148,5 @@
     }
   });
 
-  SFH.taskSwitcher = { configure, open, close, isOpen };
+  TMF.taskSwitcher = { configure, open, close, isOpen };
 })();

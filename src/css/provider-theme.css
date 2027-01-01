@@ -1,4 +1,4 @@
-/* SFH shell + theme overrides for the embedded Provider runtime page. */
+/* TMF shell + theme overrides for the embedded Provider runtime page. */
 :root {
   --line: var(--border);
   --line-strong: var(--border-strong);
@@ -296,7 +296,7 @@ body.provider-shell.window-dragging, body.provider-shell.window-dragging * { cur
 .provider-shell .debug-log { max-height: 190px; padding: 10px 12px; border-top: 1px solid var(--line-soft); font-family: var(--font); font-size: 11.5px; line-height: 1.65; }
 .provider-shell .step-ico { width: 18px; height: 18px; }
 
-/* bottom-center toast popups are disabled across SFH */
+/* bottom-center toast popups are disabled across TMF */
 .provider-shell .toast-stack,
 .provider-shell .toast { display: none !important; }
 

@@ -1,8 +1,8 @@
 'use strict';
 
-// Mobile pairing: SchoolFish's desktop API stays bound to 127.0.0.1. A separate
+// Mobile pairing: Too Many Fish's desktop API stays bound to 127.0.0.1. A separate
 // token-protected API listener is exposed on the LAN for the Android client.
-// The QR code encodes a sfh://pair URL carrying the LAN address and token.
+// The QR code encodes a tmf://pair URL carrying the LAN address and token.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -18,7 +18,7 @@ let cachedToken = '';
 let lastSeenAt = 0;
 
 function lanPort() {
-  return Number(process.env.SFH_LAN_PORT) || DEFAULT_LAN_PORT;
+  return Number(process.env.TMF_LAN_PORT) || DEFAULT_LAN_PORT;
 }
 
 function token() {
@@ -72,9 +72,9 @@ function pairUrl(host) {
     host,
     port: String(lanPort()),
     token: token(),
-    name: 'SchoolFish',
+    name: 'Too Many Fish',
   });
-  return `sfh://pair?${params.toString()}`;
+  return `tmf://pair?${params.toString()}`;
 }
 
 function touch() {
@@ -94,7 +94,7 @@ function isAuthorized(req) {
       return true;
     }
   }
-  const alt = String(req.headers['x-sfh-token'] || '').trim();
+  const alt = String(req.headers['x-tmf-token'] || '').trim();
   if (alt && safeEqual(alt, expected)) {
     touch();
     return true;

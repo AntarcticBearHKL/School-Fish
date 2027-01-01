@@ -5,7 +5,7 @@
 // the basic units: select, drag to the project board, fork, and double-click
 // to open the original Block detail/report window.
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
+  const TMF = (window.TMF = window.TMF || {});
 
   const chainPanel = document.getElementById('chain-panel');
   const scrollEl = document.getElementById('chain-scroll');
@@ -100,18 +100,18 @@
   }
 
   function selectedIds() {
-    const state = SFH.state.state;
+    const state = TMF.state.state;
     if (Array.isArray(state.selectedBlockIds) && state.selectedBlockIds.length) return state.selectedBlockIds;
     return state.selectedBlockId ? [state.selectedBlockId] : [];
   }
 
   function allBlocksOfActive() {
-    return SFH.state.state.conversation?.blocks || [];
+    return TMF.state.state.conversation?.blocks || [];
   }
 
   function visibleChainBlocks(allBlocks) {
     const byId = new Map((allBlocks || []).map(block => [block.id, block]));
-    const isThread = block => !!(SFH.groupUi && SFH.groupUi.isThreadBlock(block));
+    const isThread = block => !!(TMF.groupUi && TMF.groupUi.isThreadBlock(block));
     const inThreadBranch = block => {
       let cur = block;
       const seen = new Set();
@@ -139,7 +139,7 @@
 
   function chainBranchOf(root, blocks) {
     const meta = root?.inputMeta || {};
-    const fromRoot = String(meta.worktreeBranch || (meta.worktreeId ? `sfh/${meta.worktreeId}` : '')).trim();
+    const fromRoot = String(meta.worktreeBranch || (meta.worktreeId ? `tmf/${meta.worktreeId}` : '')).trim();
     if (fromRoot) return fromRoot;
     const withBranch = (blocks || []).find(block => String(block?.inputMeta?.worktreeBranch || '').trim());
     return String(withBranch?.inputMeta?.worktreeBranch || '').trim();
@@ -175,7 +175,7 @@
       groups.get(id).blocks.push(block);
     }
     let colors = new Map();
-    try { colors = SFH.worktreeColors?.assign ? SFH.worktreeColors.assign(list) : new Map(); } catch (_) {}
+    try { colors = TMF.worktreeColors?.assign ? TMF.worktreeColors.assign(list) : new Map(); } catch (_) {}
     const chains = [];
     const seen = new Set();
     const isMainRoot = block => block?.inputMeta?.mainChain === true || block?.inputMeta?.workspaceMain === true;
@@ -244,7 +244,7 @@
       const segment = blocks.slice(index, nextIndex > 0 ? nextIndex : blocks.length);
       const meta = block.inputMeta || {};
       const title = String(meta.question || '').trim()
-        || SFH.nodeCard.cleanInline(block.input || '')
+        || TMF.nodeCard.cleanInline(block.input || '')
         || meta.title
         || block.id;
       reqs.push({ id: block.id, title, status: chainStatusOf(segment), blocks: segment });
@@ -253,7 +253,7 @@
       const first = blocks[0];
       reqs.push({
         id: first.id,
-        title: first.inputMeta?.title || SFH.nodeCard.cleanInline(first.input || '') || 'Current requirement',
+        title: first.inputMeta?.title || TMF.nodeCard.cleanInline(first.input || '') || 'Current requirement',
         status: chainStatusOf(blocks),
         blocks: blocks.slice(),
       });
@@ -374,7 +374,7 @@
       const forkSig = `${ff.conversationId || ''}|${ff.blockId || ''}|${ff.taskTitle || ''}|${ff.blockTitle || ''}`;
       if (forkSig !== lastForkOriginSig) {
         lastForkOriginSig = forkSig;
-        forkOriginBtn.innerHTML = `<span class="fork-origin-text">↳ Forked from <b>${SFH.dom.esc(ff.taskTitle || 'Workspace')}</b><span class="fork-origin-block"> · ${SFH.dom.esc(ff.blockTitle || ff.blockId || 'Block')}</span></span>`;
+        forkOriginBtn.innerHTML = `<span class="fork-origin-text">↳ Forked from <b>${TMF.dom.esc(ff.taskTitle || 'Workspace')}</b><span class="fork-origin-block"> · ${TMF.dom.esc(ff.blockTitle || ff.blockId || 'Block')}</span></span>`;
       }
       forkOriginBtn.title = 'Go back to the source workspace and locate the source Block';
     } else if (forkOriginBtn) {
@@ -399,13 +399,13 @@
 
   function closePopovers() {
     closeChainMenus();
-    try { SFH.sandbox?.close?.(); } catch (_) {}
+    try { TMF.sandbox?.close?.(); } catch (_) {}
   }
 
   function setChainPopover(open) {
     const next = !!open;
     if (next) {
-      try { SFH.sandbox?.close?.(); } catch (_) {}
+      try { TMF.sandbox?.close?.(); } catch (_) {}
       reqPopoverOpen = false;
       if (reqPopoverEl) reqPopoverEl.hidden = true;
       if (reqFilterBtn) reqFilterBtn.classList.remove('on');
@@ -423,7 +423,7 @@
   function setReqPopover(open) {
     const next = !!open;
     if (next) {
-      try { SFH.sandbox?.close?.(); } catch (_) {}
+      try { TMF.sandbox?.close?.(); } catch (_) {}
       chainPopoverOpen = false;
       if (chainPopoverEl) chainPopoverEl.hidden = true;
       if (chainHeadBtn) {
@@ -448,8 +448,8 @@
 
   function popoverSandboxOf(chain) {
     try {
-      const ctx = SFH.sandbox?.getContext?.();
-      const current = SFH.sandbox?.getStatus?.();
+      const ctx = TMF.sandbox?.getContext?.();
+      const current = TMF.sandbox?.getStatus?.();
       if (ctx?.chainId === chain.id && current) return sandboxStateFrom(current);
     } catch (_) {}
     return popoverSandboxState;
@@ -461,7 +461,7 @@
   async function refreshPopoverSandbox(chains) {
     if (!Array.isArray(chains) || !chains.length) return;
     try {
-      const current = SFH.sandbox?.getStatus?.();
+      const current = TMF.sandbox?.getStatus?.();
       if (current) {
         const next = sandboxStateFrom(current);
         const changed = next.unavailable !== popoverSandboxState.unavailable || next.error !== popoverSandboxState.error;
@@ -473,7 +473,7 @@
         return;
       }
     } catch (_) {}
-    const api = SFH.api;
+    const api = TMF.api;
     if (!api?.getSandboxStatus) return;
     const seq = ++popoverSandboxSeq;
     try {
@@ -499,7 +499,7 @@
       chainPopoverListEl.innerHTML = '<div class="chain-popover-empty">No chains yet</div>';
       return;
     }
-    const { esc } = SFH.dom;
+    const { esc } = TMF.dom;
     const ringSize = 2 * Math.PI * 6.5;
     const html = chains.map(chain => {
       const active = chain.id === chainId;
@@ -557,7 +557,7 @@
   function showRailPreview(index) {
     const req = currentReqs[index];
     if (!req || !railPreviewEl || !reqTrackEl) return;
-    const { esc } = SFH.dom;
+    const { esc } = TMF.dom;
     const running = req.status === 'running';
     const label = running ? 'Running' : req.status === 'error' ? 'Failed' : 'Completed';
     railPreviewEl.innerHTML = `<small><i class="${running ? 'run' : ''}"></i>Requirement ${index + 1} / ${currentReqs.length} · ${label}</small><b>${esc(req.title)}</b>`;
@@ -613,7 +613,7 @@
       reqPopoverListEl.innerHTML = '<div class="req-empty">No matching requirements</div>';
       return;
     }
-    const { esc } = SFH.dom;
+    const { esc } = TMF.dom;
     reqPopoverListEl.innerHTML = rows.map(({ req, index }) => `<button class="req-row${req.id === reqId ? ' active' : ''}" type="button" data-req-id="${esc(req.id)}">
       <span class="idx">${String(index + 1).padStart(2, '0')}</span>
       <span class="txt">${esc(req.title)}</span>
@@ -648,14 +648,14 @@
       const cached = cardHtmlCache.get(block);
       if (cached && cached.isQ === !!isQ) return cached.html;
     }
-    const role = block.kind === 'group' ? 'group' : block.kind === 'compact' ? 'compact' : SFH.nodeCard.roleOf(block);
-    const parts = SFH.nodeCard.chainParts
-      ? SFH.nodeCard.chainParts(block, role, allBlocks, { question: isQ })
-      : SFH.nodeCard.goalParts(block, role, allBlocks, { question: isQ });
+    const role = block.kind === 'group' ? 'group' : block.kind === 'compact' ? 'compact' : TMF.nodeCard.roleOf(block);
+    const parts = TMF.nodeCard.chainParts
+      ? TMF.nodeCard.chainParts(block, role, allBlocks, { question: isQ })
+      : TMF.nodeCard.goalParts(block, role, allBlocks, { question: isQ });
     const inner = `${parts.status || ''}${parts.title || ''}${parts.body || ''}${parts.merge || ''}${parts.foot || ''}`;
     const draggable = !(block.inputMeta?.optimistic || block.inputMeta?.virtual);
     const cls = cardClass(block, isQ, null);
-    const html = `<div class="${cls}" data-block-id="${SFH.dom.esc(block.id)}"${draggable ? ' draggable="true"' : ''}>${inner}</div>`;
+    const html = `<div class="${cls}" data-block-id="${TMF.dom.esc(block.id)}"${draggable ? ' draggable="true"' : ''}>${inner}</div>`;
     if (cacheable) cardHtmlCache.set(block, { isQ: !!isQ, html });
     return html;
   }
@@ -668,7 +668,7 @@
     const inner = threads.length
       ? threads.map(thread => renderCard(thread, allBlocks, false)).join('')
       : '<div class="chain-children-empty">No work nodes yet</div>';
-    return `<div class="chain-children${open ? ' open' : ''}" data-group-children="${SFH.dom.esc(group.id)}"><div class="chain-children-inner"><div class="chain-children-list">${inner}</div></div></div>`;
+    return `<div class="chain-children${open ? ' open' : ''}" data-group-children="${TMF.dom.esc(group.id)}"><div class="chain-children-inner"><div class="chain-children-list">${inner}</div></div></div>`;
   }
 
   function applyChainSelection(selectedSet) {
@@ -743,7 +743,7 @@
   }
 
   function render(options = {}) {
-    const conv = SFH.state.state.conversation;
+    const conv = TMF.state.state.conversation;
     const allBlocks = conv?.blocks || [];
     const convId = conv?.id || '';
     const chains = Array.isArray(options.chains) ? options.chains : chainsOf(allBlocks);
@@ -824,7 +824,7 @@
     const sandboxChainKey = `${convId}|${chainId}`;
     if (sandboxChainKey !== lastSandboxChainKey) {
       lastSandboxChainKey = sandboxChainKey;
-      document.dispatchEvent(new CustomEvent('sfh:chain-changed', {
+      document.dispatchEvent(new CustomEvent('tmf:chain-changed', {
         detail: { chain: currentChain, conversation: conv },
       }));
     }
@@ -872,7 +872,7 @@
     const boardProjectId = conv?.projectId || '';
     if (boardProjectId !== lastBoardProjectId) {
       lastBoardProjectId = boardProjectId;
-      try { SFH.board?.render?.(); } catch (_) {}
+      try { TMF.board?.render?.(); } catch (_) {}
     }
   }
 
@@ -890,14 +890,14 @@
   }
 
   function invalidateBlockCache(blockId) {
-    const block = (SFH.state.state.conversation?.blocks || []).find(item => item.id === blockId);
+    const block = (TMF.state.state.conversation?.blocks || []).find(item => item.id === blockId);
     if (block) cardHtmlCache.delete(block);
   }
 
   // Lightweight streaming update: patch only the card(s) affected by this
   // Block instead of recomputing every chain/card on each stream frame.
   function updateStreamBlock(blockId) {
-    const conv = SFH.state.state.conversation;
+    const conv = TMF.state.state.conversation;
     const allBlocks = conv?.blocks || [];
     const block = allBlocks.find(item => item.id === blockId);
     if (!block) return false;
@@ -928,7 +928,7 @@
 
   function selectChain(chainId, { keepSelection = false, reqId = '' } = {}) {
     if (!chainId) return false;
-    const conv = SFH.state.state.conversation;
+    const conv = TMF.state.state.conversation;
     const convId = conv?.id || '';
     if (!convId) return false;
     const chains = chainsOf(conv.blocks || []);
@@ -941,7 +941,7 @@
       const req = requirementForBlock(reqs, conv.blocks || [], chainId);
       if (req) targetReqId = req.id;
     }
-    if (!keepSelection) SFH.state.clearSelection();
+    if (!keepSelection) TMF.state.clearSelection();
     selectedChainByConv.set(convId, resolved);
     selectedChainId = resolved;
     if (targetReqId) {
@@ -954,8 +954,8 @@
 
   function selectReq(reqId) {
     if (!reqId) return false;
-    const convId = SFH.state.state.conversation?.id || '';
-    SFH.state.clearSelection();
+    const convId = TMF.state.state.conversation?.id || '';
+    TMF.state.clearSelection();
     if (convId) selectedReqByChain.set(`${convId}:${selectedChainId}`, reqId);
     selectedReqId = reqId;
     render({ reqId });
@@ -973,12 +973,12 @@
     updateFloatingToolbar();
   }
   function floatingNodeToolbar(block) {
-    if (!block || !SFH.nodeCard?.toolbarHtml) return '';
+    if (!block || !TMF.nodeCard?.toolbarHtml) return '';
     if (block.inputMeta?.optimistic || block.inputMeta?.virtual) return '';
-    return SFH.nodeCard.toolbarHtml(block) || '';
+    return TMF.nodeCard.toolbarHtml(block) || '';
   }
   function updateFloatingToolbar() {
-    const state = SFH.state.state;
+    const state = TMF.state.state;
     const blocks = state.conversation?.blocks || [];
     let target = null;
     if (auxSelectedId) target = blocks.find(block => block.id === auxSelectedId) || null;
@@ -994,7 +994,7 @@
       delete floatingToolbarEl.dataset.blockId;
       if (floatingToolbarSig !== 'idle') {
         floatingToolbarSig = 'idle';
-        floatingToolbarEl.innerHTML = SFH.nodeCard?.idleToolbarHtml ? SFH.nodeCard.idleToolbarHtml() : '';
+        floatingToolbarEl.innerHTML = TMF.nodeCard?.idleToolbarHtml ? TMF.nodeCard.idleToolbarHtml() : '';
       }
       floatingToolbarEl.classList.add('active', 'idle');
       return;
@@ -1019,7 +1019,7 @@
     const ownerId = floatingToolbarEl.dataset.blockId || '';
     if (btn.hasAttribute('data-new-chain')) callbacks.onNewChain?.();
     else if (btn.dataset.stopBackground) callbacks.onStopBackground?.(btn.dataset.stopBackground);
-    else if (btn.dataset.expandGroup) SFH.groupUi?.toggle?.(btn.dataset.expandGroup);
+    else if (btn.dataset.expandGroup) TMF.groupUi?.toggle?.(btn.dataset.expandGroup);
     else if (btn.dataset.blockControl === 'fork') openFork(ownerId);
     else if (btn.dataset.blockControl) callbacks.onBlockControl(ownerId, btn.dataset.blockControl);
     else if (btn.dataset.openWorktree) callbacks.onOpenWorktree(btn.dataset.openWorktree || ownerId);
@@ -1038,7 +1038,7 @@
   }
   function forkSourceId(blockId) {
     const blocks = allBlocksOfActive();
-    const selected = blockId ? (blocks.find(item => item.id === blockId) || SFH.state.blockById(blockId)) : null;
+    const selected = blockId ? (blocks.find(item => item.id === blockId) || TMF.state.blockById(blockId)) : null;
     if (selected && selected.kind !== 'agent' && selected.kind !== 'background') return selected.id;
     const tailId = activeTailId();
     if (tailId) return tailId;
@@ -1047,14 +1047,14 @@
   }
   function openFork(blockId) {
     const sourceId = forkSourceId(blockId);
-    const block = sourceId ? (allBlocksOfActive().find(item => item.id === sourceId) || SFH.state.blockById(sourceId)) : null;
+    const block = sourceId ? (allBlocksOfActive().find(item => item.id === sourceId) || TMF.state.blockById(sourceId)) : null;
     if (!block || block.kind === 'agent' || block.kind === 'background') {
       callbacks.onToast?.('No node available to fork', 'error');
       return;
     }
     forkBlockId = block.id;
     const branch = block.inputMeta?.worktreeBranch || '';
-    forkChipEl.textContent = `Source: ${SFH.nodeCard.cleanInline(block.inputMeta?.question || block.inputMeta?.title || block.input || '') || block.id}${branch ? ` · ${branch}` : ''}`;
+    forkChipEl.textContent = `Source: ${TMF.nodeCard.cleanInline(block.inputMeta?.question || block.inputMeta?.title || block.input || '') || block.id}${branch ? ` · ${branch}` : ''}`;
     forkInputEl.value = '';
     forkBoxEl.hidden = false;
     setTimeout(() => forkInputEl.focus(), 20);
@@ -1069,7 +1069,7 @@
     if (!forkBlockId) return;
     forkCreateBtn.disabled = true;
     try {
-      const res = await SFH.api.forkBlock(forkBlockId, text);
+      const res = await TMF.api.forkBlock(forkBlockId, text);
       closeFork();
       callbacks.onTaskForked?.(res);
     } catch (error) {
@@ -1098,7 +1098,7 @@
     if (block?.kind === 'group') {
       ev.preventDefault();
       ev.stopPropagation();
-      SFH.state.setSelection([blockId], blockId);
+      TMF.state.setSelection([blockId], blockId);
       for (const el of listEl.querySelectorAll('.chain-card.selected')) el.classList.remove('selected');
       card.classList.add('selected');
       clearAuxSelection();
@@ -1142,9 +1142,9 @@
     const block = allBlocksOfActive().find(item => item.id === card.dataset.blockId);
     if (!block) return;
     ev.dataTransfer.effectAllowed = 'copy';
-    const payload = JSON.stringify({ blockId: block.id, conversationId: block.conversationId || SFH.state.state.conversation?.id || '' });
+    const payload = JSON.stringify({ blockId: block.id, conversationId: block.conversationId || TMF.state.state.conversation?.id || '' });
     ev.dataTransfer.setData('text/plain', payload);
-    ev.dataTransfer.setData('application/x-sfh-block', payload);
+    ev.dataTransfer.setData('application/x-tmf-block', payload);
     card.classList.add('dragging');
   });
   listEl.addEventListener('dragend', ev => {
@@ -1154,7 +1154,7 @@
   chainHeadBtn?.addEventListener('click', ev => {
     if (ev.target.closest?.('#sb-trigger')) return;
     ev.stopPropagation();
-    try { SFH.sandbox?.close?.(); } catch (_) {}
+    try { TMF.sandbox?.close?.(); } catch (_) {}
     setChainPopover(!chainPopoverOpen);
   });
   function cycleChain(direction) {
@@ -1194,7 +1194,7 @@
     if (ev.key !== 'Enter' && ev.key !== ' ') return;
     ev.preventDefault();
     ev.stopPropagation();
-    try { SFH.sandbox?.close?.(); } catch (_) {}
+    try { TMF.sandbox?.close?.(); } catch (_) {}
     setChainPopover(!chainPopoverOpen);
   });
   reqFilterBtn?.addEventListener('click', ev => {
@@ -1292,7 +1292,7 @@
   }
   function highlightBlock(blockId, { scroll = true, center = false } = {}) {
     if (!blockId) return false;
-    const conv = SFH.state.state.conversation;
+    const conv = TMF.state.state.conversation;
     const allBlocks = conv?.blocks || [];
     const block = allBlocks.find(item => item.id === blockId);
     if (!block) return false;
@@ -1335,7 +1335,7 @@
   }
   function openReportFor(blockId) {
     if (!blockId) return false;
-    const block = (SFH.state.state.conversation?.blocks || []).find(item => item.id === blockId);
+    const block = (TMF.state.state.conversation?.blocks || []).find(item => item.id === blockId);
     if (!block || block.kind !== 'task' || !String(block.result || '').trim()) return false;
     callbacks.onOpenReport(blockId);
     return true;
@@ -1371,7 +1371,7 @@
   function initChainResizer() {
     let saved = CHAIN_DEFAULT;
     try {
-      const raw = Number(localStorage.getItem('sfh.chainWidth'));
+      const raw = Number(localStorage.getItem('tmf.chainWidth'));
       if (Number.isFinite(raw) && raw > 0) saved = raw;
     } catch (_) {}
     applyChainWidth(saved);
@@ -1399,14 +1399,14 @@
       drag = null;
       document.body.classList.remove('chain-resizing');
       try { chainResizerEl.releasePointerCapture(ev.pointerId); } catch (_) {}
-      try { localStorage.setItem('sfh.chainWidth', String(chainWidth)); } catch (_) {}
+      try { localStorage.setItem('tmf.chainWidth', String(chainWidth)); } catch (_) {}
       notifyChainResize();
     };
     chainResizerEl.addEventListener('pointerup', endResize);
     chainResizerEl.addEventListener('pointercancel', endResize);
     chainResizerEl.addEventListener('dblclick', () => {
       applyChainWidth(CHAIN_DEFAULT);
-      try { localStorage.setItem('sfh.chainWidth', String(chainWidth)); } catch (_) {}
+      try { localStorage.setItem('tmf.chainWidth', String(chainWidth)); } catch (_) {}
       notifyChainResize();
     });
     window.addEventListener('resize', () => { applyChainWidth(chainWidth); });
@@ -1422,7 +1422,7 @@
   function restoreView() { return true; }
   function releaseStackSheet() {}
 
-  SFH.canvas = {
+  TMF.canvas = {
     configure,
     render,
     updateStreamBlock,

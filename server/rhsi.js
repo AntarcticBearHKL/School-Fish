@@ -1,6 +1,6 @@
 'use strict';
 
-// RHSI is SchoolFish's self-inspection project. Its workspace is the SchoolFish install
+// RHSI is Too Many Fish's self-inspection project. Its workspace is the Too Many Fish install
 // root, and every normal project gets a paired RHSI task. RHSI conversations
 // carry a scope: 'global' or a normal project id.
 const path = require('node:path');

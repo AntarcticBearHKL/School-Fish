@@ -169,7 +169,7 @@ function createProject({ name, directories } = {}) {
   return getProject(pid);
 }
 
-// RHSI is a fixed, system-managed project whose directory is the SFH install
+// RHSI is a fixed, system-managed project whose directory is the TMF install
 // root so it can inspect and modify the harness itself.
 function createRhsiProject({ name = 'RHSI', directories = [] } = {}) {
   const db = getDb();

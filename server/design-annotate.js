@@ -5,8 +5,8 @@
 // the parent window about the selection (text, CSS selector and viewport rect)
 // so the parent can attach an annotation to the review feedback.
 const ANNOTATE_SCRIPT = `(function () {
-  if (window.__sfhDesignAnnotate) return;
-  window.__sfhDesignAnnotate = true;
+  if (window.__tmfDesignAnnotate) return;
+  window.__tmfDesignAnnotate = true;
   function cssEscape(value) {
     var text = String(value == null ? '' : value);
     if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(text);
@@ -47,7 +47,7 @@ const ANNOTATE_SCRIPT = `(function () {
     if (!el) return;
     try {
       window.parent.postMessage({
-        source: 'sfh-design-annotation',
+        source: 'tmf-design-annotation',
         type: 'selection',
         text: text.slice(0, 600),
         selector: selectorFor(el).slice(0, 500),
@@ -63,7 +63,7 @@ const ANNOTATE_SCRIPT = `(function () {
   document.addEventListener('mouseup', function () { setTimeout(reportSelection, 10); });
   document.addEventListener('keyup', function (ev) { if (ev && ev.shiftKey) setTimeout(reportSelection, 10); });
   window.addEventListener('message', function (ev) {
-    if (ev && ev.data && ev.data.type === 'sfh-design-clear-selection') {
+    if (ev && ev.data && ev.data.type === 'tmf-design-clear-selection') {
       try { window.getSelection().removeAllRanges(); } catch (_) {}
     }
   });
@@ -76,15 +76,15 @@ const ANNOTATE_SCRIPT = `(function () {
 // window. Normal left/right clicks and plain wheel scrolling stay inside the
 // HTML page unchanged.
 const BRIDGE_SCRIPT = `(function () {
-  if (window.__sfhDesignBridge) return;
-  window.__sfhDesignBridge = true;
+  if (window.__tmfDesignBridge) return;
+  window.__tmfDesignBridge = true;
   function post(type, ev, extra) {
     try {
       var source = ev || {};
       var clientX = Number(source.clientX) || 0;
       var clientY = Number(source.clientY) || 0;
       var msg = {
-        source: 'sfh-design-bridge',
+        source: 'tmf-design-bridge',
         type: type,
         screenX: Number(source.screenX) || 0,
         screenY: Number(source.screenY) || 0,
@@ -227,14 +227,14 @@ function injectScript(html, content, marker) {
 }
 
 function injectAnnotationScript(html) {
-  return injectScript(html, ANNOTATE_SCRIPT, 'data-sfh-design-annotate');
+  return injectScript(html, ANNOTATE_SCRIPT, 'data-tmf-design-annotate');
 }
 
 function injectDesignScripts(html, options = {}) {
   const bridge = options.bridge === true || options.annotate === true;
   const annotate = options.annotate === true;
   let out = String(html || '');
-  if (bridge) out = injectScript(out, BRIDGE_SCRIPT, 'data-sfh-design-bridge');
+  if (bridge) out = injectScript(out, BRIDGE_SCRIPT, 'data-tmf-design-bridge');
   if (annotate) out = injectAnnotationScript(out);
   return out;
 }

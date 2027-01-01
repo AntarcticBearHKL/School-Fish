@@ -1,10 +1,10 @@
 'use strict';
 
 (function () {
-  const SFH = (window.SFH = window.SFH || {});
-  const S = SFH.state.state;
-  const api = SFH.api;
-  const dom = SFH.dom;
+  const TMF = (window.TMF = window.TMF || {});
+  const S = TMF.state.state;
+  const api = TMF.api;
+  const dom = TMF.dom;
 
   const overlay = document.getElementById('modal-overlay');
   const spaceOverlay = document.getElementById('space-overlay');
@@ -38,16 +38,16 @@
     return view === 'goals' ? 'goals' : view === 'backgrounds' ? 'backgrounds' : 'canvas';
   }
   try {
-    const savedView = localStorage.getItem('sfh.mainView');
+    const savedView = localStorage.getItem('tmf.mainView');
     if (savedView === 'canvas' || savedView === 'goals' || savedView === 'backgrounds') mainView = savedView;
   } catch (_) { mainView = 'canvas'; }
   function syncGoalView() {
-    try { SFH.goalView?.sync?.(); } catch (_) {}
-    try { SFH.backgroundView?.sync?.(); } catch (_) {}
+    try { TMF.goalView?.sync?.(); } catch (_) {}
+    try { TMF.backgroundView?.sync?.(); } catch (_) {}
   }
   function setMainView(view) {
     mainView = normalizeMainView(view);
-    try { localStorage.setItem('sfh.mainView', mainView); } catch (_) {}
+    try { localStorage.setItem('tmf.mainView', mainView); } catch (_) {}
     spaceTargetEl?.querySelectorAll('[data-space-view]').forEach(btn => {
       const on = btn.dataset.spaceView === mainView;
       btn.classList.toggle('on', on);
@@ -58,10 +58,10 @@
     boardPanel?.classList.toggle('background-view-on', mainView === 'backgrounds');
     const boardSurface = document.getElementById('board-surface');
     if (boardSurface) boardSurface.hidden = mainView !== 'canvas';
-    SFH.goalView?.setVisible?.(mainView === 'goals');
-    SFH.backgroundView?.setVisible?.(mainView === 'backgrounds');
-    if (mainView === 'goals') SFH.goalView?.render?.();
-    if (mainView === 'backgrounds') SFH.backgroundView?.render?.();
+    TMF.goalView?.setVisible?.(mainView === 'goals');
+    TMF.backgroundView?.setVisible?.(mainView === 'backgrounds');
+    if (mainView === 'goals') TMF.goalView?.render?.();
+    if (mainView === 'backgrounds') TMF.backgroundView?.render?.();
     if (spaceError) spaceError.textContent = '';
   }
 
@@ -84,12 +84,12 @@
       skills: [],
       tools: [],
       sender: { kind: 'user', name: 'User' },
-      inputMeta: { optimistic: true, requirement: true, question: text, title: SFH.nodeCard.firstLine(text, 32) || 'Processing' },
+      inputMeta: { optimistic: true, requirement: true, question: text, title: TMF.nodeCard.firstLine(text, 32) || 'Processing' },
     };
   }
   function removeOptimisticBlock(id) {
     if (!id) return;
-    for (const conv of [S.conversation, SFH.state.state.conversation]) {
+    for (const conv of [S.conversation, TMF.state.state.conversation]) {
       if (!conv || !Array.isArray(conv.blocks)) continue;
       const index = conv.blocks.findIndex(block => block.id === id);
       if (index >= 0) conv.blocks.splice(index, 1);
@@ -231,22 +231,22 @@
     }
     if (target.type === 'design_review') {
       setMainView('canvas');
-      SFH.board?.refresh?.();
+      TMF.board?.refresh?.();
     }
-    if (S.conversation?.id === target.conversationId && SFH.state.blockById(target.blockId)) {
-      SFH.state.setSelection([target.blockId], target.blockId);
-      SFH.canvas.render();
-      SFH.questionDrawer.render();
+    if (S.conversation?.id === target.conversationId && TMF.state.blockById(target.blockId)) {
+      TMF.state.setSelection([target.blockId], target.blockId);
+      TMF.canvas.render();
+      TMF.questionDrawer.render();
     }
     refreshPending();
   }
 
   function saveActive() {
     try {
-      if (S.activeConversationId) localStorage.setItem('sfh.activeConversation', S.activeConversationId);
-      else localStorage.removeItem('sfh.activeConversation');
-      if (S.activeProjectId) localStorage.setItem('sfh.activeProject', S.activeProjectId);
-      else localStorage.removeItem('sfh.activeProject');
+      if (S.activeConversationId) localStorage.setItem('tmf.activeConversation', S.activeConversationId);
+      else localStorage.removeItem('tmf.activeConversation');
+      if (S.activeProjectId) localStorage.setItem('tmf.activeProject', S.activeProjectId);
+      else localStorage.removeItem('tmf.activeProject');
     } catch (_) {}
   }
 
@@ -281,11 +281,11 @@
   function closeAutomationView() {
     if (!S.automationActive) return;
     S.automationActive = false;
-    SFH.automation?.close?.();
+    TMF.automation?.close?.();
   }
 
   function openAutomation() {
-    SFH.automation?.open?.();
+    TMF.automation?.open?.();
   }
 
   async function refreshProjects() {
@@ -297,8 +297,8 @@
         conversationCache.delete(S.activeConversationId);
         S.activeConversationId = null;
         S.conversation = null;
-        SFH.state.setConversation(null);
-        SFH.canvas.resetView();
+        TMF.state.setConversation(null);
+        TMF.canvas.resetView();
       } else if (matched && S.conversation) {
         S.conversation.title = matched.root.title;
         S.conversation.status = matched.root.requirementStatus || S.conversation.status;
@@ -309,10 +309,10 @@
         S.activeProjectId = matched?.project?.id || normal[0]?.id || S.projects[0]?.id || null;
       }
       saveActive();
-      SFH.sidebar.render();
-      SFH.automation?.onProjectsChanged?.();
-      SFH.canvas.render();
-      SFH.questionDrawer.render();
+      TMF.sidebar.render();
+      TMF.automation?.onProjectsChanged?.();
+      TMF.canvas.render();
+      TMF.questionDrawer.render();
       syncGoalView();
     } catch (error) { toast(error.message); }
   }
@@ -347,10 +347,10 @@
     S.activeProjectId = conv.projectId;
     saveActive();
     cacheConversation(conv);
-    SFH.state.setConversation(conv);
-    SFH.sidebar.render();
-    SFH.canvas.render();
-    SFH.questionDrawer.render();
+    TMF.state.setConversation(conv);
+    TMF.sidebar.render();
+    TMF.canvas.render();
+    TMF.questionDrawer.render();
     if (previousProjectId !== conv.projectId) syncGoalView();
   }
 
@@ -378,7 +378,7 @@
       const conv = res?.conversation;
       if (!conv) return;
       if (!cached || conversationRevision(conv) !== cachedRevision) applyActiveConversation(conv);
-      SFH.perf?.event?.('task-open', performance.now() - startedAt, {
+      TMF.perf?.event?.('task-open', performance.now() - startedAt, {
         conversationId,
         blocks: Array.isArray(conv.blocks) ? conv.blocks.length : 0,
         cached: !!cached,
@@ -394,17 +394,17 @@
   function replaceConversation(conversation) {
     if (!conversation) return;
     cacheConversation(conversation);
-    SFH.state.setConversation(conversation);
-    SFH.sidebar.render();
-    SFH.canvas.render();
-    SFH.questionDrawer.render();
+    TMF.state.setConversation(conversation);
+    TMF.sidebar.render();
+    TMF.canvas.render();
+    TMF.questionDrawer.render();
   }
 
   async function switchToTask(conversationId, blockId = '') {
     if (!conversationId) return;
     if (conversationId !== S.activeConversationId) await selectConversation(conversationId);
     if (blockId) {
-      requestAnimationFrame(() => SFH.canvas.highlightBlock(blockId, { scroll: true, center: true }));
+      requestAnimationFrame(() => TMF.canvas.highlightBlock(blockId, { scroll: true, center: true }));
     }
   }
 
@@ -420,15 +420,15 @@
     S.activeConversationId = res.conversation.id;
     S.activeProjectId = res.conversation.projectId;
     cacheConversation(res.conversation);
-    SFH.state.setConversation(res.conversation);
-    if (res.block?.id) SFH.state.setSelection([res.block.id], res.block.id);
-    else SFH.state.clearSelection();
+    TMF.state.setConversation(res.conversation);
+    if (res.block?.id) TMF.state.setSelection([res.block.id], res.block.id);
+    else TMF.state.clearSelection();
     saveActive();
-    SFH.sidebar.render();
-    SFH.canvas.render();
-    SFH.questionDrawer.render();
+    TMF.sidebar.render();
+    TMF.canvas.render();
+    TMF.questionDrawer.render();
     if (previousProjectId !== res.conversation.projectId) syncGoalView();
-    if (res.block?.id) requestAnimationFrame(() => SFH.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
+    if (res.block?.id) requestAnimationFrame(() => TMF.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
     toast('Forked workspace created', 'success');
   }
 
@@ -437,13 +437,13 @@
     if (Array.isArray(res.projects)) S.projects = res.projects;
     if (res.conversation && S.conversation?.id === res.conversation.id) {
       cacheConversation(res.conversation);
-      SFH.state.setConversation(res.conversation);
+      TMF.state.setConversation(res.conversation);
     }
-    SFH.sidebar.render();
-    SFH.canvas.render();
-    SFH.questionDrawer.render();
+    TMF.sidebar.render();
+    TMF.canvas.render();
+    TMF.questionDrawer.render();
     if (res.block?.id && res.conversation?.id === S.activeConversationId) {
-      requestAnimationFrame(() => SFH.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
+      requestAnimationFrame(() => TMF.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
     }
   }
 
@@ -452,8 +452,8 @@
     if (!blockId) return;
     const conv = S.conversation;
     const payload = { blockId, conversationId: conv?.id || '', projectId: conv?.projectId || S.activeProjectId || '' };
-    if (window.sfh?.openCompactWindow) {
-      window.sfh.openCompactWindow(payload).catch(() => {});
+    if (window.tmf?.openCompactWindow) {
+      window.tmf.openCompactWindow(payload).catch(() => {});
       return;
     }
     const q = `blockId=${encodeURIComponent(blockId)}&conversationId=${encodeURIComponent(payload.conversationId)}&projectId=${encodeURIComponent(payload.projectId)}`;
@@ -474,7 +474,7 @@
     let conv = activeConv && (!conversationIdOverride || activeConv.id === conversationIdOverride) ? activeConv : null;
     let block = conv ? (conv.blocks || []).find(item => item.id === blockId) || null : null;
     if (!block && activeConv && activeConv.id === (conversationIdOverride || activeConv.id)) {
-      block = SFH.state.blockById(blockId) || null;
+      block = TMF.state.blockById(blockId) || null;
       if (block) conv = conv || activeConv;
     }
     if (block?.kind === 'compact') { openCompactWindow(blockId); return; }
@@ -491,8 +491,8 @@
         conversation: { id: conv.id, projectId: conv.projectId || null, title: conv.title || '', status: conv.status || '', skillVersions: conv.skillVersions || {} },
       } : null,
     };
-    if (window.sfh?.openBlockWindow) {
-      window.sfh.openBlockWindow(payload).catch(() => {});
+    if (window.tmf?.openBlockWindow) {
+      window.tmf.openBlockWindow(payload).catch(() => {});
       return;
     }
     const q = `window=block&blockId=${encodeURIComponent(payload.blockId)}&conversationId=${encodeURIComponent(payload.conversationId)}&projectId=${encodeURIComponent(payload.projectId)}`;
@@ -501,8 +501,8 @@
 
   async function openWorktreeFolder(blockId) {
     if (!blockId) return;
-    if (window.sfh?.openWorktreeFolder) {
-      const res = await window.sfh.openWorktreeFolder({ blockId }).catch(error => ({ ok: false, error: error?.message || String(error) }));
+    if (window.tmf?.openWorktreeFolder) {
+      const res = await window.tmf.openWorktreeFolder({ blockId }).catch(error => ({ ok: false, error: error?.message || String(error) }));
       if (res && res.ok === false) toast(res.error || 'Failed to open chain worktree folder');
       return;
     }
@@ -530,8 +530,8 @@
       }
     }
     if (!path) { toast('Failed to read workspace directory'); return; }
-    if (window.sfh?.openWorktreePath) {
-      const res = await window.sfh.openWorktreePath({ path }).catch(error => ({ ok: false, error: error?.message || String(error) }));
+    if (window.tmf?.openWorktreePath) {
+      const res = await window.tmf.openWorktreePath({ path }).catch(error => ({ ok: false, error: error?.message || String(error) }));
       if (res && res.ok === false) toast(res.error || 'Failed to open workspace folder');
       return;
     }
@@ -540,10 +540,10 @@
 
   function openReportWindow(blockId) {
     if (!blockId) return;
-    const block = SFH.state.blockById(blockId);
+    const block = TMF.state.blockById(blockId);
     const payload = { blockId, seed: block ? { block: { id: block.id, result: block.result || '' } } : null };
-    if (window.sfh?.openReportWindow) {
-      window.sfh.openReportWindow(payload).catch(() => {});
+    if (window.tmf?.openReportWindow) {
+      window.tmf.openReportWindow(payload).catch(() => {});
       return;
     }
     window.open(`/window.html?window=report&blockId=${encodeURIComponent(blockId)}`, '_blank', 'popup=yes,width=860,height=720');
@@ -552,8 +552,8 @@
   function openWorkMemoryWindow(projectId) {
     const pid = projectId || currentProjectId();
     if (!pid) return;
-    if (window.sfh?.openWorkMemoryWindow) {
-      window.sfh.openWorkMemoryWindow({ projectId: pid }).catch(() => {});
+    if (window.tmf?.openWorkMemoryWindow) {
+      window.tmf.openWorkMemoryWindow({ projectId: pid }).catch(() => {});
       return;
     }
     window.open(`/window.html?window=work-memory&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=980,height=680');
@@ -562,8 +562,8 @@
   function openGoalBoardWindow(projectId) {
     const pid = projectId || currentProjectId();
     if (!pid) return;
-    if (window.sfh?.openGoalBoardWindow) {
-      window.sfh.openGoalBoardWindow({ projectId: pid }).catch(() => {});
+    if (window.tmf?.openGoalBoardWindow) {
+      window.tmf.openGoalBoardWindow({ projectId: pid }).catch(() => {});
       return;
     }
     window.open(`/window.html?window=goal-board&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=860,height=760');
@@ -572,8 +572,8 @@
   function openEnvWindow(projectId) {
     const pid = projectId || S.conversation?.projectId || currentProjectId();
     if (!pid) return;
-    if (window.sfh?.openEnvWindow) {
-      window.sfh.openEnvWindow({ projectId: pid }).catch(() => {});
+    if (window.tmf?.openEnvWindow) {
+      window.tmf.openEnvWindow({ projectId: pid }).catch(() => {});
       return;
     }
     window.open(`/window.html?window=env&projectId=${encodeURIComponent(pid)}`, '_blank', 'popup=yes,width=620,height=360');
@@ -585,8 +585,8 @@
   function openAgentConfigWindow(agentId = 'worker', projectId = '') {
     const id = String(agentId || 'worker').trim() || 'worker';
     const pid = String(projectId || '').trim();
-    if (window.sfh?.openAgentConfigWindow) {
-      window.sfh.openAgentConfigWindow(pid ? { agentId: id, projectId: pid } : { agentId: id, scope: 'system' }).catch(() => {});
+    if (window.tmf?.openAgentConfigWindow) {
+      window.tmf.openAgentConfigWindow(pid ? { agentId: id, projectId: pid } : { agentId: id, scope: 'system' }).catch(() => {});
       return;
     }
     const q = new URLSearchParams({ window: 'agent-config', agentId: id });
@@ -597,8 +597,8 @@
 
   function openAuxWindow(kind) {
     const method = { tools: 'openToolsWindow', provider: 'openProviderWindow', settings: 'openSettingsWindow' }[kind];
-    if (method && window.sfh?.[method]) {
-      window.sfh[method]().catch(() => {});
+    if (method && window.tmf?.[method]) {
+      window.tmf[method]().catch(() => {});
       return;
     }
     if (kind === 'provider') {
@@ -618,36 +618,36 @@
     // Show a skeleton row immediately inside the matching project instead of
     // hijacking the whole window. The real row replaces it only after the
     // workspace clone, branch and Main Chain are ready.
-    SFH.sidebar.setWorkspacePending(pid, true);
+    TMF.sidebar.setWorkspacePending(pid, true);
     const seq = ++conversationSelectSeq;
     closeAutomationView();
     try {
       const res = await api.createTask(pid, agentId ? { agentId } : {});
       if (seq !== conversationSelectSeq) {
-        SFH.sidebar.clearWorkspacePending(pid);
+        TMF.sidebar.clearWorkspacePending(pid);
         await refreshProjects();
         return;
       }
-      SFH.sidebar.clearWorkspacePending(pid, { render: false });
+      TMF.sidebar.clearWorkspacePending(pid, { render: false });
       S.projects = res.projects || S.projects;
       S.activeProjectId = res.conversation.projectId;
       S.activeConversationId = res.conversation.id;
-      SFH.state.setConversation(res.conversation);
-      SFH.state.clearSelection();
+      TMF.state.setConversation(res.conversation);
+      TMF.state.clearSelection();
       saveActive();
-      SFH.sidebar.render();
-      SFH.canvas.resetView();
-      SFH.canvas.render();
-      SFH.questionDrawer.render();
+      TMF.sidebar.render();
+      TMF.canvas.resetView();
+      TMF.canvas.render();
+      TMF.questionDrawer.render();
       syncGoalView();
       if (agentName) toast(`${agentName} created a new chain`, 'success');
       else toast(`Created ${res.conversation.title || 'workspace'}`, 'success');
     } catch (error) {
-      SFH.sidebar.clearWorkspacePending(pid);
+      TMF.sidebar.clearWorkspacePending(pid);
       toast(error.message || 'Failed to create workspace');
     } finally {
       workspaceCreateBusy = false;
-      SFH.sidebar.clearWorkspacePending(pid, { render: false });
+      TMF.sidebar.clearWorkspacePending(pid, { render: false });
     }
   }
 
@@ -670,13 +670,13 @@
       S.projects = res.projects || S.projects;
       S.activeProjectId = conv.projectId || currentProjectId();
       S.activeConversationId = conv.id;
-      SFH.state.setConversation(res.conversation);
-      if (res.block?.id) SFH.state.setSelection([res.block.id], res.block.id);
+      TMF.state.setConversation(res.conversation);
+      if (res.block?.id) TMF.state.setSelection([res.block.id], res.block.id);
       saveActive();
-      SFH.sidebar.render();
-      SFH.canvas.render();
-      SFH.questionDrawer.render();
-      if (res.block?.id) requestAnimationFrame(() => SFH.canvas.highlightBlock(res.block.id, { scroll: true }));
+      TMF.sidebar.render();
+      TMF.canvas.render();
+      TMF.questionDrawer.render();
+      if (res.block?.id) requestAnimationFrame(() => TMF.canvas.highlightBlock(res.block.id, { scroll: true }));
       toast('New chain created', 'success');
     } catch (error) {
       toast(error.message || 'Failed to create chain');
@@ -695,13 +695,13 @@
     try {
       const res = await api.createAgentNode(conv.id, { agentId });
       S.projects = res.projects || S.projects;
-      SFH.state.setConversation(res.conversation);
-      if (res.block?.id) SFH.state.setSelection([res.block.id], res.block.id);
+      TMF.state.setConversation(res.conversation);
+      if (res.block?.id) TMF.state.setSelection([res.block.id], res.block.id);
       saveActive();
-      SFH.sidebar.render();
-      SFH.canvas.render();
-      SFH.questionDrawer.render();
-      if (res.block?.id) requestAnimationFrame(() => SFH.canvas.highlightBlock(res.block.id, { scroll: true }));
+      TMF.sidebar.render();
+      TMF.canvas.render();
+      TMF.questionDrawer.render();
+      if (res.block?.id) requestAnimationFrame(() => TMF.canvas.highlightBlock(res.block.id, { scroll: true }));
       toast(`${agentName || 'Agent'} node added to the current canvas`, 'success');
     } catch (error) {
       toast(error.message || 'Failed to add Agent node');
@@ -749,14 +749,14 @@
         const conv = res.conversation;
         S.activeConversationId = conv.id;
         S.activeProjectId = conv.projectId;
-        SFH.state.setConversation(conv);
-        if (res.block?.id) SFH.state.setSelection([res.block.id], res.block.id);
+        TMF.state.setConversation(conv);
+        if (res.block?.id) TMF.state.setSelection([res.block.id], res.block.id);
         saveActive();
-        SFH.sidebar.render();
-        if (res.block?.id && SFH.canvas.selectChain) SFH.canvas.selectChain(res.block.id, { keepSelection: true });
-        else SFH.canvas.render();
-        SFH.questionDrawer.render();
-        if (res.block?.id) requestAnimationFrame(() => SFH.canvas.highlightBlock(res.block.id, { scroll: true, center: false }));
+        TMF.sidebar.render();
+        if (res.block?.id && TMF.canvas.selectChain) TMF.canvas.selectChain(res.block.id, { keepSelection: true });
+        else TMF.canvas.render();
+        TMF.questionDrawer.render();
+        if (res.block?.id) requestAnimationFrame(() => TMF.canvas.highlightBlock(res.block.id, { scroll: true, center: false }));
       }
       toast('Requirement submitted to goal board', 'success');
       syncGoalView();
@@ -772,23 +772,23 @@
 
   /* ---------- selection ---------- */
   function selectBlock(id, { additive = false } = {}) {
-    if (!SFH.state.blockById(id)) return;
+    if (!TMF.state.blockById(id)) return;
     if (additive) {
       const current = Array.isArray(S.selectedBlockIds) ? S.selectedBlockIds.slice() : [];
       const wasSelected = current.includes(id);
       const next = wasSelected ? current.filter(item => item !== id) : [...current, id];
       const primary = wasSelected ? (next[next.length - 1] || null) : id;
-      SFH.state.setSelection(next, primary);
-      SFH.canvas.render();
+      TMF.state.setSelection(next, primary);
+      TMF.canvas.render();
       return;
     }
-    SFH.state.setSelection([id], id);
-    SFH.canvas.render();
+    TMF.state.setSelection([id], id);
+    TMF.canvas.render();
   }
 
   function clearSelection() {
-    SFH.state.clearSelection();
-    SFH.canvas.render();
+    TMF.state.clearSelection();
+    TMF.canvas.render();
   }
 
   async function resolveBlock(blockId, payload) {
@@ -810,14 +810,14 @@
     if (!S.conversation || conversationId !== S.conversation.id) {
       if (Array.isArray(result.projects)) {
         S.projects = result.projects;
-        SFH.state.replaceProjectList(S.projects);
-        SFH.sidebar.render();
+        TMF.state.replaceProjectList(S.projects);
+        TMF.sidebar.render();
       }
       return;
     }
     if (Array.isArray(result.projects)) {
       S.projects = result.projects;
-      SFH.state.replaceProjectList(S.projects);
+      TMF.state.replaceProjectList(S.projects);
     }
     let conversation = result.conversation;
     if (!conversation) {
@@ -830,7 +830,7 @@
 
   async function deleteNode(blockId) {
     if (!blockId) return;
-    const target = SFH.state.blockById(blockId);
+    const target = TMF.state.blockById(blockId);
     if (!target) return;
     try {
       const res = await api.deleteBlock(blockId);
@@ -866,9 +866,9 @@
   }
 
   function openNodeContextMenu(nodeId, x, y) {
-    const block = SFH.state.blockById(nodeId);
+    const block = TMF.state.blockById(nodeId);
     if (!block || block.kind === 'agent') return;
-    SFH.contextmenu.open([
+    TMF.contextmenu.open([
       {
         label: 'Delete',
         icon: dom.ICONS.trash,
@@ -882,7 +882,7 @@
   function handleProjectsPayload(event) {
     const activeIdBefore = S.activeConversationId;
     const hadConversation = !!S.conversation;
-    SFH.state.replaceProjectList(event.projects || []);
+    TMF.state.replaceProjectList(event.projects || []);
     let conversationChanged = false;
     const matched = S.activeConversationId ? findRootInProjects(S.activeConversationId) : null;
     if (matched && S.conversation) {
@@ -906,14 +906,14 @@
         || (S.projects || []).find(item => item.kind !== 'rhsi' && (item.roots || []).length)
         || (S.projects || []).find(item => (item.roots || []).length);
       const pick = project ? pickPreferredRoot(project) : null;
-      SFH.sidebar.render();
-      SFH.automation?.onProjectsChanged?.();
+      TMF.sidebar.render();
+      TMF.automation?.onProjectsChanged?.();
       syncGoalView();
       if (pick) selectConversation(pick.id);
       return { skipCanvas: true, canvas: false, drawer: false };
     }
-    SFH.sidebar.render();
-    SFH.automation?.onProjectsChanged?.();
+    TMF.sidebar.render();
+    TMF.automation?.onProjectsChanged?.();
     syncGoalView();
     return { skipCanvas: false, canvas: conversationChanged, drawer: conversationChanged };
   }
@@ -943,38 +943,38 @@
       // Streaming only patches the changed card(s), never the whole chain panel.
       // On a full repaint, invalidate the mutated Block's cached card instead.
       for (const id of streamIds) {
-        if (fullCanvas) SFH.canvas.invalidateBlock?.(id);
-        else SFH.canvas.updateStreamBlock?.(id);
+        if (fullCanvas) TMF.canvas.invalidateBlock?.(id);
+        else TMF.canvas.updateStreamBlock?.(id);
       }
     }
     if (fullCanvas) {
-      SFH.canvas.render();
-      SFH.questionDrawer.render();
+      TMF.canvas.render();
+      TMF.questionDrawer.render();
       return;
     }
-    if (drawer) SFH.questionDrawer.render();
+    if (drawer) TMF.questionDrawer.render();
   }
 
   function startEvents() {
     if (eventSource) eventSource.close();
     eventSource = api.subscribeEvents(event => {
       if (event.type === 'block-stream') {
-        const block = S.conversation ? SFH.state.blockById(event.blockId) : null;
+        const block = S.conversation ? TMF.state.blockById(event.blockId) : null;
         if (!block) return;
-        SFH.dom.applyBlockStream(block, event);
+        TMF.dom.applyBlockStream(block, event);
         pendingStreamBlockIds.add(block.id);
         scheduleVisualFlush();
         return;
       }
-      SFH.automation?.onEvent?.(event);
-      SFH.backgroundView?.onEvent?.(event);
+      TMF.automation?.onEvent?.(event);
+      TMF.backgroundView?.onEvent?.(event);
       if (event.type === 'block') {
         const changed = event.block;
         if (changed) {
-          SFH.board?.onBlockUpdate?.(changed);
+          TMF.board?.onBlockUpdate?.(changed);
           if (['running', 'waiting', 'done', 'error', 'cancelled'].includes(changed.status)) {
             const changedProjectId = findRootInProjects(changed.conversationId)?.project?.id || '';
-            if (changedProjectId && changedProjectId === currentProjectId()) SFH.goalView?.onEvent?.(changed);
+            if (changedProjectId && changedProjectId === currentProjectId()) TMF.goalView?.onEvent?.(changed);
           }
         }
         if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
@@ -984,21 +984,21 @@
         schedulePendingRefresh();
       }
       if (event.type === 'board') {
-        SFH.board?.onBoardEvent?.(event.projectId || '');
+        TMF.board?.onBoardEvent?.(event.projectId || '');
         return;
       }
       if (event.type === 'design') {
-        if (!event.projectId || event.projectId === currentProjectId()) SFH.board?.onDesignEvent?.(event.designId || '');
+        if (!event.projectId || event.projectId === currentProjectId()) TMF.board?.onDesignEvent?.(event.designId || '');
         return;
       }
       if (event.type === 'goals') {
-        SFH.goalView?.onEvent?.(event);
+        TMF.goalView?.onEvent?.(event);
         return;
       }
       if (event.type === 'report') {
         const report = event.report || {};
         toast(`Completion report received: ${report.title || 'Requirement completion report'}`, 'success');
-        SFH.goalView?.onEvent?.(event);
+        TMF.goalView?.onEvent?.(event);
         return;
       }
       if (event.type === 'projects') {
@@ -1015,7 +1015,7 @@
           && (item.parentBlockId === block.parentBlockId || !item.parentBlockId)
           && String(item.input || '') === String(block.input || ''));
         if (temp) removeOptimisticBlock(temp.id);
-        SFH.state.upsertBlock(block);
+        TMF.state.upsertBlock(block);
         pendingFullCanvas = true;
         pendingDrawer = true;
         scheduleVisualFlush();
@@ -1023,10 +1023,10 @@
         if (!S.conversation) return;
         let changed = false;
         for (const id of event.blockIds || []) {
-          const block = SFH.state.blockById(id);
+          const block = TMF.state.blockById(id);
           if (block) {
             block.status = 'cancelled';
-            SFH.canvas.invalidateBlock?.(id);
+            TMF.canvas.invalidateBlock?.(id);
             changed = true;
           }
         }
@@ -1037,7 +1037,7 @@
         }
       } else if (event.type === 'blocks.deleted') {
         if (!S.conversation || event.conversationId !== S.conversation.id) return;
-        if (!(event.blockIds || []).some(id => SFH.state.blockById(id))) return;
+        if (!(event.blockIds || []).some(id => TMF.state.blockById(id))) return;
         applyBlockDeletion(event).catch(() => {});
       } else if (event.type === 'blocks.archived') {
         if (!S.conversation || event.conversationId !== S.conversation.id) return;
@@ -1055,13 +1055,13 @@
         const tool = event.tool || 'Tool';
         const minutes = Math.max(1, Math.round((Number(event.elapsedMs) || 0) / 60000));
         toast(`Tool "${tool}" is still waiting for your decision (waited ${minutes} min): keep waiting or terminate the tool`, 'warning');
-        SFH.questionDrawer?.render?.();
+        TMF.questionDrawer?.render?.();
       }
     });
   }
 
   /* ---------- modal callbacks ---------- */
-  SFH.modals.configure({
+  TMF.modals.configure({
     onProjectCreated: async project => {
       try {
         const res = await api.listProjects();
@@ -1069,12 +1069,12 @@
         S.activeProjectId = project.id;
         S.activeConversationId = null;
         S.conversation = null;
-        SFH.state.setConversation(null);
+        TMF.state.setConversation(null);
         saveActive();
-        SFH.sidebar.render();
-        SFH.canvas.resetView();
-        SFH.canvas.render();
-        SFH.questionDrawer.render();
+        TMF.sidebar.render();
+        TMF.canvas.resetView();
+        TMF.canvas.render();
+        TMF.questionDrawer.render();
         syncGoalView();
         toast(`Project "${project.name}" created`, 'success');
       } catch (error) { toast(error.message); }
@@ -1095,7 +1095,7 @@
       if (wasActive) {
         S.activeConversationId = null;
         S.conversation = null;
-        SFH.state.setConversation(null);
+        TMF.state.setConversation(null);
       }
       await refreshProjects();
       if (wasActive) {
@@ -1103,9 +1103,9 @@
         const pick = pickPreferredRoot(project);
         if (pick) await selectConversation(pick.id);
         else {
-          SFH.sidebar.render();
-          SFH.canvas.resetView();
-          SFH.canvas.render();
+          TMF.sidebar.render();
+          TMF.canvas.resetView();
+          TMF.canvas.render();
         }
       }
       toast('Workspace deleted', 'success');
@@ -1119,7 +1119,7 @@
       if (S.conversation && S.conversation.projectId === projectId) {
         S.activeConversationId = null;
         S.conversation = null;
-        SFH.state.setConversation(null);
+        TMF.state.setConversation(null);
       }
       await refreshProjects();
       if (activeDeleted) {
@@ -1130,9 +1130,9 @@
         const pick = pickPreferredRoot(project);
         if (pick) await selectConversation(pick.id);
         else {
-          SFH.sidebar.render();
-          SFH.canvas.resetView();
-          SFH.canvas.render();
+          TMF.sidebar.render();
+          TMF.canvas.resetView();
+          TMF.canvas.render();
         }
       }
       toast('Project deleted', 'success');
@@ -1140,10 +1140,10 @@
   });
 
   /* ---------- configure modules ---------- */
-  SFH.sidebar.configure({
+  TMF.sidebar.configure({
     onSelectConversation: id => selectConversation(id),
     onOpenAutomation: () => openAutomation(),
-    onNewProject: () => SFH.modals.openNewProject(),
+    onNewProject: () => TMF.modals.openNewProject(),
     onNewWorkspace: projectId => createTask(projectId),
     onNewTask: projectId => createTask(projectId),
     onEnv: projectId => openEnvWindow(projectId),
@@ -1169,19 +1169,19 @@
             .catch(error => toast(error.message || 'Failed to queue chain merge')),
         });
       }
-      items.push({ label: 'Publish Workspace…', icon: dom.ICONS.publish, action: () => SFH.modals.openPublishConversation(conversationId) });
+      items.push({ label: 'Publish Workspace…', icon: dom.ICONS.publish, action: () => TMF.modals.openPublishConversation(conversationId) });
       if (!isRhsi) {
         items.push({ label: 'Open workspace folder', icon: dom.ICONS.folder, action: () => openWorkspaceFolder(conversationId) });
       } else {
-        items.push({ label: 'Rename', icon: dom.ICONS.edit, action: () => SFH.modals.openRenameConversation(conversationId) });
+        items.push({ label: 'Rename', icon: dom.ICONS.edit, action: () => TMF.modals.openRenameConversation(conversationId) });
       }
-      items.push({ label: 'Delete', icon: dom.ICONS.trash, danger: true, action: () => SFH.modals.openDeleteConversation(conversationId) });
-      SFH.contextmenu.open(items, x, y);
+      items.push({ label: 'Delete', icon: dom.ICONS.trash, danger: true, action: () => TMF.modals.openDeleteConversation(conversationId) });
+      TMF.contextmenu.open(items, x, y);
     },
     onProjectContextMenu: (projectId, x, y) => {
-      SFH.contextmenu.open([
-        { label: 'Rename', icon: dom.ICONS.edit, action: () => SFH.modals.openRenameProject(projectId) },
-        { label: 'Delete', icon: dom.ICONS.trash, danger: true, action: () => SFH.modals.openDeleteProject(projectId) },
+      TMF.contextmenu.open([
+        { label: 'Rename', icon: dom.ICONS.edit, action: () => TMF.modals.openRenameProject(projectId) },
+        { label: 'Delete', icon: dom.ICONS.trash, danger: true, action: () => TMF.modals.openDeleteProject(projectId) },
       ], x, y);
     },
     onOpenProjectAgent: projectId => openAgentConfigWindow('worker', projectId),
@@ -1189,10 +1189,10 @@
     onOpenProvider: () => openAuxWindow('provider'),
     onOpenSettings: () => openAuxWindow('settings'),
   });
-  SFH.taskSwitcher?.configure({
+  TMF.taskSwitcher?.configure({
     onSwitch: id => selectConversation(id),
   });
-  SFH.canvas.configure({
+  TMF.canvas.configure({
     onSelect: (id, opts) => selectBlock(id, opts),
     onContextMenu: (id, x, y) => openNodeContextMenu(id, x, y),
     onOpen: id => openBlockWindow(id),
@@ -1202,22 +1202,22 @@
     onStopBackground: id => stopBackgroundBlock(id),
     onClearSelection: () => clearSelection(),
     onDropAgent: (agentId, agentName) => addAgentToCanvas(agentId, agentName),
-    onOpenTaskSwitcher: () => SFH.taskSwitcher?.open?.(),
+    onOpenTaskSwitcher: () => TMF.taskSwitcher?.open?.(),
     onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
     onTaskForked: res => handleTaskForked(res),
     onNewChain: () => createChain(),
     onNewQuestion: () => openSpace(),
     onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
   });
-  SFH.board?.configure({
+  TMF.board?.configure({
     onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
     onOpenBlock: (blockId, conversationId) => openBlockWindow(blockId, conversationId),
     onNoteSent: res => handleNoteSent(res),
   });
-  SFH.questionDrawer.configure({
+  TMF.questionDrawer.configure({
     onResolve: (blockId, payload) => resolveBlock(blockId, payload),
   });
-  SFH.automation?.configure({
+  TMF.automation?.configure({
     onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
     onOpenConversation: id => selectConversation(id),
   });
@@ -1248,12 +1248,12 @@
   document.addEventListener('contextmenu', ev => ev.preventDefault());
   window.addEventListener('contextmenu', ev => ev.preventDefault());
   function bindWindowControls() {
-    if (window.sfh || new URLSearchParams(location.search).get('shell') === 'electron') {
+    if (window.tmf || new URLSearchParams(location.search).get('shell') === 'electron') {
       document.body.classList.add('electron');
     }
-    document.getElementById('win-min').addEventListener('click', () => window.sfh?.minimize?.());
-    document.getElementById('win-max').addEventListener('click', () => window.sfh?.maximize?.());
-    document.getElementById('win-close').addEventListener('click', () => window.sfh?.close?.());
+    document.getElementById('win-min').addEventListener('click', () => window.tmf?.minimize?.());
+    document.getElementById('win-max').addEventListener('click', () => window.tmf?.maximize?.());
+    document.getElementById('win-close').addEventListener('click', () => window.tmf?.close?.());
     document.getElementById('win-notify')?.addEventListener('click', ev => {
       ev.stopPropagation();
       toggleNotificationCenter();
@@ -1272,13 +1272,13 @@
       closeNotificationCenter();
     });
     const syncWindowMaximized = () => {
-      if (!window.sfh?.isMaximized) return;
-      Promise.resolve(window.sfh.isMaximized()).then(maximized => {
+      if (!window.tmf?.isMaximized) return;
+      Promise.resolve(window.tmf.isMaximized()).then(maximized => {
         document.body.classList.toggle('window-maximized', !!maximized);
       }).catch(() => {});
     };
     syncWindowMaximized();
-    window.sfh?.onWindowActivity?.(syncWindowMaximized);
+    window.tmf?.onWindowActivity?.(syncWindowMaximized);
   }
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
@@ -1299,17 +1299,17 @@
   async function boot() {
     const bootStart = performance.now();
     const finishBootPerf = (extra = {}) => {
-      SFH.perf?.mark?.('boot-done');
-      SFH.perf?.paint?.('first-paint');
-      SFH.perf?.report?.({ bootMs: Math.round(performance.now() - bootStart), ...extra });
+      TMF.perf?.mark?.('boot-done');
+      TMF.perf?.paint?.('first-paint');
+      TMF.perf?.report?.({ bootMs: Math.round(performance.now() - bootStart), ...extra });
     };
-    SFH.perf?.mark?.('boot-start');
+    TMF.perf?.mark?.('boot-start');
     bindWindowControls();
     refreshPending();
     setInterval(refreshPending, 8000);
     try {
       const bootData = await api.bootstrap();
-      SFH.perf?.mark?.('bootstrap-done');
+      TMF.perf?.mark?.('bootstrap-done');
       S.projects = bootData.projects || [];
       S.agents = bootData.agents || [];
       S.skills = bootData.skills || [];
@@ -1320,8 +1320,8 @@
       let savedConversation = null;
       let savedProject = null;
       try {
-        savedConversation = localStorage.getItem('sfh.activeConversation');
-        savedProject = localStorage.getItem('sfh.activeProject');
+        savedConversation = localStorage.getItem('tmf.activeConversation');
+        savedProject = localStorage.getItem('tmf.activeProject');
       } catch (_) {}
       const saved = savedConversation ? findRootInProjects(savedConversation) : null;
       if (saved) {
@@ -1343,10 +1343,10 @@
           return;
         }
       }
-      SFH.sidebar.render();
-      SFH.canvas.resetView();
-      SFH.canvas.render();
-      SFH.questionDrawer.render();
+      TMF.sidebar.render();
+      TMF.canvas.resetView();
+      TMF.canvas.render();
+      TMF.questionDrawer.render();
       finishBootPerf();
     } catch (error) {
       console.error(error);

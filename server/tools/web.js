@@ -226,7 +226,7 @@ async function tinyfishSearch(query, max, key) {
     const init = await fetchWithTimeout('https://agent.tinyfish.ai/mcp', {
       method: 'POST',
       headers: { 'user-agent': USER_AGENT, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'sfh', version: '1.0' } } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'tmf', version: '1.0' } } }),
     });
     sessionId = init.headers.get('mcp-session-id') || '';
   }

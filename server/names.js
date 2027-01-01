@@ -3,7 +3,7 @@
 // Random, human-readable entity names: one English noun + six digits.
 // Examples: otter482913, falcon017426, harbor830552.
 // Names are stored on the entity (workspace, requirement, goal, chain) and
-// used directly as flat branch leaves: sfh/<name>. Names are unique per
+// used directly as flat branch leaves: tmf/<name>. Names are unique per
 // project across all entity kinds, so a branch name maps back to one entity.
 
 const crypto = require('node:crypto');

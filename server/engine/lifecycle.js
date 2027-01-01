@@ -161,7 +161,7 @@ function prepareThreadDependencies(block) {
     const head = gitOps.revParse(targetPath, 'HEAD');
     const tip = gitOps.revParse(targetPath, `refs/heads/${depBranch}`);
     if (tip && head && gitOps.isAncestor(targetPath, tip, head)) continue;
-    const merged = gitOps.mergeInto(targetPath, depBranch, { message: `SFH: merge prerequisite ${depId} into ${block.id}` });
+    const merged = gitOps.mergeInto(targetPath, depBranch, { message: `TMF: merge prerequisite ${depId} into ${block.id}` });
     if (!merged.ok) {
       try { gitOps.abortMerge(targetPath); } catch (_) {}
       const reason = merged.error || (Array.isArray(merged.files) && merged.files.length ? `Conflicting files: ${merged.files.join(', ')}` : 'merge failed');

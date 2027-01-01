@@ -1,6 +1,6 @@
 'use strict';
 
-// Branch names are now flat name-only leaves (sfh/<entityName>).
+// Branch names are now flat name-only leaves (tmf/<entityName>).
 // Existing installations are migrated explicitly with the release migration
 // tooling; startup no longer rewrites internal branches.
 function migrate() {

@@ -1,8 +1,8 @@
 {
-  "name": "schoolfish",
-  "productName": "SchoolFish",
+  "name": "toomanyfish",
+  "productName": "Too Many Fish",
   "version": "0.4.0",
-  "description": "SchoolFish (好多鱼) - a modular block-based agent harness",
+  "description": "Too Many Fish (好多鱼) - a modular block-based agent harness",
   "main": "src/main.js",
   "private": true,
   "license": "MIT",
@@ -10,8 +10,8 @@
     "start": "electron .",
     "dev": "electron . --dev",
     "server": "node server/index.js",
-    "gateway:serve": "node llm-gateway/bin/sfh-llm-gateway.js serve",
-    "gateway:providers": "node llm-gateway/bin/sfh-llm-gateway.js providers"
+    "gateway:serve": "node llm-gateway/bin/tmf-llm-gateway.js serve",
+    "gateway:providers": "node llm-gateway/bin/tmf-llm-gateway.js providers"
   },
   "devDependencies": {
     "electron": "^45.3.0"
