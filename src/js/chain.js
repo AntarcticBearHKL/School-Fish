@@ -52,6 +52,7 @@
     onClearSelection: () => {},
     onOpenTaskSwitcher: () => {},
     onSwitchTask: () => {},
+    onTaskForkPending: () => {},
     onTaskForked: () => {},
     onNewChain: () => {},
     onNewQuestion: () => {},
@@ -1068,6 +1069,7 @@
     if (!text) { forkInputEl.focus(); return; }
     if (!forkBlockId) return;
     forkCreateBtn.disabled = true;
+    callbacks.onTaskForkPending?.(true);
     try {
       const res = await TMF.api.forkBlock(forkBlockId, text);
       closeFork();
@@ -1076,6 +1078,7 @@
       callbacks.onToast?.(error.message || 'Failed to create forked workspace', 'error');
     } finally {
       forkCreateBtn.disabled = false;
+      callbacks.onTaskForkPending?.(false);
     }
   }
   forkCloseBtn?.addEventListener('click', closeFork);

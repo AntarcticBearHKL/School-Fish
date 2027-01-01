@@ -21,6 +21,7 @@
   let notificationsLoading = false;
   let spaceSubmitting = false;
   let workspaceCreateBusy = false;
+  let forkPendingRelease = null;
   let conversationSelectSeq = 0;
   let optimisticSeq = 0;
   let pendingItems = [];
@@ -409,12 +410,20 @@
   }
 
   function handleTaskForked(res) {
-    if (!res?.conversation) return;
+    if (!res?.conversation) {
+      const release = forkPendingRelease;
+      forkPendingRelease = null;
+      release?.();
+      return;
+    }
     conversationSelectSeq += 1;
     if (conversationFetchController) {
       try { conversationFetchController.abort(); } catch (_) {}
     }
     closeAutomationView();
+    const releaseForkPending = forkPendingRelease;
+    forkPendingRelease = null;
+    releaseForkPending?.({ render: false });
     if (Array.isArray(res.projects)) S.projects = res.projects;
     const previousProjectId = S.activeProjectId || S.conversation?.projectId || null;
     S.activeConversationId = res.conversation.id;
@@ -632,17 +641,17 @@
     // Show a skeleton row immediately inside the matching project instead of
     // hijacking the whole window. The real row replaces it only after the
     // workspace clone, branch and Main Chain are ready.
-    TMF.sidebar.setWorkspacePending(pid, true);
+    const releasePending = TMF.sidebar.beginWorkspacePending(pid, 1);
     const seq = ++conversationSelectSeq;
     closeAutomationView();
     try {
       const res = await api.createTask(pid, agentId ? { agentId } : {});
       if (seq !== conversationSelectSeq) {
-        TMF.sidebar.clearWorkspacePending(pid);
+        releasePending();
         await refreshProjects();
         return;
       }
-      TMF.sidebar.clearWorkspacePending(pid, { render: false });
+      releasePending({ render: false });
       S.projects = res.projects || S.projects;
       S.activeProjectId = res.conversation.projectId;
       S.activeConversationId = res.conversation.id;
@@ -657,11 +666,11 @@
       if (agentName) toast(`${agentName} created a new chain`, 'success');
       else toast(`Created ${res.conversation.title || 'workspace'}`, 'success');
     } catch (error) {
-      TMF.sidebar.clearWorkspacePending(pid);
+      releasePending();
       toast(error.message || 'Failed to create workspace');
     } finally {
       workspaceCreateBusy = false;
-      TMF.sidebar.clearWorkspacePending(pid, { render: false });
+      releasePending({ render: false });
     }
   }
 
@@ -750,6 +759,9 @@
     if (!projectId) { spaceError.textContent = 'Create or select a project first'; return; }
     conversationSelectSeq += 1;
     closeAutomationView();
+    // With no active workspace the server creates one implicitly; show its
+    // skeleton row right away and reveal it once the response carries counts.
+    const releasePending = activeConv ? null : TMF.sidebar.beginWorkspacePending(projectId, 1);
     spaceSubmitting = true;
     spaceError.textContent = '';
     spaceInput.value = '';
@@ -758,6 +770,7 @@
       // Every input box sends requirements into the goal system (raw
       // requirement -> goal board -> Orchestrator loop).
       const res = await api.addRawRequirement(projectId, { conversationId: activeConv?.id || '', input: text });
+      releasePending?.({ render: !res.conversation });
       S.projects = res.projects || S.projects;
       if (res.conversation) {
         const conv = res.conversation;
@@ -775,11 +788,13 @@
       toast('Requirement submitted to goal board', 'success');
       syncGoalView();
     } catch (error) {
+      releasePending?.();
       spaceInput.value = text;
       autoGrowSpace();
       spaceError.textContent = error.message || 'Submission failed';
     } finally {
       spaceSubmitting = false;
+      releasePending?.({ render: false });
       requestAnimationFrame(() => spaceInput.focus());
     }
   }
@@ -1151,9 +1166,23 @@
       }
       toast('Project deleted', 'success');
     },
-    onWorkspacesConfigured: async (res, projectId) => {
-      if (!res?.projects) { await refreshProjects(); return; }
+    onWorkspacesConfigure: async (projectId, payload) => {
+      const newCount = Array.isArray(payload?.newWorkspaces) ? payload.newWorkspaces.length : 0;
+      const releasePending = newCount > 0 ? TMF.sidebar.beginWorkspacePending(projectId, newCount) : () => {};
+      let res;
+      try {
+        res = await api.configureWorkspaces(projectId, payload);
+      } catch (error) {
+        releasePending();
+        throw error;
+      }
+      if (!Array.isArray(res?.projects)) {
+        releasePending({ render: false });
+        await refreshProjects();
+        return res;
+      }
       S.projects = res.projects;
+      releasePending({ render: false });
       const activeRoot = S.activeConversationId
         ? (S.projects.find(item => item.id === projectId)?.roots || []).find(root => root.id === S.activeConversationId)
         : null;
@@ -1163,6 +1192,7 @@
       TMF.questionDrawer.render();
       syncGoalView();
       TMF.automation?.onProjectsChanged?.();
+      return res;
     },
   });
 
@@ -1232,6 +1262,18 @@
     onDropAgent: (agentId, agentName) => addAgentToCanvas(agentId, agentName),
     onOpenTaskSwitcher: () => TMF.taskSwitcher?.open?.(),
     onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
+    onTaskForkPending: pending => {
+      if (pending) {
+        forkPendingRelease?.();
+        forkPendingRelease = null;
+        const pid = S.conversation?.projectId || currentProjectId();
+        if (pid) forkPendingRelease = TMF.sidebar.beginWorkspacePending(pid, 1);
+      } else {
+        const release = forkPendingRelease;
+        forkPendingRelease = null;
+        release?.();
+      }
+    },
     onTaskForked: res => handleTaskForked(res),
     onNewChain: () => createChain(),
     onNewQuestion: () => openSpace(),

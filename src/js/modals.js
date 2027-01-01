@@ -325,20 +325,37 @@
   /* ---------- workspace & chain bulk configuration ---------- */
   let wsConfigToken = 0;
 
-  function openWorkspaceConfig(projectId) {
+  function openWorkspaceConfig(projectId, initial = null) {
     const project = (TMF.state?.state?.projects || []).find(item => item.id === projectId);
     if (!project) return;
     const MAX_CHAINS = 100;
     const MAX_NEW_WORKSPACES = 100;
+    const preset = initial && typeof initial === 'object' ? initial : {};
     const existing = (project.roots || []).map(root => {
       const current = 1 + Math.max(0, Number(root.chainCount) || 0);
       return { id: root.id, name: root.title || root.name || 'Untitled', current, target: current };
     });
-    let wsTarget = existing.length;
-    let minChains = 1;
-    let newTargets = [];
+    if (Array.isArray(preset.existingTargets)) {
+      preset.existingTargets.forEach((target, index) => {
+        if (!existing[index]) return;
+        const raw = Math.floor(Number(target));
+        if (!Number.isFinite(raw)) return;
+        existing[index].target = Math.min(MAX_CHAINS, Math.max(existing[index].current, raw));
+      });
+    }
+    let wsTarget = Number.isInteger(preset.wsTarget)
+      ? Math.min(existing.length + MAX_NEW_WORKSPACES, Math.max(existing.length, preset.wsTarget))
+      : existing.length;
+    let minChains = Number.isInteger(preset.minChains)
+      ? Math.min(MAX_CHAINS, Math.max(1, preset.minChains))
+      : 1;
+    let newTargets = Array.isArray(preset.newTargets)
+      ? preset.newTargets.slice(0, Math.max(0, wsTarget - existing.length)).map(value => (
+        Math.min(MAX_CHAINS, Math.max(1, Math.floor(Number(value)) || 1))
+      ))
+      : [];
     let busy = false;
-    let errorText = '';
+    let errorText = typeof preset.errorText === 'string' ? preset.errorText : '';
     const token = ++wsConfigToken;
 
     open({
@@ -502,21 +519,51 @@
 
         applyBtn.addEventListener('click', async () => {
           if (busy || !summary().hasChanges) return;
+          const payload = {
+            existing: existing.map(w => ({ conversationId: w.id, chains: w.target })),
+            newWorkspaces: newTargets.map(chains => ({ chains })),
+          };
+          const snapshot = {
+            existingTargets: existing.map(w => w.target),
+            wsTarget,
+            minChains,
+            newTargets: newTargets.slice(),
+          };
+          const creatingWorkspaces = newTargets.length > 0;
+          const runConfigure = () => (
+            typeof callbacks.onWorkspacesConfigure === 'function'
+              ? callbacks.onWorkspacesConfigure(projectId, payload)
+              : TMF.api.configureWorkspaces(projectId, payload)
+          );
           busy = true;
           errorText = '';
           render();
+          if (!creatingWorkspaces) {
+            // Chain-only changes add no new sidebar row, so keep the dialog open
+            // with its busy indicator until the server answers.
+            try {
+              await runConfigure();
+              if (token === wsConfigToken && overlay.classList.contains('open') && box.classList.contains('ws-config-modal')) close();
+            } catch (error) {
+              busy = false;
+              errorText = error?.message || 'Apply failed';
+              if (token === wsConfigToken && overlay.classList.contains('open') && box.classList.contains('ws-config-modal')) render();
+            }
+            return;
+          }
+          // Close immediately: the matching workspace skeleton rows appear in
+          // the sidebar right away and are replaced by real rows (with loaded
+          // chain counts) once the configure response lands.
+          close();
           try {
-            const res = await TMF.api.configureWorkspaces(projectId, {
-              existing: existing.map(w => ({ conversationId: w.id, chains: w.target })),
-              newWorkspaces: newTargets.map(chains => ({ chains })),
-            });
-            const stillOpen = token === wsConfigToken && overlay.classList.contains('open') && box.classList.contains('ws-config-modal');
-            if (stillOpen) close();
-            try { await callbacks.onWorkspacesConfigured?.(res, projectId); } catch (_) {}
+            await runConfigure();
           } catch (error) {
-            busy = false;
-            errorText = error.message || 'Apply failed';
-            if (token === wsConfigToken && overlay.classList.contains('open') && box.classList.contains('ws-config-modal')) render();
+            const message = error?.message || 'Apply failed';
+            if (!overlay.classList.contains('open')) {
+              openWorkspaceConfig(projectId, { ...snapshot, errorText: message });
+            } else {
+              console.error(message);
+            }
           }
         });
 
