@@ -93,11 +93,16 @@ function branchesForGoal(goal) {
   return branchNames.bundleBranch(goal.rawRequirementId || 'none', goal.testBundle || 'general');
 }
 
+function isNonCodeGoal(goal) {
+  // Design artifacts live in YAH data storage; Analyze Requirement is pure
+  // planning. Neither contributes a git branch to the requirement merge.
+  return !!(goal?.design || String(goal?.title || '') === 'Analyze Requirement');
+}
+
 function deriveWorkspaceBranches(requirementId, goals) {
   const map = new Map();
   for (const goal of goals) {
-    // Design goals store their artifact in YAH's data storage, not in git.
-    if (goal.design) continue;
+    if (isNonCodeGoal(goal)) continue;
     const ws = String(goal.testBundleWorkspaceId || goal.claimedByConversationId || goal.conversationId || '').trim();
     if (!ws) continue;
     if (!map.has(ws)) map.set(ws, new Set());
@@ -109,6 +114,7 @@ function deriveWorkspaceBranches(requirementId, goals) {
 function goalFromRowMinimal(row) {
   return {
     id: row.id,
+    title: row.title || '',
     rawRequirementId: row.raw_requirement_id || '',
     testBundle: row.test_bundle_id || '',
     testBundleWorkspaceId: row.test_bundle_workspace_id || '',
@@ -147,8 +153,8 @@ function ensureRequirementMerge(requirementId) {
   if (!goalRows.every(row => String(row.status || '') === 'done')) return null;
   const goals = goalRows.map(goalFromRowMinimal);
   const workspaceBranches = deriveWorkspaceBranches(rid, goals);
-  const allDesignOnly = goals.length > 0 && goals.every(goal => goal.design);
-  if (!allDesignOnly && !workspaceBranches.size && raw.conversation_id) {
+  const noCodeGoals = goals.length > 0 && goals.every(isNonCodeGoal);
+  if (!noCodeGoals && !workspaceBranches.size && raw.conversation_id) {
     workspaceBranches.set(String(raw.conversation_id), new Set([branchNames.bundleBranch(rid, 'general')]));
   }
   const ts = now();

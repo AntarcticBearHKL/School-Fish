@@ -389,6 +389,8 @@ async function runWorkLoop(blockId, runtime, signal, saver) {
       const needsDispatch = current?.kind === 'task'
         && current.inputMeta?.agentId === 'orch'
         && current.inputMeta?.goalHeartbeat !== true
+        && !current.inputMeta?.mainChainJob
+        && current.inputMeta?.designRevision !== true
         && !current.inputMeta?.dispatchGroupId
         && (!current.inputMeta?.groupResultOf || current.inputMeta?.redispatchRequested === true);
       if (needsDispatch && Number(runtime.orchNudgeCount || 0) < 2) {

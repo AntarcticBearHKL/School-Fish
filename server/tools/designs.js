@@ -9,7 +9,7 @@ const designs = require('../designs');
 function designCreateTool() {
   return {
     name: 'design_create',
-    description: 'Create version 1 of the HTML design for the frontend design goal your chain currently claimed. Store a complete self-contained HTML document (inline CSS/JS) that previews naturally on the project canvas. The design goal stays in progress until the user approves the design in the UI; do not call complete_goal for it. After creating, return a short summary and stop; the user will review on the canvas.',
+    description: 'Create version 1 of the HTML design for the frontend design goal your chain currently claimed. Use this naturally while reasoning about UI work; if a key product or visual decision is ambiguous, call the question tool first and incorporate the answer. Store a complete self-contained HTML document (inline CSS/JS) that previews naturally on the project canvas. The design goal stays in progress until the user approves the design in the UI; do not call complete_goal for it. After creating, return a short summary and stop; the user will review on the canvas.',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 30000,

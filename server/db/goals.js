@@ -198,6 +198,10 @@ function syncRequirementStatus(rawRequirementId) {
     return raw;
   }
   if (raw.status === 'cancelled') return raw;
+  // A goal was reopened (or not all goals are done): any existing main merge
+  // target is stale and must be discarded so the Main Chain cannot merge an
+  // incomplete requirement into main.
+  try { getDb().prepare('DELETE FROM requirement_merges WHERE requirement_id = ?').run(raw.id); } catch (_) {}
   if (raw.status !== 'doing') {
     return updateRawRequirement(raw.id, { status: 'doing' });
   }

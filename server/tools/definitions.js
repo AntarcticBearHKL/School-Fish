@@ -421,7 +421,7 @@ const KNOWLEDGE_TOOLS = [
 const DESIGN_TOOLS = [
   fn(
     'design_create',
-    'Create version 1 of the HTML design for the frontend design goal your chain currently claimed. Store a complete self-contained HTML document (inline CSS/JS) that previews naturally on the project canvas. The design goal stays in progress until the user approves the design in the UI; do not call complete_goal for it. After creating, return a short summary and stop; the user reviews the design on the canvas.',
+    'Create version 1 of the HTML design for the frontend design goal your chain currently claimed. Use this as a natural tool call while reasoning about UI work; if a key product or visual decision is ambiguous, call the question tool first and incorporate the answer. Store a complete self-contained HTML document (inline CSS/JS) that previews naturally on the project canvas (do not dump the HTML into chat). The design goal stays in progress until the user approves the design in the UI; do not call complete_goal for it. After creating, return a short summary and stop; the user reviews the design on the canvas.',
     {
       title: str('Short design title shown on the canvas design card'),
       spec: str('Design specification / contract: layout, screens, interactions, states, visual rules and acceptance notes'),

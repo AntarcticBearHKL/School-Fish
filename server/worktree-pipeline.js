@@ -34,6 +34,81 @@ function patchTaskMeta(taskId, mutator) {
   return store.updateBlock(taskId, { inputMeta: meta });
 }
 
+function chainRootForTask(task) {
+  try {
+    const chain = store.getChain(task.id, { compact: true });
+    return chain.find(block => block && block.kind === 'agent' && !block.inputMeta?.workspaceMain && !block.inputMeta?.mainChain)
+      || chain.find(block => block && block.kind === 'agent')
+      || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function activeWorkGoalForTask(task) {
+  const root = chainRootForTask(task);
+  const goalId = String(root?.inputMeta?.activeGoalId || task?.inputMeta?.activeGoalId || '').trim();
+  if (!goalId) return { root, goal: null };
+  const goal = store.getGoal(goalId);
+  if (!goal || goal.design) return { root, goal: null };
+  return { root, goal };
+}
+
+function publishGoalUpdate(goal) {
+  if (!goal?.projectId) return;
+  try {
+    require('./engine/events').publish({
+      type: 'goals',
+      projectId: goal.projectId,
+      conversationId: goal.claimedByConversationId || goal.conversationId || '',
+    });
+  } catch (_) {}
+}
+
+// A goal may be marked done by the agent before worktree verification runs.
+// If verification fails, reopen it until the task actually passes; if the
+// repaired task passes later, close the reopened goal again automatically.
+function reopenGoalForVerificationFailure(task, message) {
+  const { goal } = activeWorkGoalForTask(task);
+  if (!goal || goal.status !== 'done' || goal.design) return '';
+  const completedAt = Number(goal.completedAt) || 0;
+  if (task.startedAt && completedAt && completedAt < Number(task.startedAt)) return '';
+  try {
+    store.updateGoal(goal.id, {
+      status: 'doing',
+      progress: Math.min(95, Math.max(Number(goal.progress) || 0, 90)),
+      progressNote: `Verification failed; repair required in task ${task.id}${message ? `: ${message}` : ''}`,
+    });
+    patchTaskMeta(task.id, meta => { meta.verifyReopenedGoalId = goal.id; });
+    publishGoalUpdate(goal);
+    return goal.id;
+  } catch (error) {
+    console.error(`failed to reopen goal ${goal.id} after verification failure:`, error?.message || error);
+    return '';
+  }
+}
+
+function closeGoalAfterVerificationPass(task) {
+  const reopenedId = String(task?.inputMeta?.verifyReopenedGoalId || '').trim();
+  if (!reopenedId) return null;
+  const goal = store.getGoal(reopenedId);
+  if (!goal || goal.status === 'done' || goal.status === 'cancelled' || goal.design) return null;
+  const { root } = activeWorkGoalForTask(task);
+  try {
+    const done = store.completeGoal(reopenedId, {
+      chainId: root?.id || goal.claimedByChainId || '',
+      conversationId: task.conversationId || goal.claimedByConversationId || goal.conversationId || '',
+      blockId: task.id,
+      note: 'Verification passed after repair',
+    });
+    publishGoalUpdate(done || goal);
+    return done;
+  } catch (error) {
+    console.error(`failed to close reopened goal ${reopenedId} after verification pass:`, error?.message || error);
+    return null;
+  }
+}
+
 // All Blocks in a canvas work against that canvas's root worktree/branch:
 // serial Orchestrator nodes share the canvas worktree directly. Only parallel
 // dispatch threads fork child worktrees, and only explicit publishing touches
@@ -229,6 +304,7 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
         m.verifyAttempts = round;
         m.lastVerify = { ok: false, command, exitCode: result.exitCode, at: Date.now(), output };
       });
+      if (round === 1) reopenGoalForVerificationFailure(task, `verification failed (exit ${result.exitCode})`);
       if (round < MAX_FIX_ROUNDS) {
         const message = featurePrompts.renderFeaturePrompt('verification_feedback', {
           command,
@@ -248,6 +324,7 @@ async function afterWork(taskBlockId, runtime, { signal } = {}) {
       m.verifyAttempts = 0;
       m.lastVerify = { ok: true, command, exitCode: result.exitCode, at: Date.now(), output };
     });
+    closeGoalAfterVerificationPass(store.getBlock(task.id));
   }
 
   patchTaskMeta(task.id, m => {
