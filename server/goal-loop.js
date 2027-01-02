@@ -20,6 +20,10 @@ const HEARTBEAT_INTERVAL_MS = Math.max(3000, Number(process.env.TMF_GOAL_HEARTBE
 const WAKE_COOLDOWN_MS = Math.max(1000, Number(process.env.TMF_GOAL_WAKE_COOLDOWN_MS) || 45000);
 const LEASE_MS = Math.max(60000, Number(process.env.TMF_GOAL_LEASE_MS) || 30 * 60 * 1000);
 const MAX_IDLE_REMINDERS = 3;
+// A chain whose latest block just ended is not idle yet: group completion
+// creates the next fusion task asynchronously, so wait a short grace period
+// before sending an idle reminder.
+const REMINDER_GRACE_MS = Math.max(2000, Number(process.env.TMF_GOAL_REMINDER_GRACE_MS) || 12000);
 
 let timer = null;
 let soonTimer = null;
@@ -107,13 +111,32 @@ function blockBelongsToChain(block, rootId, byId) {
   return false;
 }
 
-function chainBusy(chain, blockCache) {
+// A parallel group can be marked done a few milliseconds before its fusion
+// ("Process Parallel Results") task is created. Treat that hand-off as busy
+// so a reminder heartbeat never races with the fusion Orchestrator.
+function groupAwaitingNext(block, now) {
+  if (!block || block.kind !== 'group' || block.status !== 'done') return false;
+  const group = block.inputMeta?.group || {};
+  const nextId = String(group.nextBlockId || '').trim();
+  if (nextId) {
+    try { if (store.getBlock(nextId, { compact: true })) return false; } catch (_) {}
+  }
+  // Only bridge the brief hand-off window; a permanently missing fusion node
+  // must not keep a chain "busy" forever and block the idle reminder fallback.
+  const ended = Number(block.endedAt) || 0;
+  return ended > 0 && (Number(now) || Date.now()) - ended < 60000;
+}
+
+function chainBusy(chain, blockCache, now) {
   const blocks = listAllBlocks(chain.conversationId, blockCache);
   const byId = new Map(blocks.map(block => [block.id, block]));
   for (const block of blocks) {
     if (!block || block.id === chain.chainId) continue;
     if (block.kind === 'agent' || block.kind === 'background' || block.kind === 'compact') continue;
-    if (!['queued', 'running', 'waiting'].includes(block.status)) continue;
+    if (!['queued', 'running', 'waiting'].includes(block.status)) {
+      if (groupAwaitingNext(block, now) && blockBelongsToChain(block, chain.chainId, byId)) return true;
+      continue;
+    }
     if (blockBelongsToChain(block, chain.chainId, byId)) return true;
   }
   // Do not wake work chains while the workspace Main Chain is running an
@@ -131,6 +154,19 @@ function chainBusy(chain, blockCache) {
     if (pending.some(request => String(request.payload?.chainId || '') === String(chain.chainId || ''))) return true;
   } catch (_) {}
   return false;
+}
+
+function chainRecentlyActive(chain, blockCache, now) {
+  const blocks = listAllBlocks(chain.conversationId, blockCache);
+  const byId = new Map(blocks.map(block => [block.id, block]));
+  let latestEnded = 0;
+  for (const block of blocks) {
+    if (!block || block.kind === 'agent' || block.kind === 'background' || block.kind === 'compact') continue;
+    if (!blockBelongsToChain(block, chain.chainId, byId)) continue;
+    const ended = Number(block.endedAt) || 0;
+    if (ended > latestEnded) latestEnded = ended;
+  }
+  return latestEnded > 0 && (now - latestEnded) < REMINDER_GRACE_MS;
 }
 
 function wakeChain(project, chain, options = {}) {
@@ -246,7 +282,7 @@ function tick() {
       const blockCache = new Map();
       for (const chain of chains) {
         let busy = false;
-        try { busy = chainBusy(chain, blockCache); } catch (_) { busy = false; }
+        try { busy = chainBusy(chain, blockCache, now); } catch (_) { busy = false; }
         if (busy) {
           try { store.extendChainGoalLeases(chain.chainId, LEASE_MS, now); } catch (_) {}
           continue;
@@ -256,6 +292,11 @@ function tick() {
         // is the single source of fresh goal-assigned chains.
         const myDoing = doingGoals.filter(goal => goal.claimedByChainId === chain.chainId);
         if (!myDoing.length) continue;
+        // Never remind a chain whose blocks just finished (worker/group
+        // hand-off, verification, async fusion creation). Wait for quiet time.
+        try {
+          if (chainRecentlyActive(chain, blockCache, now)) continue;
+        } catch (_) {}
         const lastWake = Number(lastWakeByChain.get(chain.chainId)) || 0;
         if (now - lastWake < WAKE_COOLDOWN_MS) continue;
 
