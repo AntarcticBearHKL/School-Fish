@@ -106,7 +106,7 @@ function createRawRequirement(input = {}) {
     conversationId,
     rawRequirementId: id,
     title: 'Analyze Requirement',
-    description: 'Read this raw requirement, split it into the smallest independently testable functional goals, mark which goals must be tested together with testBundle, and add them with add_goals. If the requirement needs UI or frontend design, call design_create with a self-contained HTML design and then call design_review to let the user review it in the blocking design window; apply the returned feedback with design_update and call design_review again until the user closes the window. Then add the implementation goals and complete this goal with complete_goal.',
+    description: 'Read this raw requirement, split it into the smallest independently testable functional goals, mark which goals must be tested together with testBundle, and add them with add_goals. If the requirement needs UI or frontend design, call design_create with a self-contained HTML design and then call design_review to let the user review it in the blocking design browser tab; apply the returned feedback with design_update and call design_review again until the user closes the tab. Then add the implementation goals and complete this goal with complete_goal.',
     sourceBlockId: String(input.sourceBlockId || ''),
   });
   return getRawRequirement(id);

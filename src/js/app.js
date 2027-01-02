@@ -26,7 +26,7 @@
   let optimisticSeq = 0;
   let pendingItems = [];
   let pendingRefreshTimer = 0;
-  let mainView = 'canvas';
+  let mainView = 'browser';
   const conversationCache = new Map();
   const CONVERSATION_CACHE_LIMIT = 12;
   let conversationFetchController = null;
@@ -36,12 +36,15 @@
   let pendingDrawer = false;
   let pendingProjectsEvent = null;
   function normalizeMainView(view) {
-    return view === 'goals' ? 'goals' : view === 'backgrounds' ? 'backgrounds' : 'canvas';
+    if (view === 'goals') return 'goals';
+    if (view === 'backgrounds') return 'backgrounds';
+    return 'browser';
   }
   try {
     const savedView = localStorage.getItem('tmf.mainView');
-    if (savedView === 'canvas' || savedView === 'goals' || savedView === 'backgrounds') mainView = savedView;
-  } catch (_) { mainView = 'canvas'; }
+    if (savedView === 'browser' || savedView === 'goals' || savedView === 'backgrounds') mainView = savedView;
+    else if (savedView === 'canvas') mainView = 'browser';
+  } catch (_) { mainView = 'browser'; }
   function syncGoalView() {
     try { TMF.goalView?.sync?.(); } catch (_) {}
     try { TMF.backgroundView?.sync?.(); } catch (_) {}
@@ -57,10 +60,11 @@
     const boardPanel = document.getElementById('board-panel');
     boardPanel?.classList.toggle('goal-view-on', mainView === 'goals');
     boardPanel?.classList.toggle('background-view-on', mainView === 'backgrounds');
-    const boardSurface = document.getElementById('board-surface');
-    if (boardSurface) boardSurface.hidden = mainView !== 'canvas';
+    const browserEl = document.getElementById('design-browser');
+    if (browserEl) browserEl.hidden = mainView !== 'browser';
     TMF.goalView?.setVisible?.(mainView === 'goals');
     TMF.backgroundView?.setVisible?.(mainView === 'backgrounds');
+    TMF.designBrowser?.setVisible?.(mainView === 'browser');
     if (mainView === 'goals') TMF.goalView?.render?.();
     if (mainView === 'backgrounds') TMF.backgroundView?.render?.();
     if (spaceError) spaceError.textContent = '';
@@ -231,8 +235,8 @@
       await selectConversation(target.conversationId);
     }
     if (target.type === 'design_review') {
-      setMainView('canvas');
-      TMF.board?.refresh?.();
+      setMainView('browser');
+      TMF.designBrowser?.focusDesign?.(target.designId || '');
     }
     if (S.conversation?.id === target.conversationId && TMF.state.blockById(target.blockId)) {
       TMF.state.setSelection([target.blockId], target.blockId);
@@ -439,21 +443,6 @@
     if (previousProjectId !== res.conversation.projectId) syncGoalView();
     if (res.block?.id) requestAnimationFrame(() => TMF.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
     toast('Forked workspace created', 'success');
-  }
-
-  function handleNoteSent(res) {
-    if (!res) return;
-    if (Array.isArray(res.projects)) S.projects = res.projects;
-    if (res.conversation && S.conversation?.id === res.conversation.id) {
-      cacheConversation(res.conversation);
-      TMF.state.setConversation(res.conversation);
-    }
-    TMF.sidebar.render();
-    TMF.canvas.render();
-    TMF.questionDrawer.render();
-    if (res.block?.id && res.conversation?.id === S.activeConversationId) {
-      requestAnimationFrame(() => TMF.canvas.highlightBlock(res.block.id, { scroll: true, center: true }));
-    }
   }
 
   /* ---------- detached windows ---------- */
@@ -1000,7 +989,6 @@
       if (event.type === 'block') {
         const changed = event.block;
         if (changed) {
-          TMF.board?.onBlockUpdate?.(changed);
           if (['running', 'waiting', 'done', 'error', 'cancelled'].includes(changed.status)) {
             const changedProjectId = findRootInProjects(changed.conversationId)?.project?.id || '';
             if (changedProjectId && changedProjectId === currentProjectId()) TMF.goalView?.onEvent?.(changed);
@@ -1012,12 +1000,12 @@
       } else if (event.type === 'blocks.deleted' || event.type === 'blocks.cancelled') {
         schedulePendingRefresh();
       }
-      if (event.type === 'board') {
-        TMF.board?.onBoardEvent?.(event.projectId || '');
-        return;
-      }
+      if (event.type === 'board') return;
       if (event.type === 'design') {
-        if (!event.projectId || event.projectId === currentProjectId()) TMF.board?.onDesignEvent?.(event.designId || '');
+        if (!event.projectId || event.projectId === currentProjectId()) {
+          if (event.design && event.design.status !== 'closed') setMainView('browser');
+          TMF.designBrowser?.onDesignEvent?.(event);
+        }
         return;
       }
       if (event.type === 'goals') {
@@ -1278,11 +1266,6 @@
     onNewChain: () => createChain(),
     onNewQuestion: () => openSpace(),
     onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
-  });
-  TMF.board?.configure({
-    onSwitchTask: (conversationId, blockId) => switchToTask(conversationId, blockId),
-    onOpenBlock: (blockId, conversationId) => openBlockWindow(blockId, conversationId),
-    onNoteSent: res => handleNoteSent(res),
   });
   TMF.questionDrawer.configure({
     onResolve: (blockId, payload) => resolveBlock(blockId, payload),

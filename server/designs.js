@@ -2,12 +2,14 @@
 
 // Frontend design workflow service. Designs are versioned HTML artifacts in
 // Too Many Fish's data storage. A design is reviewed through the blocking `design_review`
-// tool: the user draws on the HTML window (auto screenshot), selects text to
-// annotate, and types an instruction in the floating bottom bar. Sending
-// returns feedback to the paused node, closing returns `closed` so the node
-// can continue (for example splitting implementation goals). There is no
-// approval gate and no design goal. Every participating Block id is recorded
-// so other Agents can inspect the actual design work themselves via work_get.
+// tool in a tab of the right-panel design browser: the user circles content
+// with Ctrl+Left drag (Enter adds a screenshot + quote annotation), uses
+// Ctrl+Right click for standalone requirements, and Ctrl+Enter sends all
+// queued feedback immediately. Sending returns feedback to the paused node,
+// closing the tab returns `closed` so the node can continue (for example
+// splitting implementation goals). There is no approval gate and no design
+// goal. Every participating Block id is recorded so other Agents can inspect
+// the actual design work themselves via work_get.
 const fs = require('node:fs');
 const path = require('node:path');
 const store = require('./store');
@@ -320,7 +322,7 @@ function createFromTool(args, ctx) {
     nodeId: context.sourceBlockId,
     nodeIds: design.nodeIds,
     design: toolSummary(design),
-    message: 'Design v1 created and published as an HTML window on the project canvas. Call design_review now to let the user review, draw and annotate it. design_review blocks this node until the user sends feedback or closes the window; do not paste the HTML into chat.',
+    message: 'Design v1 created and opened in a new tab of the design browser. Call design_review now to let the user review and annotate it. design_review blocks this node until the user sends feedback or closes the tab; do not paste the HTML into chat.',
   };
 }
 
@@ -363,7 +365,7 @@ function updateFromTool(args, ctx) {
     nodeId: context.sourceBlockId,
     nodeIds: updated.nodeIds,
     design: toolSummary(updated),
-    message: `Design v${updated.latestVersion} saved and published. Call design_review to let the user review this version, or continue your task if the review window is already closed.`,
+    message: `Design v${updated.latestVersion} saved and refreshed in the design browser. Call design_review to let the user review this version, or continue your task if the review tab was already closed.`,
   };
 }
 
@@ -503,6 +505,8 @@ function prepareAnnotations(design, reviewId, version, rawAnnotations) {
       continue;
     }
     const strokes = sanitizeStrokes(raw.strokes);
+    const selectedText = String(raw.selectedText || raw.text || raw.quote || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+    const selector = String(raw.selector || '').trim().slice(0, 600);
     const dataUrl = String(raw.screenshot || '').trim();
     let screenshotRel = '';
     let screenshotUrl = '';
@@ -534,6 +538,8 @@ function prepareAnnotations(design, reviewId, version, rawAnnotations) {
       type: 'draw',
       version: annotationVersion,
       comment,
+      ...(selectedText ? { selectedText } : {}),
+      ...(selector ? { selector } : {}),
       ...(screenshotRel ? { screenshot: screenshotRel, screenshotUrl } : {}),
       strokes,
     };
@@ -542,6 +548,8 @@ function prepareAnnotations(design, reviewId, version, rawAnnotations) {
       type: 'draw',
       version: annotationVersion,
       comment,
+      ...(selectedText ? { selectedText } : {}),
+      ...(selector ? { selector } : {}),
       ...(screenshotRel ? { screenshot: screenshotRel, screenshotUrl } : { strokes }),
     };
     forTool.push(toolEntry);

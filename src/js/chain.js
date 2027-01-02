@@ -33,7 +33,6 @@
   const forkCloseBtn = document.getElementById('chain-fork-close');
   const forkCancelBtn = document.getElementById('chain-fork-cancel');
   const forkCreateBtn = document.getElementById('chain-fork-create');
-  const boardPanelEl = document.getElementById('board-panel');
 
   const floatingToolbarEl = document.createElement('div');
   floatingToolbarEl.className = 'floating-toolbar';
@@ -868,12 +867,12 @@
     }
 
     updateFloatingToolbar();
-    // The canvas board is project-scoped: reload it only when the active
+    // The design browser is project-scoped: sync it only when the active
     // workspace's project changes, never on every chain/card repaint.
     const boardProjectId = conv?.projectId || '';
     if (boardProjectId !== lastBoardProjectId) {
       lastBoardProjectId = boardProjectId;
-      try { TMF.board?.render?.(); } catch (_) {}
+      try { TMF.designBrowser?.render?.(); } catch (_) {}
     }
   }
 

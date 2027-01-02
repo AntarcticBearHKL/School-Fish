@@ -323,6 +323,7 @@ async function handleApi({ req, res, method, pathname, url, body }) {
         type: pending.type,
         timeout: !!pending.payload?.timeout,
         pendingId: pending.id,
+        designId: pending.type === 'design_review' ? String(pending.payload?.designId || '') : '',
         createdAt: Number(pending.createdAt) || Number(block.updatedAt) || 0,
       });
     }
