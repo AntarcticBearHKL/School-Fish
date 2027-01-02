@@ -1,20 +1,16 @@
 'use strict';
 
-// Right-panel background services view. Background services are managed in
-// their own panel parallel to canvas and goal board; they are not rendered as
-// canvas nodes or floating dock cards.
+// Background services rendered as the last tab inside the Goal Board view.
+// The goal view mounts this module into its Background tab host; the module
+// owns loading, stopping and live refresh of the project's background jobs.
 (function () {
   const TMF = (window.TMF = window.TMF || {});
   const api = TMF.api;
   const { esc } = TMF.dom;
 
-  const viewEl = document.getElementById('background-view');
-  const projEl = document.getElementById('bgv-proj');
-  const noticeEl = document.getElementById('bgv-notice');
-  const scrollEl = document.getElementById('bgv-scroll');
-  const refreshBtn = document.getElementById('bgv-refresh');
-  const statEl = document.getElementById('bgv-stat');
-
+  let hostEl = null;
+  let noticeEl = null;
+  let scrollEl = null;
   let visible = false;
   let projectId = '';
   let jobs = [];
@@ -65,12 +61,11 @@
     return `<div class="bg-list">${jobs.map(jobRowHtml).join('')}</div>`;
   }
   function paint() {
-    if (!viewEl) return;
+    if (!hostEl) return;
     if (noticeEl) {
       noticeEl.hidden = !notice;
       noticeEl.textContent = notice;
     }
-    if (statEl) statEl.textContent = `${jobs.length} running`;
     if (scrollEl) {
       const previousScroll = scrollEl.scrollTop;
       if (loaded) {
@@ -82,19 +77,18 @@
         scrollEl.scrollTop = previousScroll;
       } else if (!loading && renderedHtml !== '') {
         renderedHtml = '';
-        scrollEl.innerHTML = '<div class="empty">—</div>';
+        scrollEl.innerHTML = '<div class="empty"></div>';
       }
     }
   }
   async function load(force = false) {
     const pid = currentProjectId();
-    if (!visible) return;
+    if (!visible || !hostEl) return;
     if (!pid) {
       projectId = '';
       loaded = false;
       loading = false;
       jobs = [];
-      if (projEl) projEl.hidden = true;
       paint();
       return;
     }
@@ -114,16 +108,11 @@
       jobs = Array.isArray(res?.jobs) ? res.jobs : [];
       loaded = true;
       notice = '';
-      const project = (TMF.state?.state?.projects || []).find(item => item.id === pid);
-      if (projEl) {
-        projEl.textContent = project?.name || '';
-        projEl.hidden = !project?.name;
-      }
     } catch (error) {
       if (my !== seq) return;
       if (!loaded) {
         notice = `Failed to load background services: ${error?.message || error}`;
-        if (scrollEl) scrollEl.innerHTML = '<div class="empty">—</div>';
+        if (scrollEl) scrollEl.innerHTML = '<div class="empty"></div>';
       }
     } finally {
       if (my === seq) {
@@ -136,19 +125,55 @@
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => { if (visible) load(true); }, 180);
   }
-  function render(force = false) {
-    if (!visible) return;
-    return load(force === true);
+  function refresh() {
+    if (!visible) return Promise.resolve();
+    return load(true);
   }
-  function setVisible(next) {
-    visible = !!next;
-    if (viewEl) viewEl.hidden = !visible;
-    if (visible) load(false);
-  }
-  function sync() {
-    if (!visible) return;
+  function mount(host) {
+    if (!host) { unmount(); return; }
+    if (hostEl === host) {
+      visible = true;
+      if (!loaded || projectId !== currentProjectId()) load(false);
+      else paint();
+      return;
+    }
+    hostEl = host;
+    hostEl.classList.add('background-view', 'gv-bg-view');
+    hostEl.innerHTML = '<div class="bgv-notice" hidden></div><div class="bgv-scroll"><div class="empty">Loading…</div></div>';
+    noticeEl = hostEl.querySelector('.bgv-notice');
+    scrollEl = hostEl.querySelector('.bgv-scroll');
+    renderedHtml = null;
+    notice = '';
+    visible = true;
+    if (!hostEl._bgBound) {
+      hostEl._bgBound = true;
+      hostEl.addEventListener('click', ev => {
+        const btn = ev.target.closest?.('[data-bg-stop]');
+        if (!btn) return;
+        ev.preventDefault();
+        stopJob(btn.dataset.bgStop || '');
+      });
+    }
     const pid = currentProjectId();
-    if (pid !== projectId) load(false);
+    const cached = loaded && projectId === pid;
+    if (!cached) {
+      projectId = pid;
+      loaded = false;
+      loading = false;
+      jobs = [];
+    }
+    if (cached) {
+      paint();
+      load(true);
+    } else {
+      load(false);
+    }
+  }
+  function unmount() {
+    visible = false;
+    hostEl = null;
+    noticeEl = null;
+    scrollEl = null;
   }
   async function stopJob(jobId) {
     const pid = projectId || currentProjectId();
@@ -166,23 +191,11 @@
       if (visible) load(true);
     }
   }
-  refreshBtn?.addEventListener('click', () => {
-    refreshBtn.classList.add('spin');
-    setTimeout(() => refreshBtn.classList.remove('spin'), 360);
-    if (visible) load(true);
-  });
-  scrollEl?.addEventListener('click', ev => {
-    const btn = ev.target?.closest?.('[data-bg-stop]');
-    if (!btn) return;
-    ev.preventDefault();
-    stopJob(btn.dataset.bgStop || '');
-  });
 
   TMF.backgroundView = {
-    render,
-    refresh: () => load(true),
-    setVisible,
-    sync,
+    mount,
+    unmount,
+    refresh,
     isVisible: () => visible,
     onEvent(event) {
       if (!visible || !event) return;

@@ -29,6 +29,8 @@
   --font: "Alibaba PuHuiTi 3", "Alibaba PuHuiTi", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --mono: "Alibaba PuHuiTi 3", "Alibaba PuHuiTi", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --window-controls-width: 95px;
+  --titlebar-h: 44px;
+  --titlebar-controls-w: 120px;
   --sidebar-w: 236px;
 }
 
@@ -185,7 +187,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   border-right: 1px solid var(--line);
   background: var(--surface-soft);
 }
-.sidebar-topbar { flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 14px 8px 6px 14px; }
+.sidebar-topbar { flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 6px; height: var(--titlebar-h); padding: 0 8px 0 14px; }
 .sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 10px; display: flex; flex-direction: column; }
 /* Projects is the only first-level section in the sidebar and stays vertically
    centered; when it grows taller than the viewport the auto margins collapse

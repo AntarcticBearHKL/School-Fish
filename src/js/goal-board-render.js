@@ -388,18 +388,24 @@
         key: 'goals',
         label: 'Goals',
         count: unfinishedGoals.length,
-        hint: 'Shared across all chains · claim your own',
         body: `<div class="goals-list">${goalsHtml}</div>`,
       },
     ];
+    if (state.includeBackground === true) {
+      tabDefs.push({
+        key: 'backgrounds',
+        label: 'Background',
+        count: null,
+        body: '<div class="gv-bg-host" id="gv-bg-host"></div>',
+      });
+    }
     const requestedTab = String(state?.activeTab || '').trim();
     const activeTab = tabDefs.some(tab => tab.key === requestedTab) ? requestedTab : 'requirements';
     const activeDef = tabDefs.find(tab => tab.key === activeTab) || tabDefs[1];
     const tabsHtml = `<div class="gv-tabbar">
       <div class="gv-tabs" role="tablist" aria-label="Goal board sections">
-        ${tabDefs.map(tab => `<button class="gv-tab${tab.key === activeTab ? ' active' : ''}" type="button" role="tab" id="gv-tab-${tab.key}" data-gv-tab="${tab.key}" aria-selected="${tab.key === activeTab ? 'true' : 'false'}" aria-controls="gv-panel-${tab.key}">${esc(tab.label)}<em>${tab.count}</em></button>`).join('')}
+        ${tabDefs.map(tab => `<button class="gv-tab${tab.key === activeTab ? ' active' : ''}" type="button" role="tab" id="gv-tab-${tab.key}" data-gv-tab="${tab.key}" aria-selected="${tab.key === activeTab ? 'true' : 'false'}" aria-controls="gv-panel-${tab.key}">${esc(tab.label)}${tab.count == null ? '' : `<em>${tab.count}</em>`}</button>`).join('')}
       </div>
-      <span class="gv-tab-hint">${esc(activeDef.hint)}</span>
     </div>`;
 
     return `${tabsHtml}

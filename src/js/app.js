@@ -10,21 +10,13 @@
   const spaceOverlay = document.getElementById('space-overlay');
   const spaceInput = document.getElementById('space-input');
   const spaceError = document.getElementById('space-error');
-  const notifyPanel = document.getElementById('notify-panel');
-  const notifyBody = document.getElementById('notify-body');
-  const notifyClose = document.getElementById('notify-close');
 
   let eventSource = null;
-  let notificationItems = [];
-  let notificationsLoaded = false;
-  let notificationsLoading = false;
   let spaceSubmitting = false;
   let workspaceCreateBusy = false;
   let forkPendingRelease = null;
   let conversationSelectSeq = 0;
   let optimisticSeq = 0;
-  let pendingItems = [];
-  let pendingRefreshTimer = 0;
   let mainView = 'browser';
   const conversationCache = new Map();
   const CONVERSATION_CACHE_LIMIT = 12;
@@ -35,51 +27,33 @@
   let pendingDrawer = false;
   let pendingProjectsEvent = null;
   function normalizeMainView(view) {
-    if (view === 'goals') return 'goals';
-    if (view === 'backgrounds') return 'backgrounds';
-    return 'browser';
+    return view === 'goals' || view === 'backgrounds' ? 'goals' : 'browser';
   }
   try {
     const savedView = localStorage.getItem('tmf.mainView');
-    if (savedView === 'browser' || savedView === 'goals' || savedView === 'backgrounds') mainView = savedView;
-    else if (savedView === 'canvas') mainView = 'browser';
+    if (savedView === 'browser' || savedView === 'goals' || savedView === 'backgrounds') mainView = normalizeMainView(savedView);
   } catch (_) { mainView = 'browser'; }
   function syncGoalView() {
     try { TMF.goalView?.sync?.(); } catch (_) {}
-    try { TMF.backgroundView?.sync?.(); } catch (_) {}
-  }
-  function closePanelMenus() {
-    document.querySelectorAll('[data-panel-menu-toggle]').forEach(btn => {
-      btn.setAttribute('aria-expanded', 'false');
-      const menu = btn.closest('.panel-menu-wrap')?.querySelector('.panel-menu');
-      if (menu) menu.hidden = true;
-    });
   }
   function setMainView(view) {
     mainView = normalizeMainView(view);
     try { localStorage.setItem('tmf.mainView', mainView); } catch (_) {}
     const boardPanel = document.getElementById('board-panel');
     boardPanel?.classList.toggle('goal-view-on', mainView === 'goals');
-    boardPanel?.classList.toggle('background-view-on', mainView === 'backgrounds');
     const browserEl = document.getElementById('design-browser');
     if (browserEl) browserEl.hidden = mainView !== 'browser';
     const barEl = document.getElementById('db-bar');
     if (barEl) barEl.hidden = mainView !== 'browser';
     const goalsTab = document.getElementById('db-goals-tab');
     if (goalsTab) {
-      const on = mainView === 'goals' || mainView === 'backgrounds';
+      const on = mainView === 'goals';
       goalsTab.classList.toggle('on', on);
       goalsTab.setAttribute('aria-selected', on ? 'true' : 'false');
     }
-    document.querySelectorAll('[data-panel-menu]').forEach(item => {
-      item.classList.toggle('on', item.dataset.panelMenu === mainView);
-    });
-    closePanelMenus();
     TMF.goalView?.setVisible?.(mainView === 'goals');
-    TMF.backgroundView?.setVisible?.(mainView === 'backgrounds');
     TMF.designBrowser?.setVisible?.(mainView === 'browser');
     if (mainView === 'goals') TMF.goalView?.render?.();
-    if (mainView === 'backgrounds') TMF.backgroundView?.render?.();
     if (spaceError) spaceError.textContent = '';
   }
 
@@ -118,145 +92,6 @@
   // existing action handlers stay simple; real failures are logged to console.
   function toast(message, tone = 'error') {
     if (tone === 'error' && message) console.error(String(message));
-  }
-
-  /* ---------- waiting-human notification badge ---------- */
-  function renderPendingBadge() {
-    const btn = document.getElementById('win-notify');
-    const countEl = document.getElementById('win-notify-count');
-    if (!btn || !countEl) return;
-    const count = pendingItems.length;
-    countEl.hidden = count === 0;
-    countEl.textContent = count > 99 ? '99+' : String(count);
-    btn.classList.toggle('has-pending', count > 0);
-    const label = count > 0 ? `${count} waiting for human action` : 'No items waiting for human action';
-    btn.title = count > 0 ? `${label} · Click to open notification center` : `${label} · Click to open notification center`;
-    btn.setAttribute('aria-label', label);
-  }
-
-  async function refreshPending() {
-    try {
-      const res = await api.getPending();
-      pendingItems = Array.isArray(res?.items) ? res.items : [];
-      renderPendingBadge();
-      if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
-    } catch (_) { /* keep last known badge */ }
-  }
-
-  /* ---------- notification center ---------- */
-  function formatNotifyTime(ts) {
-    const value = Number(ts) || 0;
-    if (!value) return '';
-    const d = new Date(value);
-    if (Number.isNaN(d.getTime())) return '';
-    const pad = n => String(n).padStart(2, '0');
-    return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  }
-
-  function decisionLabel(item) {
-    const allow = item.decision === 'allow';
-    if (item.timeout) return allow ? 'Keep waiting' : 'Terminate tool';
-    return allow ? 'Allow' : 'Deny';
-  }
-
-  function renderNotificationCenter() {
-    if (!notifyBody) return;
-    const parts = [];
-    if (pendingItems.length) {
-      parts.push(`<div class="notify-section-title">Waiting for human action <em>${pendingItems.length}</em></div><div class="notify-pending-list">${pendingItems.map((item, index) => {
-        const kind = item.type === 'approval' ? 'Tool approval' : (item.type === 'question' ? 'Question' : (item.type === 'design_review' ? 'Design review' : 'Waiting'));
-        const sub = [item.projectName, item.conversationTitle, formatNotifyTime(item.createdAt)].filter(Boolean).join(' · ');
-        return `<button class="notify-pending-item" type="button" data-notify-pending="${index}"><span class="notify-pending-main"><span class="notify-pending-title">${dom.esc(item.title || item.blockId || '')}</span><span class="notify-pending-sub">${dom.esc(sub)}</span></span><span class="notify-pending-kind">${dom.esc(kind)}</span></button>`;
-      }).join('')}</div>`);
-    }
-    const approvals = notificationItems.filter(item => item && item.type === 'approval');
-    parts.push(`<div class="notify-section-title">Approved commands <em>${approvals.length}</em></div>`);
-    if (!notificationsLoaded && notificationsLoading) {
-      parts.push('<div class="notify-empty">Loading…</div>');
-    } else if (!approvals.length) {
-      parts.push('<div class="notify-empty">No approval history</div>');
-    } else {
-      parts.push(`<div class="notify-approval-list">${approvals.map(item => {
-        const decision = decisionLabel(item);
-        const target = [item.projectName, item.conversationTitle, item.title].filter(Boolean).join(' · ');
-        return `<div class="notify-approval-card">
-          <div class="notify-approval-meta">
-            <span class="notify-decision ${item.decision === 'allow' ? 'allow' : 'deny'}">${dom.esc(decision)}</span>
-            <span class="notify-tool">${dom.esc(item.tool || 'tool')}</span>
-            <span class="notify-time">${dom.esc(formatNotifyTime(item.createdAt))}</span>
-          </div>
-          ${target ? `<div class="notify-approval-target" title="${dom.esc(target)}">${dom.esc(target)}</div>` : ''}
-          <pre class="notify-command">${dom.esc(item.command || '(no arguments)')}</pre>
-        </div>`;
-      }).join('')}</div>`);
-    }
-    notifyBody.innerHTML = parts.join('');
-  }
-
-  async function loadNotifications() {
-    if (notificationsLoading) return;
-    notificationsLoading = true;
-    if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
-    try {
-      const res = await api.getNotifications({ limit: 300, type: 'approval' });
-      notificationItems = Array.isArray(res?.items) ? res.items : [];
-      notificationsLoaded = true;
-    } catch (_) {
-      notificationsLoaded = true;
-    } finally {
-      notificationsLoading = false;
-      if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
-    }
-  }
-
-  function openNotificationCenter() {
-    if (!notifyPanel) return;
-    notifyPanel.classList.add('open');
-    notifyPanel.setAttribute('aria-hidden', 'false');
-    document.getElementById('win-notify')?.classList.add('active');
-    renderNotificationCenter();
-    loadNotifications();
-  }
-
-  function closeNotificationCenter() {
-    if (!notifyPanel) return;
-    notifyPanel.classList.remove('open');
-    notifyPanel.setAttribute('aria-hidden', 'true');
-    document.getElementById('win-notify')?.classList.remove('active');
-  }
-
-  function toggleNotificationCenter() {
-    if (notifyPanel?.classList.contains('open')) closeNotificationCenter();
-    else openNotificationCenter();
-  }
-
-  function schedulePendingRefresh() {
-    if (pendingRefreshTimer) return;
-    pendingRefreshTimer = setTimeout(() => {
-      pendingRefreshTimer = 0;
-      refreshPending();
-    }, 160);
-  }
-
-  async function goToPendingItem(targetItem = null) {
-    if (!pendingItems.length) { refreshPending(); return; }
-    const target = targetItem || pendingItems[0];
-    if (!target) return;
-    closeNotificationCenter();
-    if (target.projectId) S.activeProjectId = target.projectId;
-    if (target.conversationId && S.conversation?.id !== target.conversationId) {
-      await selectConversation(target.conversationId);
-    }
-    if (target.type === 'design_review') {
-      setMainView('browser');
-      TMF.designBrowser?.focusDesign?.(target.designId || '');
-    }
-    if (S.conversation?.id === target.conversationId && TMF.state.blockById(target.blockId)) {
-      TMF.state.setSelection([target.blockId], target.blockId);
-      TMF.canvas.render();
-      TMF.questionDrawer.render();
-    }
-    refreshPending();
   }
 
   function saveActive() {
@@ -1007,11 +842,6 @@
             if (changedProjectId && changedProjectId === currentProjectId()) TMF.goalView?.onEvent?.(changed);
           }
         }
-        if (changed && (changed.status === 'waiting' || pendingItems.some(item => item.blockId === changed.id))) {
-          schedulePendingRefresh();
-        }
-      } else if (event.type === 'blocks.deleted' || event.type === 'blocks.cancelled') {
-        schedulePendingRefresh();
       }
       if (event.type === 'board') return;
       if (event.type === 'design') {
@@ -1074,14 +904,7 @@
         api.getConversation(S.conversation.id).then(res => {
           if (S.conversation && res.conversation.id === S.conversation.id) replaceConversation(res.conversation);
         }).catch(() => {});
-      } else if (event.type === 'notification') {
-        if (event.notification) {
-          notificationItems = [event.notification, ...notificationItems.filter(item => item.id !== event.notification.id)];
-          notificationsLoaded = true;
-        }
-        if (notifyPanel?.classList.contains('open')) renderNotificationCenter();
       } else if (event.type === 'approval-reminder') {
-        refreshPending();
         const tool = event.tool || 'Tool';
         const minutes = Math.max(1, Math.round((Number(event.elapsedMs) || 0) / 60000));
         toast(`Tool "${tool}" is still waiting for your decision (waited ${minutes} min): keep waiting or terminate the tool`, 'warning');
@@ -1296,35 +1119,6 @@
     ev.stopPropagation();
     setMainView('goals');
   });
-  document.addEventListener('click', ev => {
-    const toggle = ev.target?.closest?.('[data-panel-menu-toggle]');
-    if (toggle) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const menu = toggle.closest('.panel-menu-wrap')?.querySelector('.panel-menu');
-      if (!menu) return;
-      const willOpen = menu.hidden;
-      closePanelMenus();
-      if (willOpen) {
-        menu.hidden = false;
-        toggle.setAttribute('aria-expanded', 'true');
-      }
-      return;
-    }
-    const item = ev.target?.closest?.('[data-panel-menu]');
-    if (item) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const targetView = item.dataset.panelMenu === 'backgrounds' ? 'backgrounds' : 'goals';
-      closePanelMenus();
-      setMainView(targetView);
-      return;
-    }
-    if (!ev.target?.closest?.('.panel-menu-wrap')) closePanelMenus();
-  });
-  document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape') closePanelMenus();
-  });
   setMainView(mainView);
   spaceInput.addEventListener('input', () => {
     autoGrowSpace();
@@ -1350,23 +1144,6 @@
     document.getElementById('win-min').addEventListener('click', () => window.tmf?.minimize?.());
     document.getElementById('win-max').addEventListener('click', () => window.tmf?.maximize?.());
     document.getElementById('win-close').addEventListener('click', () => window.tmf?.close?.());
-    document.getElementById('win-notify')?.addEventListener('click', ev => {
-      ev.stopPropagation();
-      toggleNotificationCenter();
-    });
-    notifyClose?.addEventListener('click', () => closeNotificationCenter());
-    notifyBody?.addEventListener('click', ev => {
-      const btn = ev.target.closest?.('[data-notify-pending]');
-      if (!btn) return;
-      const index = Number(btn.dataset.notifyPending);
-      const item = pendingItems[index];
-      if (item) goToPendingItem(item);
-    });
-    document.addEventListener('click', ev => {
-      if (!notifyPanel?.classList.contains('open')) return;
-      if (ev.target.closest?.('#notify-panel') || ev.target.closest?.('#win-notify')) return;
-      closeNotificationCenter();
-    });
     const syncWindowMaximized = () => {
       if (!window.tmf?.isMaximized) return;
       Promise.resolve(window.tmf.isMaximized()).then(maximized => {
@@ -1377,10 +1154,6 @@
     window.tmf?.onWindowActivity?.(syncWindowMaximized);
   }
   document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape') {
-      if (notifyPanel?.classList.contains('open')) { ev.preventDefault(); closeNotificationCenter(); }
-      return;
-    }
     if (ev.code !== 'Space' || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (overlay.classList.contains('open')) return;
     if (document.body.classList.contains('context-menu-open')) return;
@@ -1404,8 +1177,6 @@
     };
     TMF.perf?.mark?.('boot-start');
     bindWindowControls();
-    refreshPending();
-    setInterval(refreshPending, 8000);
     try {
       const bootData = await api.bootstrap();
       TMF.perf?.mark?.('bootstrap-done');

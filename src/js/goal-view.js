@@ -1,8 +1,8 @@
 'use strict';
 
 // Main-window project goal board view. The board is shared by all workspaces
-// of the project. Pull Requests, Requirements and Goals are switched with
-// horizontal tabs so each section gets the full panel height. Requirements
+// of the project. Pull Requests, Requirements, Goals and Background are switched
+// with horizontal tabs so each section gets the full panel height. Requirements
 // (active and completed together) are sorted newest first, shown as compact
 // two-line rows that start collapsed, and older ones load via Load more.
 //
@@ -27,7 +27,7 @@
   const REFRESH_DEBOUNCE_MS = 160;
 
   const TAB_KEY = 'tmf.goalView.tab';
-  const TAB_KEYS = ['merges', 'requirements', 'goals'];
+  const TAB_KEYS = ['merges', 'requirements', 'goals', 'backgrounds'];
   let activeTab = 'requirements';
   try {
     const savedTab = localStorage.getItem(TAB_KEY) || '';
@@ -156,7 +156,17 @@
       expandedReqs,
       loadingMore,
       loading: loading && !loaded,
+      includeBackground: true,
     });
+  }
+  function syncBackgroundHost() {
+    if (!scrollEl) return;
+    if (activeTab === 'backgrounds') {
+      const host = scrollEl.querySelector('#gv-bg-host');
+      if (host) TMF.backgroundView?.mount?.(host);
+    } else {
+      TMF.backgroundView?.unmount?.();
+    }
   }
   function paint() {
     if (!viewEl) return;
@@ -179,6 +189,7 @@
         scrollEl.innerHTML = '<div class="empty"></div>';
       }
     }
+    syncBackgroundHost();
   }
   async function loadMoreRequirements() {
     if (loadingMore || !board.requirementsHasMore) return;
@@ -326,6 +337,7 @@
     const changed = visible !== on;
     visible = on;
     if (viewEl) viewEl.hidden = !visible;
+    if (!visible) TMF.backgroundView?.unmount?.();
     if (visible && (changed || !loaded)) load(false);
   }
   function sync() {

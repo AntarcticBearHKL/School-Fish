@@ -13,10 +13,6 @@
 </head>
 <body>
   <div id="app">
-    <button class="win-notify-btn" id="win-notify" type="button" title="No items waiting for human action" aria-label="No items waiting for human action">
-      <svg class="win-notify-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 6-2.5 8.5h17C20.5 15 18 15 18 9Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>
-      <span class="win-notify-count" id="win-notify-count" hidden></span>
-    </button>
     <div class="window-controls" aria-label="Window controls">
       <button class="win-btn" id="win-min" type="button" title="Minimize" aria-label="Minimize">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
@@ -124,11 +120,11 @@
         <section class="board-panel" id="board-panel">
           <div class="db-chrome" id="db-chrome" data-window-drag>
             <div class="db-tabs-row">
-              <div class="db-tabs" id="db-tabs" role="tablist" aria-label="Open design tabs"></div>
               <button class="db-goals-tab" id="db-goals-tab" type="button" role="tab" aria-selected="false" title="Goal Board">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 12l5.4-5.4"/></svg>
                 <span>Goals</span>
               </button>
+              <div class="db-tabs" id="db-tabs" role="tablist" aria-label="Open design tabs"></div>
             </div>
             <div class="db-bar" id="db-bar">
               <div class="db-address" id="db-location" title=""></div>
@@ -154,36 +150,9 @@
                   <span class="gv-proj" id="gv-proj" hidden></span>
                 </div>
               </div>
-              <div class="panel-menu-wrap">
-                <button class="panel-menu-btn" type="button" data-panel-menu-toggle aria-haspopup="menu" aria-expanded="false" title="Goals menu">Menu <span class="panel-menu-caret" aria-hidden="true">▾</span></button>
-                <div class="panel-menu" role="menu" hidden>
-                  <button class="panel-menu-item" type="button" role="menuitem" data-panel-menu="goals">Goal Board</button>
-                  <button class="panel-menu-item" type="button" role="menuitem" data-panel-menu="backgrounds">Background tasks</button>
-                </div>
-              </div>
             </div>
             <div class="gv-notice" id="gv-notice" hidden></div>
             <div class="gv-scroll" id="gv-scroll"><div class="empty">Loading…</div></div>
-          </section>
-          <section class="background-view" id="background-view" hidden>
-            <div class="bgv-head" data-window-drag>
-              <div class="bgv-title-wrap">
-                <div class="bgv-eyebrow">BACKGROUND SERVICES</div>
-                <div class="bgv-title-line">
-                  <span class="bgv-title">Background Services</span>
-                  <span class="bgv-proj" id="bgv-proj" hidden></span>
-                </div>
-              </div>
-              <div class="panel-menu-wrap">
-                <button class="panel-menu-btn" type="button" data-panel-menu-toggle aria-haspopup="menu" aria-expanded="false" title="Goals menu">Menu <span class="panel-menu-caret" aria-hidden="true">▾</span></button>
-                <div class="panel-menu" role="menu" hidden>
-                  <button class="panel-menu-item" type="button" role="menuitem" data-panel-menu="goals">Goal Board</button>
-                  <button class="panel-menu-item" type="button" role="menuitem" data-panel-menu="backgrounds">Background tasks</button>
-                </div>
-              </div>
-            </div>
-            <div class="bgv-notice" id="bgv-notice" hidden></div>
-            <div class="bgv-scroll" id="bgv-scroll"><div class="empty">Loading…</div></div>
           </section>
         </section>
 
@@ -236,19 +205,6 @@
       <button class="system-menu-item" type="button" role="menuitem" data-system-menu="provider">Provider</button>
       <button class="system-menu-item" type="button" role="menuitem" data-system-menu="settings">Setting</button>
     </div>
-
-    <section class="notify-panel" id="notify-panel" aria-hidden="true">
-      <div class="notify-head">
-        <div class="notify-head-main">
-          <b>Notification Center</b>
-          <span>Approval history</span>
-        </div>
-        <button class="notify-close" id="notify-close" type="button" title="Close" aria-label="Close notification center">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
-        </button>
-      </div>
-      <div class="notify-body" id="notify-body"></div>
-    </section>
 
     <div class="modal-overlay" id="pair-overlay" aria-hidden="true">
       <section class="modal pair-modal" role="dialog" aria-modal="true" aria-label="Connect via mobile QR code">
