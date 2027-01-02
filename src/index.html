@@ -122,25 +122,31 @@
         </section>
         <div class="chain-resizer" id="chain-resizer" role="separator" aria-orientation="vertical" aria-label="Resize chain panel"></div>
         <section class="board-panel" id="board-panel">
-          <section class="design-browser" id="design-browser" aria-label="Design browser">
-            <div class="db-chrome">
+          <div class="db-chrome" id="db-chrome" data-window-drag>
+            <div class="db-tabs-row">
               <div class="db-tabs" id="db-tabs" role="tablist" aria-label="Open design tabs"></div>
-              <div class="db-bar">
-                <div class="db-address" id="db-location" title=""></div>
-                <div class="db-bar-right">
-                  <select class="db-version" id="db-version" title="Version" aria-label="Preview version" hidden></select>
-                  <span class="db-state" id="db-state" hidden></span>
-                  <button class="db-send" id="db-send" type="button" hidden disabled title="Send all feedback (Ctrl+Enter)">Send</button>
-                </div>
+              <button class="db-goals-tab" id="db-goals-tab" type="button" role="tab" aria-selected="false" title="Goal Board">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 12l5.4-5.4"/></svg>
+                <span>Goals</span>
+              </button>
+            </div>
+            <div class="db-bar" id="db-bar">
+              <div class="db-address" id="db-location" title=""></div>
+              <div class="db-bar-right">
+                <select class="db-version" id="db-version" title="Version" aria-label="Preview version" hidden></select>
+                <span class="db-state" id="db-state" hidden></span>
+                <button class="db-send" id="db-send" type="button" hidden disabled title="Send all feedback (Ctrl+Enter)">Send</button>
               </div>
             </div>
+          </div>
+          <section class="design-browser" id="design-browser" aria-label="Design browser">
             <div class="db-view" id="db-view">
               <div class="db-empty" id="db-empty">No open tabs</div>
               <div class="db-queue" id="db-queue" hidden></div>
             </div>
           </section>
           <section class="goal-view" id="goal-view" hidden>
-            <div class="gv-head">
+            <div class="gv-head" data-window-drag>
               <div class="gv-title-wrap">
                 <div class="gv-eyebrow">SHARED GOAL BOARD</div>
                 <div class="gv-title-line">
@@ -148,17 +154,31 @@
                   <span class="gv-proj" id="gv-proj" hidden></span>
                 </div>
               </div>
+              <div class="panel-menu-wrap">
+                <button class="panel-menu-btn" type="button" data-panel-menu-toggle aria-haspopup="menu" aria-expanded="false" title="Goals menu">Menu <span class="panel-menu-caret" aria-hidden="true">▾</span></button>
+                <div class="panel-menu" role="menu" hidden>
+                  <button class="panel-menu-item" type="button" role="menuitem" data-panel-menu="goals">Goal Board</button>
+                  <button class="panel-menu-item" type="button" role="menuitem" data-panel-menu="backgrounds">Background tasks</button>
+                </div>
+              </div>
             </div>
             <div class="gv-notice" id="gv-notice" hidden></div>
             <div class="gv-scroll" id="gv-scroll"><div class="empty">Loading…</div></div>
           </section>
           <section class="background-view" id="background-view" hidden>
-            <div class="bgv-head">
+            <div class="bgv-head" data-window-drag>
               <div class="bgv-title-wrap">
                 <div class="bgv-eyebrow">BACKGROUND SERVICES</div>
                 <div class="bgv-title-line">
                   <span class="bgv-title">Background Services</span>
                   <span class="bgv-proj" id="bgv-proj" hidden></span>
+                </div>
+              </div>
+              <div class="panel-menu-wrap">
+                <button class="panel-menu-btn" type="button" data-panel-menu-toggle aria-haspopup="menu" aria-expanded="false" title="Goals menu">Menu <span class="panel-menu-caret" aria-hidden="true">▾</span></button>
+                <div class="panel-menu" role="menu" hidden>
+                  <button class="panel-menu-item" type="button" role="menuitem" data-panel-menu="goals">Goal Board</button>
+                  <button class="panel-menu-item" type="button" role="menuitem" data-panel-menu="backgrounds">Background tasks</button>
                 </div>
               </div>
             </div>
@@ -169,26 +189,6 @@
 
         <section class="space-overlay resident" id="space-overlay" aria-hidden="false">
           <div class="space-dock">
-            <div class="space-view-row">
-              <div class="space-view" id="space-view" role="tablist" aria-label="Switch right panel content">
-                <button type="button" role="tab" data-space-view="browser" class="on" aria-selected="true" title="Show design browser in right panel">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17"/><path d="M6.5 7.3h.01M9 7.3h.01"/></svg>
-                  Browser
-                  <span class="line"></span>
-                </button>
-                <button type="button" role="tab" data-space-view="goals" aria-selected="false" title="Show goal board in right panel">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 12l5.4-5.4"/></svg>
-                  Goals
-                  <span class="line"></span>
-                </button>
-                <button type="button" role="tab" data-space-view="backgrounds" aria-selected="false" title="Show background services in right panel">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4.5" width="16" height="5" rx="1.6"/><rect x="4" y="14.5" width="16" height="5" rx="1.6"/><path d="M7 7h.01M7 17h.01"/></svg>
-                  Backgrounds
-                  <span class="line"></span>
-                </button>
-              </div>
-              <span class="space-view-note">Input becomes a requirement · goes to the shared goal board</span>
-            </div>
             <div class="space-box">
               <div class="space-input-row">
                 <textarea class="space-input" id="space-input" rows="1" placeholder="Enter a new requirement" spellcheck="false" autocomplete="off"></textarea>

@@ -25,6 +25,7 @@
   const MAX_REQUIREMENTS = 20;
   const MAX_TEXT = 4000;
 
+  let callbacks = {};
   let visible = true;
   let projectId = '';
   let loadedProjectId = '';
@@ -38,6 +39,10 @@
   const pendingRegions = new Map();
   const queuedDesignEvents = [];
   let itemSeq = 0;
+
+  function configure(next) {
+    callbacks = { ...callbacks, ...(next || {}) };
+  }
 
   function currentProjectId() {
     const state = TMF.state?.state || {};
@@ -274,7 +279,7 @@
     tabsEl.innerHTML = tabs.map(tab => {
       const design = designs.get(tab.designId) || {};
       const title = String(design.title || tab.designId || 'Design');
-      const active = tab.designId === activeId;
+      const active = visible && tab.designId === activeId;
       const reviewing = !!reviewKey(design) && isReviewActive(design);
       return `<div class="db-tab${active ? ' active' : ''}${reviewing ? ' reviewing' : ''}" role="tab" tabindex="0" aria-selected="${active ? 'true' : 'false'}" data-db-tab="${esc(tab.designId)}" title="${esc(title)}">` +
         `<span class="db-tab-dot" aria-hidden="true"></span>` +
@@ -846,6 +851,18 @@
   }
 
   /* ---------------- events ---------------- */
+  function activateTab(id) {
+    if (!id) return;
+    if (id === activeId) {
+      callbacks.onActivateBrowser?.();
+      return;
+    }
+    activeId = id;
+    saveTabs();
+    callbacks.onActivateBrowser?.();
+    renderAll();
+  }
+
   tabsEl?.addEventListener('click', ev => {
     const closeBtn = ev.target.closest?.('[data-db-close]');
     if (closeBtn) {
@@ -856,11 +873,7 @@
     }
     const tabEl = ev.target.closest?.('[data-db-tab]');
     if (!tabEl) return;
-    const id = tabEl.dataset.dbTab || '';
-    if (!id || id === activeId) return;
-    activeId = id;
-    renderAll();
-    saveTabs();
+    activateTab(tabEl.dataset.dbTab || '');
   });
 
   tabsEl?.addEventListener('keydown', ev => {
@@ -869,11 +882,7 @@
     const tabEl = ev.target.closest?.('[data-db-tab]');
     if (!tabEl) return;
     ev.preventDefault();
-    const id = tabEl.dataset.dbTab || '';
-    if (!id || id === activeId) return;
-    activeId = id;
-    renderAll();
-    saveTabs();
+    activateTab(tabEl.dataset.dbTab || '');
   });
 
   versionEl?.addEventListener('change', () => {
@@ -972,6 +981,7 @@
     if (rootEl) rootEl.hidden = !visible;
     for (const [id, pane] of panes) pane.el.hidden = !visible || id !== activeId;
     if (visible) render();
+    renderAll();
   }
 
   function refresh() {
@@ -984,6 +994,7 @@
   renderAll();
 
   TMF.designBrowser = {
+    configure,
     render,
     refresh,
     setVisible,

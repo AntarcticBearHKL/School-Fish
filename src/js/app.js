@@ -10,7 +10,6 @@
   const spaceOverlay = document.getElementById('space-overlay');
   const spaceInput = document.getElementById('space-input');
   const spaceError = document.getElementById('space-error');
-  const spaceTargetEl = document.getElementById('space-view');
   const notifyPanel = document.getElementById('notify-panel');
   const notifyBody = document.getElementById('notify-body');
   const notifyClose = document.getElementById('notify-close');
@@ -49,19 +48,33 @@
     try { TMF.goalView?.sync?.(); } catch (_) {}
     try { TMF.backgroundView?.sync?.(); } catch (_) {}
   }
+  function closePanelMenus() {
+    document.querySelectorAll('[data-panel-menu-toggle]').forEach(btn => {
+      btn.setAttribute('aria-expanded', 'false');
+      const menu = btn.closest('.panel-menu-wrap')?.querySelector('.panel-menu');
+      if (menu) menu.hidden = true;
+    });
+  }
   function setMainView(view) {
     mainView = normalizeMainView(view);
     try { localStorage.setItem('tmf.mainView', mainView); } catch (_) {}
-    spaceTargetEl?.querySelectorAll('[data-space-view]').forEach(btn => {
-      const on = btn.dataset.spaceView === mainView;
-      btn.classList.toggle('on', on);
-      btn.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
     const boardPanel = document.getElementById('board-panel');
     boardPanel?.classList.toggle('goal-view-on', mainView === 'goals');
     boardPanel?.classList.toggle('background-view-on', mainView === 'backgrounds');
     const browserEl = document.getElementById('design-browser');
     if (browserEl) browserEl.hidden = mainView !== 'browser';
+    const barEl = document.getElementById('db-bar');
+    if (barEl) barEl.hidden = mainView !== 'browser';
+    const goalsTab = document.getElementById('db-goals-tab');
+    if (goalsTab) {
+      const on = mainView === 'goals' || mainView === 'backgrounds';
+      goalsTab.classList.toggle('on', on);
+      goalsTab.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    document.querySelectorAll('[data-panel-menu]').forEach(item => {
+      item.classList.toggle('on', item.dataset.panelMenu === mainView);
+    });
+    closePanelMenus();
     TMF.goalView?.setVisible?.(mainView === 'goals');
     TMF.backgroundView?.setVisible?.(mainView === 'backgrounds');
     TMF.designBrowser?.setVisible?.(mainView === 'browser');
@@ -1274,13 +1287,43 @@
     onToast: (message, tone) => toast(message, tone === 'error' ? 'error' : 'success'),
     onOpenConversation: id => selectConversation(id),
   });
+  TMF.designBrowser?.configure?.({
+    onActivateBrowser: () => { if (mainView !== 'browser') setMainView('browser'); },
+  });
 
-  document.addEventListener('click', ev => {
-    const btn = ev.target?.closest?.('[data-space-view]');
-    if (!btn) return;
+  document.getElementById('db-goals-tab')?.addEventListener('click', ev => {
     ev.preventDefault();
     ev.stopPropagation();
-    setMainView(btn.dataset.spaceView);
+    setMainView('goals');
+  });
+  document.addEventListener('click', ev => {
+    const toggle = ev.target?.closest?.('[data-panel-menu-toggle]');
+    if (toggle) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const menu = toggle.closest('.panel-menu-wrap')?.querySelector('.panel-menu');
+      if (!menu) return;
+      const willOpen = menu.hidden;
+      closePanelMenus();
+      if (willOpen) {
+        menu.hidden = false;
+        toggle.setAttribute('aria-expanded', 'true');
+      }
+      return;
+    }
+    const item = ev.target?.closest?.('[data-panel-menu]');
+    if (item) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const targetView = item.dataset.panelMenu === 'backgrounds' ? 'backgrounds' : 'goals';
+      closePanelMenus();
+      setMainView(targetView);
+      return;
+    }
+    if (!ev.target?.closest?.('.panel-menu-wrap')) closePanelMenus();
+  });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') closePanelMenus();
   });
   setMainView(mainView);
   spaceInput.addEventListener('input', () => {
