@@ -8,9 +8,10 @@
 .chain-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background 120ms ease, width 120ms ease, left 120ms ease; }
 .chain-resizer:hover::after, body.chain-resizing .chain-resizer::after { left: 3px; width: 2px; background: #d6bfa9; }
 body.chain-resizing, body.chain-resizing * { cursor: col-resize !important; user-select: none !important; }
-.chain-head { position: relative; flex: none; z-index: 6; display: block; width: 100%; padding: 14px 14px 12px; border: 0; border-bottom: 1px solid #eef0f3; border-radius: 0; background: #fff; text-align: left; cursor: pointer; outline: none; font-family: var(--font); transition: background 140ms ease; }
-.chain-head:hover { background: #fff; }
-.chain-head.open { background: #fff; }
+.chain-head { position: relative; flex: none; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 12px 10px 10px 14px; border: 0; border-bottom: 1px solid #eef0f3; border-radius: 0; background: #fff; text-align: left; outline: none; font-family: var(--font); }
+.chain-head .chain-task-title { flex: 1; min-width: 0; }
+.chain-head .chain-sub { flex: none; margin-top: 0; min-height: 0; }
+.chain-head .sb-trigger { margin-left: 0; }
 .chain-task-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #2f3742; font-family: var(--font); font-size: 15px; font-weight: 500; line-height: 1.36; }
 .chain-sub { display: flex; align-items: center; gap: 7px; margin-top: 6px; min-width: 0; min-height: 23px; }
 .chain-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d98c9a; font-family: ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 500; line-height: 1.3; }
@@ -94,6 +95,27 @@ body.chain-resizing, body.chain-resizing * { cursor: col-resize !important; user
 .chain-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .chain-list { display: flex; flex-direction: column; gap: 0; align-items: stretch; }
 .chain-empty { padding: 42px 14px; color: var(--faint); font-size: 11px; text-align: center; }
+
+/* all-chains accordion */
+.chain-group { display: flex; flex-direction: column; border-bottom: 1px solid rgba(229, 231, 235, 0.7); }
+.chain-group:first-child { border-top: 1px solid rgba(229, 231, 235, 0.7); }
+.chain-group:last-child { border-bottom: 0; }
+.chain-group-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 7px 6px 7px 4px; border: 0; border-radius: 8px; background: transparent; color: var(--text-soft); text-align: left; cursor: pointer; font-family: var(--font); }
+.chain-group-head:hover { background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+.chain-group-head.open { background: #fff; }
+.chain-group-chevron { flex: none; display: grid; place-items: center; width: 14px; height: 22px; color: #9aa3af; font-size: 12px; line-height: 1; transition: transform 140ms ease; }
+.chain-group-head.open .chain-group-chevron { transform: rotate(90deg); }
+.chain-group-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chain-group-name { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #2f3742; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.chain-group-name .chain-run-dot { flex: none; }
+.chain-group-branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d98c9a; font-family: ui-monospace, Consolas, monospace; font-size: 10px; font-weight: 500; line-height: 1.3; }
+.chain-group-head .chain-context { margin-left: 0; flex: none; color: #9ca3af; font-size: 10.5px; }
+.chain-group-head .chain-context-val { min-width: 26px; }
+.chain-group-body { padding: 0 0 6px; }
+.chain-group-body[hidden] { display: none; }
+.chain-group-body .chain-empty { padding: 16px 12px 18px; }
+.chain-group-body .chain-card { padding-left: 22px; }
+.chain-group-body .chain-children-list { margin-left: 20px; }
 .chain-card { position: relative; display: flex; flex-direction: column; justify-content: center; width: 100%; height: 58px; padding: 0 7px 0 14px; overflow: hidden; border: 0; border-bottom: 1px solid rgba(229, 231, 235, 0.55); border-radius: 8px; background: transparent; box-shadow: none; cursor: grab; transition: background 120ms ease; }
 .chain-card:hover { background: #fff; border-color: rgba(229, 231, 235, 0.55); box-shadow: inset 0 0 0 1px var(--line); }
 .chain-card.selected { background: #fff; border-bottom-color: transparent; box-shadow: inset 0 0 0 1px var(--line); }

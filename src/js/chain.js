@@ -1,9 +1,8 @@
 'use strict';
 
-// Middle task-chain panel: one active task's O -> W -> O -> W -> O blocks as a
-// flat linear list (no goal frames, no connector lines). Block cards are still
-// the basic units: select, drag to the project board, fork, and double-click
-// to always open the original Block detail window.
+// Middle chain panel: every chain of the active workspace is listed newest
+// first. Clicking a chain expands its blocks inline; the expanded chain is the
+// active chain for block selection and the resident bottom toolbar.
 (function () {
   const TMF = (window.TMF = window.TMF || {});
 
@@ -11,7 +10,7 @@
   const scrollEl = document.getElementById('chain-scroll');
   const listEl = document.getElementById('chain-list');
   const taskTitleEl = document.getElementById('chain-task-title');
-  const chainHeadBtn = document.getElementById('chain-head');
+  const chainHeadBtn = null;
   const chainBranchEl = document.getElementById('chain-branch');
   const chainRunDotEl = document.getElementById('chain-run-dot');
   const chainContextEl = document.getElementById('chain-context');
@@ -80,6 +79,8 @@
   let lastListScope = '';
   let chainEntryEls = new Map();
   let chainEntrySigs = new Map();
+  const chainGroupEls = new Map();
+  let chainEmptySig = '';
   let currentTaskTitle = 'Untitled Workspace';
   let popoverSandboxState = { unavailable: false, error: '' };
   let popoverSandboxSeq = 0;
@@ -348,18 +349,8 @@
 
   function setHeader(conv, allBlocks, currentChain) {
     if (taskTitleEl) {
-      const workspaceName = conv ? (conv.title || conv.requirementInput || 'Untitled Workspace') : '';
-      const chainName = currentChain?.name || '';
-      taskTitleEl.textContent = conv
-        ? (chainName ? `${workspaceName} / ${chainName}` : workspaceName)
-        : 'No workspace selected';
+      taskTitleEl.textContent = conv ? (conv.title || conv.requirementInput || 'Untitled Workspace') : 'No workspace selected';
     }
-    if (chainBranchEl) {
-      chainBranchEl.textContent = currentChain ? (currentChain.branch || '—') : '—';
-      chainBranchEl.style.color = currentChain?.branchColor || '';
-    }
-    if (chainRunDotEl) chainRunDotEl.hidden = !(currentChain && currentChain.status === 'running');
-    if (chainContextEl) setContextRing(conv ? chainContextInfo(currentChain, allBlocks) : null);
     if (!conv) {
       if (forkOriginBtn) { forkOriginBtn.hidden = true; forkOriginBtn.textContent = ''; }
       forkOrigin = null;
@@ -738,8 +729,124 @@
     else expandedGroups.add(groupId);
     const wrap = listEl?.querySelector(`.chain-children[data-group-children="${CSS.escape(groupId)}"]`);
     if (wrap) wrap.classList.toggle('open', expandedGroups.has(groupId));
-    const group = allBlocksOfActive().find(block => block.id === groupId);
-    if (group) chainEntrySigs.set(`children:${groupId}`, renderGroupChildren(group, allBlocksOfActive()));
+  }
+
+  function chainCreatedTs(chain) {
+    const root = chain?.root;
+    const direct = Number(root?.createdAt) || 0;
+    if (direct) return direct;
+    const times = (chain?.blocks || []).map(block => Number(block?.createdAt) || 0).filter(Boolean);
+    return times.length ? Math.min(...times) : 0;
+  }
+  function sortChainsNewestFirst(chains) {
+    return (Array.isArray(chains) ? chains.slice() : []).sort((a, b) => {
+      const at = chainCreatedTs(a);
+      const bt = chainCreatedTs(b);
+      if (at !== bt) return bt - at;
+      const as = Number(a?.root?.seq) || 0;
+      const bs = Number(b?.root?.seq) || 0;
+      if (as !== bs) return bs - as;
+      return String(a?.id || '').localeCompare(String(b?.id || ''));
+    });
+  }
+  function renderChainHeaderHtml(chain, expanded, allBlocks) {
+    const { esc } = TMF.dom;
+    const context = chainContextInfo(chain, allBlocks);
+    const pct = Math.max(0, Math.min(100, Number(context.pct) || 0));
+    const dashOffset = (2 * Math.PI * 6.5 * (1 - pct / 100)).toFixed(2);
+    const strokeColor = pct >= 85 ? '#c4534a' : pct >= 70 ? '#c98a52' : '';
+    const colorStyle = chain.branchColor ? ` style="color:${esc(chain.branchColor)}"` : '';
+    const running = chain.status === 'running';
+    return `<button class="chain-group-head${expanded ? ' open' : ''}${running ? ' run' : ''}" type="button" data-chain-toggle="${esc(chain.id)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(chain.name || 'Chain')}">` +
+      `<span class="chain-group-chevron" aria-hidden="true">›</span>` +
+      `<span class="chain-group-main">` +
+        `<span class="chain-group-name">${esc(chain.name || 'Chain')}${running ? '<i class="chain-run-dot" aria-hidden="true"></i>' : ''}</span>` +
+        `<span class="chain-group-branch"${colorStyle}>${esc(chain.branch || '—')}</span>` +
+      `</span>` +
+      `<span class="chain-context" title="${esc(context.title)}">` +
+        `<svg class="chain-context-ring" viewBox="0 0 18 18" aria-hidden="true"><circle class="track" cx="9" cy="9" r="6.5"></circle><circle class="fill" cx="9" cy="9" r="6.5" style="stroke-dashoffset:${dashOffset};${strokeColor ? `stroke:${strokeColor};` : ''}"></circle></svg>` +
+        `<span class="chain-context-val">${esc(context.label)}</span>` +
+      `</span>` +
+    `</button>`;
+  }
+  function renderChainBodyHtml(chain, allBlocks, byId) {
+    const blocks = chain?.blocks || [];
+    if (!blocks.length) return '<div class="chain-empty chain-group-empty">No Blocks in this chain yet</div>';
+    let html = '';
+    for (const block of blocks) {
+      html += renderCard(block, allBlocks, isQuestionStart(block, byId));
+      if (block.kind === 'group') html += renderGroupChildren(block, allBlocks);
+    }
+    return html;
+  }
+  function replaceChainHeader(entry, html) {
+    const old = entry.el.querySelector('.chain-group-head');
+    if (!old) return;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html.trim();
+    const next = tpl.content.firstElementChild;
+    if (next) old.replaceWith(next);
+  }
+  function applyChainGroups(chains, expandedId, allBlocks, byId) {
+    if (!listEl) return;
+    if (!chains.length) {
+      for (const entry of chainGroupEls.values()) entry.el.remove();
+      chainGroupEls.clear();
+      const html = `<div class="chain-empty">${TMF.state.state.conversation ? 'This workspace has no Blocks yet' : 'Select a workspace from the left sidebar'}</div>`;
+      if (chainEmptySig !== html) {
+        chainEmptySig = html;
+        listEl.innerHTML = html;
+      }
+      return;
+    }
+    if (chainEmptySig) {
+      chainEmptySig = '';
+      for (const child of [...listEl.children]) {
+        if (child.classList.contains('chain-empty')) child.remove();
+      }
+    }
+    const keep = new Set();
+    let index = 0;
+    for (const chain of chains) {
+      const expanded = chain.id === expandedId;
+      let entry = chainGroupEls.get(chain.id);
+      if (!entry) {
+        const el = document.createElement('div');
+        el.className = 'chain-group';
+        el.dataset.chainGroup = chain.id;
+        el.innerHTML = '<button class="chain-group-head" type="button"></button><div class="chain-group-body" hidden></div>';
+        entry = { el, headHtml: '', bodyHtml: '' };
+        chainGroupEls.set(chain.id, entry);
+      }
+      keep.add(entry.el);
+      const headHtml = renderChainHeaderHtml(chain, expanded, allBlocks);
+      if (entry.headHtml !== headHtml) {
+        entry.headHtml = headHtml;
+        replaceChainHeader(entry, headHtml);
+      }
+      const body = entry.el.querySelector('.chain-group-body');
+      if (body) {
+        body.hidden = !expanded;
+        const bodyHtml = expanded ? renderChainBodyHtml(chain, allBlocks, byId) : '';
+        if (entry.bodyHtml !== bodyHtml) {
+          entry.bodyHtml = bodyHtml;
+          body.innerHTML = bodyHtml;
+        }
+      }
+      entry.el.classList.toggle('expanded', expanded);
+      const current = listEl.children[index];
+      if (current !== entry.el) listEl.insertBefore(entry.el, current || null);
+      index += 1;
+    }
+    for (const [id, entry] of [...chainGroupEls]) {
+      if (keep.has(entry.el)) continue;
+      entry.el.remove();
+      chainGroupEls.delete(id);
+    }
+    for (const child of [...listEl.children]) {
+      if (!keep.has(child)) child.remove();
+    }
+    applyChainSelection(new Set(selectedIds()));
   }
 
   function render(options = {}) {
@@ -747,36 +854,29 @@
     const allBlocks = conv?.blocks || [];
     const convId = conv?.id || '';
     const chains = Array.isArray(options.chains) ? options.chains : chainsOf(allBlocks);
+    const displayChains = sortChainsNewestFirst(chains);
     const convChanged = convId !== lastConvId;
     const previousChainId = selectedChainId;
-    const previousLastChainId = lastChainId;
-    const newLastChainId = chains[chains.length - 1]?.id || '';
 
     let chainId = '';
-    const requested = resolveChainId(chains, options.chainId || '');
+    const requested = resolveChainId(displayChains, options.chainId || '');
     if (requested) {
       chainId = requested;
     } else if (convChanged) {
-      const stored = resolveChainId(chains, selectedChainByConv.get(convId) || '');
-      chainId = stored || newLastChainId;
+      const stored = selectedChainByConv.has(convId) ? resolveChainId(displayChains, selectedChainByConv.get(convId) || '') : '';
+      chainId = stored || displayChains[0]?.id || '';
+    } else if (selectedChainId) {
+      chainId = resolveChainId(displayChains, selectedChainId) || displayChains[0]?.id || '';
     } else {
-      const stored = resolveChainId(chains, selectedChainByConv.get(convId) || selectedChainId);
-      if (stored) {
-        chainId = stored;
-        if (previousLastChainId && newLastChainId && newLastChainId !== previousLastChainId && stored === previousLastChainId) {
-          chainId = newLastChainId;
-        }
-      } else {
-        chainId = newLastChainId;
-      }
+      chainId = '';
     }
     selectedChainId = chainId;
     if (convId) selectedChainByConv.set(convId, chainId);
-    lastChainId = newLastChainId;
+    lastChainId = displayChains[0]?.id || '';
 
-    const currentChain = chains.find(chain => chain.id === chainId) || null;
+    const currentChain = chainId ? (displayChains.find(chain => chain.id === chainId) || null) : null;
     const chainChanged = convChanged || chainId !== previousChainId;
-    const reqs = Array.isArray(options.reqs) ? options.reqs : requirementsOfChain(currentChain, allBlocks);
+    const reqs = Array.isArray(options.reqs) ? options.reqs : (currentChain ? requirementsOfChain(currentChain, allBlocks) : []);
     const reqKey = `${convId}:${chainId}`;
     const previousReqId = selectedReqId;
     const previousLastReqId = lastReqId;
@@ -803,13 +903,10 @@
     if (convId) selectedReqByChain.set(reqKey, reqId);
     lastReqId = newLastReqId;
 
-    // The middle column is one continuous queue for the active chain: every
-    // node is shown in sequence order, never split by requirement pages.
-    const blocks = currentChain ? (currentChain.blocks || []) : [];
     if (convChanged) closePopovers();
     if (chainChanged && !options.preserveGroups) expandedGroups.clear();
 
-    currentChains = chains;
+    currentChains = displayChains;
     currentChainId = chainId;
     currentReqs = reqs;
     currentReqId = reqId;
@@ -829,41 +926,14 @@
       }));
     }
     currentTaskTitle = conv ? (conv.title || conv.requirementInput || 'Untitled Workspace') : 'Untitled Workspace';
-    if (chainPopoverOpen) renderChainPopover(chains, allBlocks, chainId, currentTaskTitle);
 
     const byId = new Map(allBlocks.map(block => [block.id, block]));
-    const selectedSet = new Set(selectedIds());
-    const entries = [];
-    if (blocks.length) {
-      for (const block of blocks) {
-        entries.push({ key: `card:${block.id}`, html: renderCard(block, allBlocks, isQuestionStart(block, byId)) });
-        if (block.kind === 'group') entries.push({ key: `children:${block.id}`, html: renderGroupChildren(block, allBlocks) });
-      }
-    } else {
-      entries.push({ key: 'empty', html: `<div class="chain-empty">${conv ? 'This workspace has no Blocks yet' : 'Select a workspace from the left sidebar'}</div>` });
-    }
-
-    const wasNearBottom = scrollEl ? (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 96) : false;
     const previousScroll = scrollEl ? scrollEl.scrollTop : 0;
-    const listScope = `${convId}|${chainId}`;
-    const scopeChanged = listScope !== lastListScope;
-    if (scopeChanged) lastListScope = listScope;
-    applyChainEntries(entries, selectedSet, scopeChanged);
+    applyChainGroups(displayChains, chainId, allBlocks, byId);
     lastConvId = convId;
-    const scrollToLatest = () => {
-      if (!scrollEl) return;
-      scrollEl.scrollTop = scrollEl.scrollHeight;
-    };
-    if (scopeChanged) {
-      closeFork();
-      // A workspace/chain queue opens at its latest node (bottom); the user
-      // can scroll upward through earlier nodes at any time.
-      scrollToLatest();
-      requestAnimationFrame(scrollToLatest);
-    } else if (scrollEl && wasNearBottom && !options.keepScroll) {
-      scrollToLatest();
-    } else if (scrollEl && options.keepScroll) {
-      scrollEl.scrollTop = previousScroll;
+    if (scrollEl) {
+      if (convChanged) scrollEl.scrollTop = 0;
+      else scrollEl.scrollTop = previousScroll;
     }
 
     updateFloatingToolbar();
@@ -894,33 +964,34 @@
     if (block) cardHtmlCache.delete(block);
   }
 
-  // Lightweight streaming update: patch only the card(s) affected by this
-  // Block instead of recomputing every chain/card on each stream frame.
+  // Streaming update: refresh the affected chain header and, when expanded,
+  // repaint that chain's inline block list.
   function updateStreamBlock(blockId) {
     const conv = TMF.state.state.conversation;
     const allBlocks = conv?.blocks || [];
     const block = allBlocks.find(item => item.id === blockId);
     if (!block) return false;
     cardHtmlCache.delete(block);
+    const chains = chainsOf(allBlocks);
+    const chain = chainForBlock(chains, allBlocks, blockId);
+    if (!chain) return false;
+    const entry = chainGroupEls.get(chain.id);
+    if (!entry) return false;
     const byId = new Map(allBlocks.map(item => [item.id, item]));
-    const isQ = isQuestionStart(block, byId);
-    let patched = false;
-    if (chainEntryEls.has(`card:${block.id}`)) {
-      patched = replaceChainEntry(`card:${block.id}`, renderCard(block, allBlocks, isQ)) || patched;
+    const headHtml = renderChainHeaderHtml(chain, chain.id === selectedChainId, allBlocks);
+    if (entry.headHtml !== headHtml) {
+      entry.headHtml = headHtml;
+      replaceChainHeader(entry, headHtml);
     }
-    const groupId = block.kind === 'group' ? block.id : String(block.inputMeta?.threadGroupId || '');
-    if (groupId) {
-      const group = allBlocks.find(item => item.id === groupId);
-      if (group) {
-        if (group.id !== block.id && chainEntryEls.has(`card:${group.id}`)) {
-          patched = replaceChainEntry(`card:${group.id}`, renderCard(group, allBlocks, isQuestionStart(group, byId))) || patched;
-        }
-        if (expandedGroups.has(group.id) && chainEntryEls.has(`children:${group.id}`)) {
-          patched = replaceChainEntry(`children:${group.id}`, renderGroupChildren(group, allBlocks)) || patched;
-        }
+    if (chain.id === selectedChainId) {
+      const body = entry.el.querySelector('.chain-group-body');
+      const bodyHtml = renderChainBodyHtml(chain, allBlocks, byId);
+      if (body && entry.bodyHtml !== bodyHtml) {
+        entry.bodyHtml = bodyHtml;
+        body.innerHTML = bodyHtml;
       }
     }
-    if (patched) applyChainSelection(new Set(selectedIds()));
+    applyChainSelection(new Set(selectedIds()));
     setHeader(conv, allBlocks, activeChain);
     updateFloatingToolbar();
     return true;
@@ -1046,6 +1117,7 @@
     return visible[visible.length - 1]?.id || '';
   }
   function openFork(blockId) {
+    if (!forkBoxEl || !forkChipEl || !forkInputEl) return;
     const sourceId = forkSourceId(blockId);
     const block = sourceId ? (allBlocksOfActive().find(item => item.id === sourceId) || TMF.state.blockById(sourceId)) : null;
     if (!block || block.kind === 'agent' || block.kind === 'background') {
@@ -1090,6 +1162,24 @@
 
   /* ---------------- chain events ---------------- */
   listEl.addEventListener('click', ev => {
+    const head = ev.target.closest('.chain-group-head');
+    if (head) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const id = head.dataset.chainToggle || '';
+      if (!id) return;
+      if (id === selectedChainId) {
+        const convId = TMF.state.state.conversation?.id || '';
+        selectedChainId = '';
+        if (convId) selectedChainByConv.set(convId, '');
+        try { TMF.state.clearSelection(); } catch (_) {}
+        callbacks.onClearSelection?.();
+        render({ preserveGroups: true });
+      } else {
+        selectChain(id);
+      }
+      return;
+    }
     const card = ev.target.closest('.chain-card');
     if (!card) {
       if (ev.target === listEl || ev.target === scrollEl) callbacks.onClearSelection?.();

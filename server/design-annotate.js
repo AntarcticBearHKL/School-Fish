@@ -4,34 +4,46 @@
 // disables it with a postMessage while a design_review is active.
 //
 // Interactions while enabled:
-//   - Ctrl/Cmd + left drag: circle a region with a selection box, then a small
-//     input appears; Enter adds one screenshot + quoted-text annotation.
+//   - Ctrl/Cmd + left drag starts a freehand drawing (brush). After the first
+//     stroke the page enters persistent drawing mode: keep drawing with plain
+//     left drag, type a comment in the popup, Enter adds one screenshot +
+//     strokes annotation. Esc cancels the drawing session.
 //   - Ctrl/Cmd + right click: open an input at the pointer; Enter adds a
 //     standalone requirement.
-//   - Ctrl/Cmd + Enter: send every queued requirement/annotation back to the
-//     paused Block so the LLM continues immediately.
+//   - Ctrl/Cmd + Enter: commit the current drawing/requirement if any and send
+//     every queued requirement/annotation back to the paused Block.
 const ANNOTATE_SCRIPT = `(function () {
   if (window.__tmfDesignAnnotate) return;
   window.__tmfDesignAnnotate = true;
 
   var active = false;
   var mode = '';
+  var strokes = [];
+  var currentStroke = null;
   var pending = null;
-  var drag = null;
+  var committing = false;
+  var commitTimer = 0;
   var seq = 0;
   var suppressClickUntil = 0;
-  var boxHideTimer = 0;
   var FONT = '"Alibaba PuHuiTi 3","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+  var dpr = 1;
+  var cssW = 1;
+  var cssH = 1;
+  var canvas = null;
+  var ctx = null;
 
-  var boxEl = document.createElement('div');
-  boxEl.setAttribute('aria-hidden', 'true');
-  boxEl.style.cssText = 'position:fixed;z-index:2147483646;display:none;box-sizing:border-box;border:2px solid #b96f3d;border-radius:6px;background:rgba(185,111,61,0.12);box-shadow:0 0 0 1px rgba(255,255,255,0.7);pointer-events:none';
+  var styleEl = document.createElement('style');
+  styleEl.textContent = 'html.__tmf-drawing, html.__tmf-drawing * { cursor: crosshair !important; } html.__tmf-drawing .__tmf-pop, html.__tmf-drawing .__tmf-pop * { cursor: default !important; } html.__tmf-drawing .__tmf-pop input { cursor: text !important; }';
+  (document.head || document.documentElement).appendChild(styleEl);
+
+  canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483645;pointer-events:none;display:block';
+  (document.documentElement || document.body).appendChild(canvas);
 
   var popEl = document.createElement('div');
+  popEl.className = '__tmf-pop';
   popEl.style.cssText = 'position:fixed;z-index:2147483647;display:none;width:280px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:10px;border:1px solid #e5e7eb;border-radius:12px;background:#fff;box-shadow:0 14px 40px rgba(15,23,42,0.22),0 10px 30px rgba(15,23,42,0.16),0 2px 8px rgba(15,23,42,0.08);font-family:' + FONT + ';text-align:left;line-height:normal;letter-spacing:normal;color:#1f2937';
-
-  var quoteEl = document.createElement('div');
-  quoteEl.style.cssText = 'display:none;max-height:48px;overflow:hidden;margin:0 0 8px;padding:5px 8px;border-left:2px solid #d9a37f;border-radius:0 6px 6px 0;background:#fbf7f3;color:#6b7280;font-family:' + FONT + ';font-size:11px;font-weight:400;line-height:1.45;word-break:break-word';
 
   var inputEl = document.createElement('input');
   inputEl.type = 'text';
@@ -50,14 +62,9 @@ const ANNOTATE_SCRIPT = `(function () {
   var hintEl = document.createElement('div');
   hintEl.style.cssText = 'margin-top:6px;color:#9ca3af;font-family:' + FONT + ';font-size:10.5px;font-weight:400;line-height:1.4';
 
-  popEl.appendChild(quoteEl);
   popEl.appendChild(inputEl);
   popEl.appendChild(hintEl);
-  var host = document.documentElement || document.body;
-  if (host) {
-    host.appendChild(boxEl);
-    host.appendChild(popEl);
-  }
+  (document.documentElement || document.body).appendChild(popEl);
 
   function post(msg) {
     try {
@@ -72,139 +79,212 @@ const ANNOTATE_SCRIPT = `(function () {
   function isInsidePop(target) {
     return !!(target && popEl && (target === popEl || (popEl.contains && popEl.contains(target))));
   }
-  function cssEscape(value) {
-    var text = String(value == null ? '' : value);
-    if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(text);
-    return text.replace(/[^A-Za-z0-9_-]/g, function (ch) { return '\\\\' + ch; });
+  function round4(value) {
+    return Math.round(value * 10000) / 10000;
   }
-  function selectorFor(el) {
-    if (!el || el.nodeType !== 1) return '';
-    if (el.id) return '#' + cssEscape(el.id);
-    var parts = [];
-    var node = el;
-    for (var depth = 0; node && node.nodeType === 1 && depth < 6; depth += 1) {
-      var tag = String(node.tagName || 'div').toLowerCase();
-      if (node.id) { parts.unshift('#' + cssEscape(node.id)); break; }
-      var part = tag;
-      var parent = node.parentElement;
-      if (parent) {
-        var siblings = [];
-        for (var i = 0; i < parent.children.length; i += 1) {
-          if (parent.children[i].tagName === node.tagName) siblings.push(parent.children[i]);
-        }
-        if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
-      }
-      parts.unshift(part);
-      node = parent;
-      if (node && node.tagName && String(node.tagName).toLowerCase() === 'body') { parts.unshift('body'); break; }
+  function clamp01(value) {
+    var n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+  }
+  function resizeCanvas() {
+    cssW = Math.max(1, Number(window.innerWidth) || 1);
+    cssH = Math.max(1, Number(window.innerHeight) || 1);
+    dpr = Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1));
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+    ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#e05a3a';
+      ctx.fillStyle = '#e05a3a';
+      ctx.lineWidth = 3;
     }
-    return parts.join(' > ');
+    redrawCanvas();
   }
-  function rectFromDrag() {
-    var x1 = Math.min(drag.x0, drag.x1);
-    var y1 = Math.min(drag.y0, drag.y1);
-    var x2 = Math.max(drag.x0, drag.x1);
-    var y2 = Math.max(drag.y0, drag.y1);
-    return { left: x1, top: y1, right: x2, bottom: y2, width: x2 - x1, height: y2 - y1 };
-  }
-  function paintBox() {
-    if (!drag) return;
-    var r = rectFromDrag();
-    boxEl.style.left = Math.round(r.left) + 'px';
-    boxEl.style.top = Math.round(r.top) + 'px';
-    boxEl.style.width = Math.max(1, Math.round(r.width)) + 'px';
-    boxEl.style.height = Math.max(1, Math.round(r.height)) + 'px';
-    boxEl.style.display = 'block';
-  }
-  function quoteForRect(rect) {
-    try {
-      var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null, false);
-      var parts = [];
-      var total = 0;
-      var node;
-      while ((node = walker.nextNode())) {
-        if (parts.length >= 80 || total >= 600) break;
-        var parent = node.parentElement;
-        if (!parent) continue;
-        var tag = String(parent.tagName || '').toLowerCase();
-        if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'textarea' || tag === 'option' || tag === 'template') continue;
-        var raw = String(node.nodeValue || '').replace(/\\s+/g, ' ').trim();
-        if (!raw) continue;
-        var range = document.createRange();
-        range.selectNodeContents(node);
-        var r = range.getBoundingClientRect();
-        if (!r || r.width <= 0 || r.height <= 0) continue;
-        var ix = Math.min(rect.right, r.right) - Math.max(rect.left, r.left);
-        var iy = Math.min(rect.bottom, r.bottom) - Math.max(rect.top, r.top);
-        if (ix <= 0 || iy <= 0) continue;
-        var overlap = ix * iy;
-        var area = Math.max(1, r.width * r.height);
-        if (overlap < Math.min(area, 64) * 0.12) continue;
-        parts.push(raw);
-        total += raw.length + 1;
-      }
-      return parts.join(' ').replace(/\\s+/g, ' ').trim().slice(0, 600);
-    } catch (_) { return ''; }
-  }
-  function hideBox(delay) {
-    if (boxHideTimer) { clearTimeout(boxHideTimer); boxHideTimer = 0; }
-    if (delay > 0) {
-      boxHideTimer = setTimeout(function () { boxHideTimer = 0; boxEl.style.display = 'none'; }, delay);
-    } else {
-      boxEl.style.display = 'none';
+  function drawStrokeObject(stroke) {
+    if (!ctx || !stroke || !Array.isArray(stroke.points) || !stroke.points.length) return;
+    if (stroke.points.length === 1) {
+      var p0 = stroke.points[0];
+      ctx.beginPath();
+      ctx.arc(p0[0] * cssW, p0[1] * cssH, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      return;
     }
+    ctx.beginPath();
+    ctx.moveTo(stroke.points[0][0] * cssW, stroke.points[0][1] * cssH);
+    for (var i = 1; i < stroke.points.length; i += 1) {
+      ctx.lineTo(stroke.points[i][0] * cssW, stroke.points[i][1] * cssH);
+    }
+    ctx.stroke();
+  }
+  function redrawCanvas() {
+    if (!ctx) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+    if (ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#e05a3a';
+    ctx.fillStyle = '#e05a3a';
+    ctx.lineWidth = 3;
+    for (var i = 0; i < strokes.length; i += 1) drawStrokeObject(strokes[i]);
+  }
+  function clearStrokes() {
+    strokes = [];
+    currentStroke = null;
+    if (ctx) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+    }
+    document.documentElement.classList.remove('__tmf-drawing');
   }
   function hidePopup() {
-    mode = '';
-    pending = null;
     popEl.style.display = 'none';
     inputEl.value = '';
-  }
-  function cancelCurrent(sendCancel) {
-    if (sendCancel !== false && pending && pending.kind === 'region') post({ type: 'region-cancel', id: pending.id });
-    drag = null;
-    hidePopup();
-    hideBox(0);
   }
   function placePopup(left, top) {
     popEl.style.left = '0px';
     popEl.style.top = '0px';
     popEl.style.display = 'block';
     var w = popEl.offsetWidth || 280;
-    var h = popEl.offsetHeight || 100;
+    var h = popEl.offsetHeight || 90;
     var maxLeft = Math.max(8, window.innerWidth - w - 8);
     var maxTop = Math.max(8, window.innerHeight - h - 8);
     popEl.style.left = Math.round(Math.min(maxLeft, Math.max(8, left))) + 'px';
     popEl.style.top = Math.round(Math.min(maxTop, Math.max(8, top))) + 'px';
   }
-  function placeNearRect(rect) {
-    popEl.style.left = '0px';
-    popEl.style.top = '0px';
-    popEl.style.display = 'block';
-    var w = popEl.offsetWidth || 280;
-    var h = popEl.offsetHeight || 100;
-    var left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - w - 8));
-    var top = rect.bottom + 8;
-    if (top + h > window.innerHeight - 8) top = rect.top - h - 8;
-    if (top < 8) top = Math.min(Math.max(8, window.innerHeight - h - 8), rect.bottom + 8);
-    popEl.style.left = Math.round(left) + 'px';
-    popEl.style.top = Math.round(Math.max(8, top)) + 'px';
+  function finishSession() {
+    if (commitTimer) { clearTimeout(commitTimer); commitTimer = 0; }
+    mode = '';
+    pending = null;
+    committing = false;
+    hidePopup();
+    clearStrokes();
+  }
+  function cancelCurrent() {
+    finishSession();
+  }
+  function showDrawPopup(x, y) {
+    inputEl.placeholder = 'Write a comment\\u2026';
+    hintEl.textContent = 'Drawing mode \\u00B7 keep drawing \\u00B7 Enter to add \\u00B7 Esc to cancel';
+    inputEl.value = '';
+    placePopup((Number(x) || 0) + 14, (Number(y) || 0) + 14);
+    setTimeout(function () { try { inputEl.focus(); } catch (_) {} }, 0);
+  }
+  function showRequirePopup(x, y) {
+    mode = 'require';
+    pending = { kind: 'require', id: nextId('q') };
+    inputEl.placeholder = 'Add a requirement\\u2026';
+    hintEl.textContent = 'Enter to add \\u00B7 Ctrl+Enter to send all \\u00B7 Esc to cancel';
+    inputEl.value = '';
+    placePopup((Number(x) || 0) + 8, (Number(y) || 0) + 8);
+    setTimeout(function () { try { inputEl.focus(); } catch (_) {} }, 0);
+  }
+  function drawingRect() {
+    var minX = Infinity;
+    var minY = Infinity;
+    var maxX = -Infinity;
+    var maxY = -Infinity;
+    for (var i = 0; i < strokes.length; i += 1) {
+      var points = strokes[i].points || [];
+      for (var j = 0; j < points.length; j += 1) {
+        var x = points[j][0] * cssW;
+        var y = points[j][1] * cssH;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) return null;
+    var pad = 16;
+    var x = Math.max(0, Math.floor(minX - pad));
+    var y = Math.max(0, Math.floor(minY - pad));
+    var right = Math.min(cssW, Math.ceil(maxX + pad));
+    var bottom = Math.min(cssH, Math.ceil(maxY + pad));
+    return {
+      x: x,
+      y: y,
+      width: Math.max(1, right - x),
+      height: Math.max(1, bottom - y)
+    };
+  }
+  function beginStroke(ev) {
+    suppressClickUntil = Date.now() + 300;
+    currentStroke = { pointerId: ev.pointerId, points: [[clamp01(ev.clientX / cssW), clamp01(ev.clientY / cssH)]] };
+    strokes.push(currentStroke);
+    if (currentStroke.points.length === 1) {
+      var p = currentStroke.points[0];
+      if (ctx) {
+        ctx.beginPath();
+        ctx.arc(p[0] * cssW, p[1] * cssH, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    try { (document.documentElement || document.body).setPointerCapture(ev.pointerId); } catch (_) {}
+  }
+  function extendStroke(ev) {
+    if (!currentStroke || ev.pointerId !== currentStroke.pointerId) return;
+    var prev = currentStroke.points[currentStroke.points.length - 1];
+    var next = [clamp01(ev.clientX / cssW), clamp01(ev.clientY / cssH)];
+    currentStroke.points.push(next);
+    if (ctx) {
+      ctx.beginPath();
+      ctx.moveTo(prev[0] * cssW, prev[1] * cssH);
+      ctx.lineTo(next[0] * cssW, next[1] * cssH);
+      ctx.stroke();
+    }
+  }
+  function endStroke(ev) {
+    if (!currentStroke || ev.pointerId !== currentStroke.pointerId) return;
+    extendStroke(ev);
+    currentStroke = null;
+    if (mode === 'draw' && popEl.style.display === 'none') {
+      showDrawPopup(ev.clientX, ev.clientY);
+    } else {
+      setTimeout(function () { try { inputEl.focus(); } catch (_) {} }, 0);
+    }
   }
   function commitCurrent(thenSend) {
-    if (!mode || !pending) return false;
+    if (!mode || !pending || committing) return false;
     var text = String(inputEl.value || '').trim();
-    if (mode === 'region') {
+    if (mode === 'draw') {
+      if (!strokes.length) { finishSession(); return false; }
+      var rect = drawingRect();
+      var payloadStrokes = strokes.map(function (stroke) {
+        return (stroke.points || []).map(function (p) { return [round4(p[0]), round4(p[1])]; });
+      });
       var id = pending.id;
-      post({ type: 'region-commit', id: id, comment: text.slice(0, 2000), thenSend: !!thenSend });
       hidePopup();
-      hideBox(140);
+      committing = true;
+      post({
+        type: 'draw-commit',
+        id: id,
+        strokes: payloadStrokes,
+        rect: rect || { x: 0, y: 0, width: cssW, height: cssH },
+        comment: text.slice(0, 2000),
+        thenSend: !!thenSend
+      });
+      if (commitTimer) clearTimeout(commitTimer);
+      commitTimer = setTimeout(function () {
+        if (committing && pending && pending.id === id) finishSession();
+      }, 8000);
       return true;
     }
     if (mode === 'require') {
       if (!text) { inputEl.focus(); return false; }
       post({ type: 'requirement', text: text.slice(0, 4000), thenSend: !!thenSend });
       hidePopup();
-      hideBox(0);
+      mode = '';
+      pending = null;
       return true;
     }
     return false;
@@ -216,86 +296,63 @@ const ANNOTATE_SCRIPT = `(function () {
     if (data.type === 'tmf-review-state') {
       active = data.active === true;
       if (!active) cancelCurrent();
+      return;
+    }
+    if (data.type === 'tmf-draw-done') {
+      if (committing && pending && String(data.id || '') === String(pending.id || '')) finishSession();
     }
   });
 
   window.addEventListener('pointerdown', function (ev) {
-    if (isInsidePop(ev.target)) return;
-    if (ev.button === 0 && active && (ev.ctrlKey || ev.metaKey)) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      cancelCurrent();
-      if (boxHideTimer) { clearTimeout(boxHideTimer); boxHideTimer = 0; }
-      drag = { pointerId: ev.pointerId, x0: ev.clientX, y0: ev.clientY, x1: ev.clientX, y1: ev.clientY };
-      try { (document.documentElement || document.body).setPointerCapture(ev.pointerId); } catch (_) {}
-      paintBox();
+    if (ev.button !== 0 || isInsidePop(ev.target) || !active) return;
+    var wantsDraw = ev.ctrlKey || ev.metaKey || mode === 'draw';
+    if (!wantsDraw) {
+      if (mode === 'require') cancelCurrent();
       return;
     }
-    if (mode && !isInsidePop(ev.target)) cancelCurrent();
+    if (committing) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+    if (mode === 'require') cancelCurrent();
+    if (mode !== 'draw') {
+      mode = 'draw';
+      strokes = [];
+      pending = { kind: 'draw', id: nextId('d') };
+      document.documentElement.classList.add('__tmf-drawing');
+      resizeCanvas();
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+    beginStroke(ev);
   }, true);
 
   window.addEventListener('pointermove', function (ev) {
-    if (!drag || ev.pointerId !== drag.pointerId) return;
+    if (!currentStroke || ev.pointerId !== currentStroke.pointerId) return;
     ev.preventDefault();
     ev.stopPropagation();
-    drag.x1 = ev.clientX;
-    drag.y1 = ev.clientY;
-    paintBox();
+    extendStroke(ev);
   }, true);
 
   window.addEventListener('pointerup', function (ev) {
-    if (!drag || ev.pointerId !== drag.pointerId) return;
+    if (!currentStroke || ev.pointerId !== currentStroke.pointerId) return;
     ev.preventDefault();
     ev.stopPropagation();
-    drag.x1 = ev.clientX;
-    drag.y1 = ev.clientY;
-    var rect = rectFromDrag();
-    suppressClickUntil = Date.now() + 300;
-    if (rect.width < 6 || rect.height < 6) { drag = null; hideBox(0); return; }
-    paintBox();
-    drag = null;
-    var centerX = (rect.left + rect.right) / 2;
-    var centerY = (rect.top + rect.bottom) / 2;
-    var selector = '';
-    try { selector = selectorFor(document.elementFromPoint(centerX, centerY)); } catch (_) {}
-    var id = nextId('r');
-    var quote = quoteForRect(rect);
-    pending = { kind: 'region', id: id, rect: rect, quote: quote, selector: selector };
-    mode = 'region';
-    post({
-      type: 'region-pending',
-      id: id,
-      rect: { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) },
-      quote: quote,
-      selector: selector
-    });
-    quoteEl.textContent = quote ? '\\u201C' + quote + '\\u201D' : 'Selected content';
-    quoteEl.style.display = 'block';
-    inputEl.placeholder = 'Add a comment\\u2026';
-    hintEl.textContent = 'Enter to add \\u00B7 Ctrl+Enter to send all \\u00B7 Esc to cancel';
-    inputEl.value = '';
-    placeNearRect(rect);
-    setTimeout(function () { try { inputEl.focus(); } catch (_) {} }, 0);
+    endStroke(ev);
   }, true);
 
   window.addEventListener('pointercancel', function (ev) {
-    if (drag && ev.pointerId === drag.pointerId) { drag = null; hideBox(0); }
+    if (currentStroke && ev.pointerId === currentStroke.pointerId) currentStroke = null;
   }, true);
 
   window.addEventListener('contextmenu', function (ev) {
     if (!active || !(ev.ctrlKey || ev.metaKey)) return;
     ev.preventDefault();
     ev.stopPropagation();
+    if (mode === 'draw' || committing) return;
     cancelCurrent();
-    if (boxHideTimer) { clearTimeout(boxHideTimer); boxHideTimer = 0; }
-    mode = 'require';
-    pending = { kind: 'require', id: nextId('q') };
-    quoteEl.style.display = 'none';
-    inputEl.placeholder = 'Add a requirement\\u2026';
-    hintEl.textContent = 'Enter to add \\u00B7 Ctrl+Enter to send all \\u00B7 Esc to cancel';
-    inputEl.value = '';
-    placePopup(ev.clientX + 8, ev.clientY + 8);
-    setTimeout(function () { try { inputEl.focus(); } catch (_) {} }, 0);
+    showRequirePopup(ev.clientX, ev.clientY);
   }, true);
 
   inputEl.addEventListener('keydown', function (ev) {
@@ -319,8 +376,8 @@ const ANNOTATE_SCRIPT = `(function () {
     if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
       ev.preventDefault();
       ev.stopPropagation();
-      if (mode === 'region') {
-        commitCurrent(true);
+      if (mode === 'draw') {
+        if (!committing) commitCurrent(true);
       } else if (mode === 'require') {
         if (!String(inputEl.value || '').trim()) {
           cancelCurrent();
@@ -333,10 +390,16 @@ const ANNOTATE_SCRIPT = `(function () {
       }
       return;
     }
-    if (ev.key === 'Escape' && (mode || drag)) {
+    if (ev.key === 'Escape' && (mode || committing || currentStroke)) {
       ev.preventDefault();
       ev.stopPropagation();
-      cancelCurrent();
+      if (!committing) cancelCurrent();
+      return;
+    }
+    if (ev.key === 'Enter' && mode === 'draw' && !committing && !isInsidePop(ev.target) && !ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      commitCurrent(false);
     }
   }, true);
 
@@ -347,11 +410,14 @@ const ANNOTATE_SCRIPT = `(function () {
     }
   }, true);
   window.addEventListener('mousedown', function (ev) {
-    if (active && ev.button === 0 && (ev.ctrlKey || ev.metaKey) && !isInsidePop(ev.target)) {
+    if (!active || ev.button !== 0 || isInsidePop(ev.target)) return;
+    if ((ev.ctrlKey || ev.metaKey) || mode === 'draw') {
       ev.preventDefault();
       ev.stopPropagation();
     }
   }, true);
+  window.addEventListener('resize', function () { resizeCanvas(); });
+  resizeCanvas();
 })();`;
 
 function injectScript(html, content, marker) {

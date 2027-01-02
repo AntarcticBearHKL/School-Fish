@@ -35,7 +35,7 @@ function designUpdateTool() {
 function designReviewTool() {
   return {
     name: 'design_review',
-    description: 'Blocking control tool: open the HTML design review tab for the user. The node waits until the user sends feedback (circled region screenshots with quoted text and/or standalone requirements) or closes the tab. Returns action "feedback" (apply changes with design_update, then call design_review again) or "closed" (apply any final feedback and continue the task without reopening).',
+    description: 'Blocking control tool: open the HTML design review tab for the user. The node waits until the user sends feedback (freehand drawing screenshots with comments and/or standalone requirements) or closes the tab. Returns action "feedback" (apply changes with design_update, then call design_review again) or "closed" (apply any final feedback and continue the task without reopening).',
     parallelSafe: false,
     requiresApproval: false,
     timeoutMs: 0,

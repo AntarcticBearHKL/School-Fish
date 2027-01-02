@@ -75,7 +75,7 @@
               <button class="auto-foot-btn" id="auto-foot-check" type="button">Check now</button>
             </div>
           </div>
-          <div class="chain-head" id="chain-head" role="button" tabindex="0" title="Click to switch chain · Scroll to cycle chains" aria-expanded="false">
+          <div class="chain-head" id="chain-head">
             <span class="chain-task-title" id="chain-task-title">—</span>
             <span class="chain-sub">
               <button class="sb-trigger" id="sb-trigger" type="button" aria-haspopup="dialog" title="Open sandbox window" hidden>
@@ -83,37 +83,11 @@
                 <span id="sb-label">Sandbox</span>
                 <i class="sb-dot"></i>
               </button>
-              <span class="chain-branch" id="chain-branch">—</span>
-              <i class="chain-run-dot" id="chain-run-dot" hidden></i>
-              <span class="chain-context" id="chain-context" title="Context">
-                <svg class="chain-context-ring" viewBox="0 0 18 18" aria-hidden="true">
-                  <circle class="track" cx="9" cy="9" r="6.5"></circle>
-                  <circle class="fill" id="chain-context-fill" cx="9" cy="9" r="6.5"></circle>
-                </svg>
-                <span class="chain-context-val" id="chain-context-val">0%</span>
-              </span>
             </span>
-          </div>
-          <div class="chain-popover" id="chain-popover" hidden>
-            <div class="chain-popover-list" id="chain-popover-list"></div>
           </div>
           <div class="chain-scroll" id="chain-scroll">
             <button class="chain-fork-origin" id="chain-fork-origin" type="button" hidden></button>
             <div class="chain-list" id="chain-list"></div>
-          </div>
-          <div class="chain-fork-box" id="chain-fork-box" hidden>
-            <div class="chain-fork-head">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10"/><path d="M6 12c0-3 3-5 6-5h4"/></svg>
-              <span>Fork new workspace from Block</span>
-              <button class="chain-icon-btn" id="chain-fork-close" type="button" title="Close" aria-label="Close">×</button>
-            </div>
-            <div class="chain-fork-chip" id="chain-fork-chip"></div>
-            <textarea class="chain-fork-input" id="chain-fork-input" rows="2" placeholder="What should the new workspace do?" spellcheck="false"></textarea>
-            <div class="chain-fork-foot">
-              <span class="chain-fork-hint">New workspace starts from the Block snapshot without affecting the original workspace</span>
-              <button class="chain-btn" id="chain-fork-cancel" type="button">Cancel</button>
-              <button class="chain-btn primary" id="chain-fork-create" type="button">Create workspace</button>
-            </div>
           </div>
         </section>
         <div class="chain-resizer" id="chain-resizer" role="separator" aria-orientation="vertical" aria-label="Resize chain panel"></div>

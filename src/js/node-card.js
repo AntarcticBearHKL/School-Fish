@@ -165,13 +165,9 @@
       if (String(block.status || 'running') !== 'running') return '';
       return `<div class="node-toolbar"><button class="node-toolbar-btn node-toolbar-stop" type="button" data-stop-background="${esc(block.id || '')}" title="Stop background task" aria-label="Stop background task">${STOP_ICON}<span>Stop</span></button></div>`;
     }
-    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="Create a new chain in the current workspace" aria-label="New Chain">${NEW_CHAIN_ICON}<span>New Chain</span></button>`;
-    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="Fork a new workspace from this Block" aria-label="Fork a new workspace from this Block">${FORK_ICON}<span>Fork</span></button>`;
-    const lead = `${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>`;
     let primary = '';
     if (block?.kind === 'group') {
-      const open = `<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="Open detailed Block info" aria-label="Open detailed Block info">${OPEN_ICON}<span>Details</span></button>`;
-      primary = `${lead}${open}`;
+      primary = `<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="Open detailed Block info" aria-label="Open detailed Block info">${OPEN_ICON}<span>Details</span></button>`;
     } else {
       const folder = block?.inputMeta?.worktreeId && block?.inputMeta?.worktreeCleaned !== true
         ? `<button class="node-toolbar-btn node-toolbar-folder" type="button" data-open-worktree="${esc(block.id || '')}" title="Open worktree folder" aria-label="Open worktree folder">${FOLDER_ICON}<span>Folder</span></button>`
@@ -179,7 +175,7 @@
       const report = block?.kind === 'task' && String(block?.result || '').trim()
         ? `<button class="node-toolbar-btn node-toolbar-report" type="button" data-open-report="${esc(block.id || '')}" title="Open final result report" aria-label="Open final result report">${REPORT_ICON}<span>Report</span></button>`
         : '';
-      primary = `${lead}${folder}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="Open detailed Block info" aria-label="Open detailed Block info">${OPEN_ICON}<span>Details</span></button>${report}`;
+      primary = `${folder}<button class="node-toolbar-btn node-toolbar-open" type="button" data-open-block="${esc(block.id || '')}" title="Open detailed Block info" aria-label="Open detailed Block info">${OPEN_ICON}<span>Details</span></button>${report}`;
     }
     const info = statusInfoOf(block);
     const finished = info.status === 'done' || info.status === 'terminated' || block?.kind === 'compact';
@@ -194,11 +190,8 @@
   }
 
   function idleToolbar() {
-    const { esc } = TMF.dom;
     const staticBtn = (icon, label) => `<span class="node-toolbar-btn is-static">${icon}<span>${label}</span></span>`;
-    const newChain = `<button class="node-toolbar-btn node-toolbar-newchain" type="button" data-new-chain title="Create a new chain in the current workspace" aria-label="New Chain">${NEW_CHAIN_ICON}<span>New Chain</span></button>`;
-    const fork = `<button class="node-toolbar-btn node-toolbar-fork" type="button" data-block-control="fork" title="Fork a new workspace from the last Block in this chain" aria-label="Fork a new workspace from the last Block in this chain">${FORK_ICON}<span>Fork</span></button>`;
-    return `<div class="node-toolbar node-toolbar-idle" aria-label="Toolbar">${newChain}${fork}<span class="node-toolbar-sep" aria-hidden="true"></span>${staticBtn(FOLDER_ICON, 'Folder')}${staticBtn(OPEN_ICON, 'Details')}${staticBtn(REPORT_ICON, 'Report')}</div>`;
+    return `<div class="node-toolbar node-toolbar-idle" aria-label="Toolbar">${staticBtn(FOLDER_ICON, 'Folder')}${staticBtn(OPEN_ICON, 'Details')}${staticBtn(REPORT_ICON, 'Report')}</div>`;
   }
 
   function softLimit(text, max) {

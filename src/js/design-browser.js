@@ -36,7 +36,6 @@
   let activeId = '';
   const panes = new Map();
   const reviewStates = new Map();
-  const pendingRegions = new Map();
   const queuedDesignEvents = [];
   let itemSeq = 0;
 
@@ -215,12 +214,6 @@
     for (const id of [...panes.keys()]) destroyPane(id);
   }
 
-  function clearPendingRegionsForDesign(designId) {
-    for (const [id, entry] of [...pendingRegions]) {
-      if (entry.designId === designId) pendingRegions.delete(id);
-    }
-  }
-
   function postReviewState(designId) {
     const pane = panes.get(designId);
     if (!pane) return;
@@ -263,7 +256,6 @@
       const src = `/api/designs/${encodeURIComponent(design.id)}/preview?version=${version}&annotate=1`;
       if (pane.src !== src) {
         pane.src = src;
-        clearPendingRegionsForDesign(tab.designId);
         try { pane.iframe.src = src; } catch (_) {}
       }
     }
@@ -362,16 +354,16 @@
     }
     const rows = items.map(item => {
       const id = esc(item.id);
-      if (item.kind === 'region') {
-        const quote = String(item.selectedText || '').trim();
+      if (item.kind === 'draw') {
         const comment = String(item.comment || '').trim();
-        const label = comment || quote || 'Selected region';
-        const sub = comment && quote ? quote : '';
+        const label = comment || 'Drawing';
+        const strokeCount = Array.isArray(item.strokes) ? item.strokes.length : 0;
+        const sub = strokeCount ? `${strokeCount} stroke${strokeCount === 1 ? '' : 's'}` : 'Drawing';
         const thumb = item.screenshot
           ? `<img class="db-queue-thumb" src="${esc(item.screenshot)}" alt="">`
-          : `<span class="db-queue-thumb db-queue-thumb-empty" aria-hidden="true"></span>`;
+          : `<span class="db-queue-thumb db-queue-thumb-empty" aria-hidden="true">✎</span>`;
         return `<div class="db-queue-item" data-db-item="${id}">${thumb}` +
-          `<div class="db-queue-copy"><div class="db-queue-label">${esc(label)}</div>${sub ? `<div class="db-queue-sub">“${esc(sub)}”</div>` : ''}</div>` +
+          `<div class="db-queue-copy"><div class="db-queue-label">${esc(label)}</div><div class="db-queue-sub">${esc(sub)}</div></div>` +
           `<button class="db-queue-remove" type="button" data-db-item-remove="${id}" title="Remove" aria-label="Remove item">×</button>` +
           `</div>`;
       }
@@ -413,7 +405,6 @@
       tabs = [];
       activeId = '';
       reviewStates.clear();
-      pendingRegions.clear();
       destroyAllPanes();
       renderAll();
       return;
@@ -433,7 +424,6 @@
       tabs = [];
       activeId = '';
       reviewStates.clear();
-      pendingRegions.clear();
       destroyAllPanes();
       renderAll();
     }
@@ -586,8 +576,8 @@
       renderAll();
       return false;
     }
-    if (item.kind === 'region' && state.items.filter(entry => entry.kind === 'region').length >= MAX_ANNOTATIONS) {
-      state.error = 'Too many annotations; send them first.';
+    if (item.kind === 'draw' && state.items.filter(entry => entry.kind === 'draw').length >= MAX_ANNOTATIONS) {
+      state.error = 'Too many drawings; send them first.';
       renderAll();
       return false;
     }
@@ -653,11 +643,15 @@
     if (!window.tmf?.captureRect || !iframe) return '';
     try {
       const frameRect = iframe.getBoundingClientRect();
-      const pad = 4;
-      const left = Math.max(0, Math.floor(frameRect.left + rect.x - pad));
-      const top = Math.max(0, Math.floor(frameRect.top + rect.y - pad));
-      const right = Math.min(window.innerWidth, Math.ceil(frameRect.left + rect.x + rect.width + pad));
-      const bottom = Math.min(window.innerHeight, Math.ceil(frameRect.top + rect.y + rect.height + pad));
+      const pad = rect ? 4 : 0;
+      const rx = rect ? rect.x : 0;
+      const ry = rect ? rect.y : 0;
+      const rw = rect ? rect.width : frameRect.width;
+      const rh = rect ? rect.height : frameRect.height;
+      const left = Math.max(0, Math.floor(frameRect.left + rx - pad));
+      const top = Math.max(0, Math.floor(frameRect.top + ry - pad));
+      const right = Math.min(window.innerWidth, Math.ceil(frameRect.left + rx + rw + pad));
+      const bottom = Math.min(window.innerHeight, Math.ceil(frameRect.top + ry + rh + pad));
       const width = Math.max(1, right - left);
       const height = Math.max(1, bottom - top);
       if (width <= 2 || height <= 2) return '';
@@ -669,50 +663,67 @@
     }
   }
 
-  function onRegionPending(designId, data) {
-    const design = designs.get(designId);
-    if (!design) return;
-    const state = reviewStateFor(design);
-    if (!isActiveReviewState(design, state)) return;
-    const id = String(data.id || '').trim();
-    const rect = normalizeRegionRect(data.rect);
-    if (!id || !rect) return;
+  function postDrawDone(designId, id) {
     const pane = panes.get(designId);
-    const meta = {
-      quote: String(data.quote || '').replace(/\s+/g, ' ').trim().slice(0, 600),
-      selector: String(data.selector || '').trim().slice(0, 600),
-    };
-    const promise = pane ? captureRegion(pane.iframe, rect) : Promise.resolve('');
-    pendingRegions.set(id, { designId, key: state.key, meta, promise });
+    if (!pane) return;
+    try {
+      pane.iframe.contentWindow?.postMessage({ source: 'tmf-parent', type: 'tmf-draw-done', id: String(id || '') }, '*');
+    } catch (_) {}
   }
 
-  function onRegionCommit(designId, data) {
+  function sanitizeStrokes(raw) {
+    if (!Array.isArray(raw)) return [];
+    const strokes = [];
+    for (const stroke of raw.slice(0, 60)) {
+      if (!Array.isArray(stroke)) continue;
+      const points = [];
+      for (const point of stroke.slice(0, 4000)) {
+        if (!Array.isArray(point) || point.length < 2) continue;
+        const x = Number(point[0]);
+        const y = Number(point[1]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        points.push([
+          Math.round(Math.max(0, Math.min(1, x)) * 10000) / 10000,
+          Math.round(Math.max(0, Math.min(1, y)) * 10000) / 10000,
+        ]);
+      }
+      if (points.length) strokes.push(points);
+    }
+    return strokes;
+  }
+
+  function onDrawCommit(designId, data) {
     const id = String(data.id || '').trim();
-    const pending = pendingRegions.get(id);
-    if (pending && pending.designId === designId) pendingRegions.delete(id);
+    const ack = () => postDrawDone(designId, id);
     const design = designs.get(designId);
-    if (!design) return;
-    if (!pending || pending.key !== reviewKey(design)) return;
-    const finish = screenshot => {
+    if (!design) { ack(); return; }
+    const key = reviewKey(design);
+    const state = reviewStateFor(design);
+    if (!state || state.key !== key || !isActiveReviewState(design, state)) { ack(); return; }
+    const rect = normalizeRegionRect(data.rect);
+    const pane = panes.get(designId);
+    const capturePromise = pane ? captureRegion(pane.iframe, rect) : Promise.resolve('');
+    capturePromise.then(screenshot => {
       const currentDesign = designs.get(designId);
-      if (!currentDesign || reviewKey(currentDesign) !== pending.key) return;
-      const state = reviewStateFor(currentDesign);
-      if (!state || state.key !== pending.key || !isActiveReviewState(currentDesign, state)) return;
+      if (!currentDesign || reviewKey(currentDesign) !== key) { ack(); return; }
+      const currentState = reviewStateFor(currentDesign);
+      if (!currentState || currentState.key !== key || !isActiveReviewState(currentDesign, currentState)) { ack(); return; }
       const item = {
         id: nextItemId(),
-        kind: 'region',
+        kind: 'draw',
         screenshot: screenshot || '',
-        selectedText: pending.meta.quote || String(data.quote || '').replace(/\s+/g, ' ').trim().slice(0, 600),
-        selector: pending.meta.selector || '',
+        strokes: sanitizeStrokes(data.strokes),
         comment: String(data.comment || '').trim().slice(0, 2000),
         version: currentVersion(designId),
       };
-      if (!pushItem(designId, state, item)) return;
-      state.error = '';
-      renderAll();
-      if (data.thenSend === true) sendFeedback(designId);
-    };
-    Promise.resolve(pending.promise).then(finish).catch(() => finish(''));
+      const added = pushItem(designId, currentState, item);
+      if (added) {
+        currentState.error = '';
+        renderAll();
+      }
+      ack();
+      if (added && data.thenSend === true) sendFeedback(designId);
+    }).catch(() => ack());
   }
 
   function buildPayload(version, items) {
@@ -725,15 +736,13 @@
         if (text) requirements.push(text);
         continue;
       }
-      if (item.kind === 'region') {
+      if (item.kind === 'draw') {
         annotations.push({
           type: 'draw',
           version: Number(item.version) || version,
           comment: String(item.comment || '').trim().slice(0, 2000),
-          selectedText: String(item.selectedText || '').trim().slice(0, 600),
-          selector: String(item.selector || '').trim().slice(0, 500),
           ...(item.screenshot ? { screenshot: item.screenshot } : {}),
-          strokes: [],
+          strokes: sanitizeStrokes(item.strokes),
         });
       }
     }
@@ -786,7 +795,6 @@
     if (index < 0) return;
     tabs.splice(index, 1);
     destroyPane(designId);
-    clearPendingRegionsForDesign(designId);
     if (activeId === designId) {
       activeId = tabs[Math.min(index, tabs.length - 1)]?.designId || tabs[tabs.length - 1]?.designId || '';
     }
@@ -892,7 +900,6 @@
     const version = validVersion(design, Number(versionEl.value));
     tab.version = version;
     tab.followLatest = version === validVersion(design, design.latestVersion);
-    clearPendingRegionsForDesign(activeId);
     saveTabs();
     renderAll();
   });
@@ -940,18 +947,8 @@
     const designId = designIdForFrameSource(ev.source);
     if (!designId) return;
     const type = String(data.type || '');
-    if (type === 'region-pending') {
-      onRegionPending(designId, data);
-      return;
-    }
-    if (type === 'region-commit') {
-      onRegionCommit(designId, data);
-      return;
-    }
-    if (type === 'region-cancel') {
-      const id = String(data.id || '');
-      const pending = pendingRegions.get(id);
-      if (pending && pending.designId === designId) pendingRegions.delete(id);
+    if (type === 'draw-commit') {
+      onDrawCommit(designId, data);
       return;
     }
     if (type === 'requirement') {

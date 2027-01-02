@@ -104,7 +104,7 @@ const GOAL_LOOP_PROMPT_LINES = [
 const DESIGN_PROMPT_LINES = [
   '## 前端设计',
   '- 前端设计是阻塞式评审工具，不是目标也不是审批关卡。需要 UI 工作时（通常在处理 "Analyze Requirement" 时），使用 `design_create`（v1）或 `design_update`（新版本）创建自包含的 HTML 原型。内联 CSS/JS 使其可独立运行；不要把整段 HTML 贴到聊天中。',
-  '- 创建或更新设计后，调用 `design_review`。它会阻塞当前节点，并在右侧设计浏览器的标签页中显示纯 HTML 页面：页面内 Ctrl+左键圈选内容并回车添加一条“截图+引用”批注，Ctrl+右键填写独立要求，Ctrl+回车立即把队列中的全部要求发回；关闭标签页即关闭本次评审。工具结果 JSON 为 `action: "feedback"`，包含 `version`、`instruction`、`annotations`（每项可带 `selectedText` 引用与 `comment`，截图会作为图片附加在随后的用户消息中）；关闭时为 `action: "closed"`（未发送的批注/指令会作为最终反馈一并返回）。',
+  '- 创建或更新设计后，调用 `design_review`。它会阻塞当前节点，并在右侧设计浏览器的标签页中显示纯 HTML 页面：页面内 Ctrl+左键开始画笔并进入持续绘制模式，之后用左键可一直作画，写点评后回车添加一条“截图+笔迹+点评”批注；Ctrl+右键填写独立要求；Ctrl+回车立即把队列中的全部要求发回；关闭标签页即关闭本次评审。工具结果 JSON 为 `action: "feedback"`，包含 `version`、`instruction`、`annotations`（每项可带 `comment` 与截图，截图会作为图片附加在随后的用户消息中）；关闭时为 `action: "closed"`（未发送的批注/指令会作为最终反馈一并返回）。',
   '- 收到 `action: "feedback"` 时：查看批注和附加截图，用 `design_update` 应用修改（传入等于当前最新版本的 `baseVersion`；不确定当前 HTML 或版本时先调用 `design_get`），然后再次调用 `design_review`。重复直到用户关闭窗口。',
   '- 收到 `action: "closed"` 时：用户已完成设计评审。如有最终指令/批注，用 `design_update` 应用，然后继续你的任务（例如用 `goal_board` 把需求拆分为实现目标）。除非有新的工作要交给用户评审，否则不要再次调用 `design_review`；不要创建或等待设计目标或审批。',
   '- 思考设计方案时，只有在产品或视觉选择确实含糊且需要用户决定时才使用 `question` 工具；否则自行做出合理选择并在 HTML 中展示。',
